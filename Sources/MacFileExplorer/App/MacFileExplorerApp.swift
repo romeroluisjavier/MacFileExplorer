@@ -20,6 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         TaskbarManager.shared.installIfNeeded()
         AltTabManager.shared.installIfNeeded()
         NotchManager.shared.installIfNeeded()
+        TapManager.shared.installIfNeeded()
         StatusBarManager.shared.installIfNeeded()
         LocalizationManager.shared.installMenuTrackingObserverIfNeeded()
         LocalizationManager.shared.applyLanguageToMainMenu()
@@ -71,7 +72,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             || TaskbarPreferences.shared.isEnabled
             || AltTabPreferences.shared.isEnabled
             || NotchPreferences.shared.isEnabled
-            || NotchPreferences.shared.blockAppleMusicAutoLaunch)
+            || NotchPreferences.shared.blockAppleMusicAutoLaunch
+            || TapPreferences.shared.isEnabled
+            || TapPreferences.shared.lidEffectsEnabled)
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -79,6 +82,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         TaskbarManager.shared.prepareForTermination()
         AltTabManager.shared.prepareForTermination()
         NotchManager.shared.prepareForTermination()
+        TapManager.shared.prepareForTermination()
         GoogleAccountsManager.shared.prepareForTermination()
         return .terminateNow
     }
@@ -88,6 +92,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         TaskbarManager.shared.prepareForTermination()
         AltTabManager.shared.prepareForTermination()
         NotchManager.shared.prepareForTermination()
+        TapManager.shared.prepareForTermination()
         GoogleAccountsManager.shared.prepareForTermination()
     }
 }
@@ -111,6 +116,8 @@ struct MacFileExplorerApp: App {
     @Bindable private var notchPrefs = NotchPreferences.shared
     @Bindable private var notchMedia = NotchMediaService.shared
     @Bindable private var notchManager = NotchManager.shared
+    @Bindable private var tapPrefs = TapPreferences.shared
+    @Bindable private var tapManager = TapManager.shared
     @Bindable private var officePrefs = OfficePreferences.shared
     @Bindable private var drivePrefs = GoogleDriveUploadPreferences.shared
     @Bindable private var googleManager = GoogleAccountsManager.shared
@@ -126,6 +133,7 @@ struct MacFileExplorerApp: App {
                     DispatchQueue.main.async {
                         LocalizationManager.shared.applyLanguageToMainMenu()
                         SetupWizardWindowController.shared.refreshLocalizedTitle()
+                        TapSettingsWindowController.shared.refreshLocalizedTitle()
                     }
                 }
         }
@@ -253,21 +261,6 @@ struct MacFileExplorerApp: App {
                     Label(loc.text(es: "Cerrar todo", en: "Close All"), systemImage: "rectangle.badge.xmark")
                 }
                 .keyboardShortcut("w", modifiers: [.command, .option])
-            }
-
-            CommandGroup(replacing: .windowSize) {
-                Button {
-                    NSApp.sendAction(#selector(NSWindow.performMiniaturize(_:)), to: nil, from: nil)
-                } label: {
-                    Label(loc.text(es: "Minimizar", en: "Minimize"), systemImage: "minus.circle")
-                }
-                .keyboardShortcut("m", modifiers: [.command])
-
-                Button {
-                    NSApp.sendAction(#selector(NSWindow.performZoom(_:)), to: nil, from: nil)
-                } label: {
-                    Label("Zoom", systemImage: "arrow.up.left.and.arrow.down.right")
-                }
             }
 
             CommandGroup(after: .newItem) {
@@ -506,6 +499,99 @@ struct MacFileExplorerApp: App {
                         systemImage: "wrench.and.screwdriver"
                     )
                 }
+
+                Divider()
+
+                Menu {
+                    Button {
+                        navigateBack()
+                    } label: {
+                        Label(loc.text(es: "Atrás", en: "Back"), systemImage: "chevron.backward")
+                    }
+                    .optionalKeyboardShortcut(appShortcutPrefs.swiftUIShortcut(for: .goBack))
+                    .disabled(!canNavigateBack)
+
+                    Button {
+                        navigateForward()
+                    } label: {
+                        Label(loc.text(es: "Adelante", en: "Forward"), systemImage: "chevron.forward")
+                    }
+                    .optionalKeyboardShortcut(appShortcutPrefs.swiftUIShortcut(for: .goForward))
+                    .disabled(!canNavigateForward)
+
+                    Divider()
+
+                    Button {
+                        navigateUp()
+                    } label: {
+                        Label(loc.text(es: "Subir un nivel", en: "Enclosing Folder"), systemImage: "arrow.up")
+                    }
+                    .optionalKeyboardShortcut(appShortcutPrefs.swiftUIShortcut(for: .goUp))
+                    .disabled(!canNavigateUp)
+
+                    Divider()
+
+                    Button {
+                        navigateToHome()
+                    } label: {
+                        Label(loc.text(es: "Inicio", en: "Home"), systemImage: "house")
+                    }
+                    .optionalKeyboardShortcut(appShortcutPrefs.swiftUIShortcut(for: .goHome))
+                } label: {
+                    Label(
+                        loc.text(es: "Ir", en: "Go"),
+                        systemImage: "arrow.forward.circle"
+                    )
+                }
+
+                Menu {
+                    Button {
+                        NSApp.sendAction(#selector(NSWindow.performMiniaturize(_:)), to: nil, from: nil)
+                    } label: {
+                        Label(loc.text(es: "Minimizar", en: "Minimize"), systemImage: "minus.circle")
+                    }
+                    .keyboardShortcut("m", modifiers: [.command])
+
+                    Button {
+                        NSApp.sendAction(#selector(NSWindow.performZoom(_:)), to: nil, from: nil)
+                    } label: {
+                        Label("Zoom", systemImage: "arrow.up.left.and.arrow.down.right")
+                    }
+
+                    Button {
+                        NSApp.sendAction(#selector(NSWindow.toggleFullScreen(_:)), to: nil, from: nil)
+                    } label: {
+                        Label(loc.text(es: "Pantalla completa", en: "Enter Full Screen"), systemImage: "arrow.up.left.and.arrow.down.right.circle")
+                    }
+                    .keyboardShortcut("f", modifiers: [.command, .control])
+
+                    Divider()
+
+                    Button {
+                        NSApp.sendAction(#selector(NSWindow.moveTabToNewWindow(_:)), to: nil, from: nil)
+                    } label: {
+                        Label(loc.text(es: "Mover pestaña a una ventana nueva", en: "Move Tab to New Window"), systemImage: "macwindow.badge.plus")
+                    }
+
+                    Button {
+                        NSApp.sendAction(#selector(NSWindow.mergeAllWindows(_:)), to: nil, from: nil)
+                    } label: {
+                        Label(loc.text(es: "Fusionar todas las ventanas", en: "Merge All Windows"), systemImage: "rectangle.stack")
+                    }
+
+                    Divider()
+
+                    Button {
+                        NSApp.arrangeInFront(nil)
+                    } label: {
+                        Label(loc.text(es: "Traer todo al frente", en: "Bring All to Front"), systemImage: "macwindow.on.rectangle")
+                    }
+                } label: {
+                    Label(
+                        loc.text(es: "Ventana", en: "Window"),
+                        systemImage: "macwindow.on.rectangle"
+                    )
+                }
             }
 
             CommandGroup(after: .toolbar) {
@@ -671,43 +757,14 @@ struct MacFileExplorerApp: App {
                 .disabled(GoogleAccountsManager.shared.activeTabID == nil)
 
                 Divider()
-            }
 
-            CommandMenu(loc.text(es: "Ir", en: "Go")) {
-                Button {
-                    navigateBack()
+                Menu {
+                    languageSelectionPicker
                 } label: {
-                    Label(loc.text(es: "Atrás", en: "Back"), systemImage: "chevron.backward")
+                    Label(loc.text(es: "Idioma", en: "Language"), systemImage: "globe")
                 }
-                .optionalKeyboardShortcut(appShortcutPrefs.swiftUIShortcut(for: .goBack))
-                .disabled(!canNavigateBack)
-
-                Button {
-                    navigateForward()
-                } label: {
-                    Label(loc.text(es: "Adelante", en: "Forward"), systemImage: "chevron.forward")
-                }
-                .optionalKeyboardShortcut(appShortcutPrefs.swiftUIShortcut(for: .goForward))
-                .disabled(!canNavigateForward)
 
                 Divider()
-
-                Button {
-                    navigateUp()
-                } label: {
-                    Label(loc.text(es: "Subir un nivel", en: "Enclosing Folder"), systemImage: "arrow.up")
-                }
-                .optionalKeyboardShortcut(appShortcutPrefs.swiftUIShortcut(for: .goUp))
-                .disabled(!canNavigateUp)
-
-                Divider()
-
-                Button {
-                    navigateToHome()
-                } label: {
-                    Label(loc.text(es: "Inicio", en: "Home"), systemImage: "house")
-                }
-                .optionalKeyboardShortcut(appShortcutPrefs.swiftUIShortcut(for: .goHome))
             }
 
             CommandMenu(loc.text(es: "Portapapeles", en: "Clipboard")) {
@@ -1712,6 +1769,265 @@ struct MacFileExplorerApp: App {
                 }
             }
 
+            CommandMenu("Tap") {
+                Toggle(isOn: Binding(
+                    get: { tapPrefs.isEnabled },
+                    set: { tapManager.setEnabled($0) }
+                )) {
+                    Label(
+                        loc.text(es: "Activar detección de golpes (Tap)", en: "Enable Chassis Knock Detection (Tap)"),
+                        systemImage: "hand.tap.fill"
+                    )
+                }
+
+                Toggle(isOn: $tapPrefs.startEnabledByDefault) {
+                    Label(
+                        loc.text(es: "Activar al abrir MacFileExplorer", en: "Start Enabled on Launch"),
+                        systemImage: "power"
+                    )
+                }
+
+                Divider()
+
+                Menu {
+                    Picker(
+                        loc.text(es: "Modo de detección", en: "Detection Layout"),
+                        selection: $tapPrefs.layout
+                    ) {
+                        ForEach(TapDetectionLayout.allCases) { mode in
+                            Label(mode.localizedTitle(using: loc), systemImage: mode.symbolName)
+                                .tag(mode)
+                        }
+                    }
+                    .pickerStyle(.inline)
+                } label: {
+                    Label(
+                        loc.text(es: "Lados del chasis", en: "Chassis Sides"),
+                        systemImage: "rectangle.split.2x1"
+                    )
+                }
+
+                Menu {
+                    ForEach(TapPreset.allCases) { preset in
+                        Button {
+                            tapPrefs.applyPreset(preset)
+                        } label: {
+                            Label(preset.localizedTitle(using: loc), systemImage: preset.symbolName)
+                        }
+                    }
+                } label: {
+                    Label(
+                        loc.text(es: "Aplicar preset rápido", en: "Apply Quick Preset"),
+                        systemImage: "square.grid.2x2"
+                    )
+                }
+
+                Menu {
+                    if tapPrefs.layout == .sides {
+                        Section(loc.text(es: "Izquierda", en: "Left")) {
+                            ForEach(1...3, id: \.self) { count in
+                                let slot = tapPrefs.slot(side: .left, tapCount: count)
+                                Button {
+                                    tapManager.simulateGesture(side: .left, tapCount: count, executeAction: true)
+                                } label: {
+                                    Label("\(slot.knockLabel(using: loc)): \(slot.actionSummary(using: loc))", systemImage: slot.actionType.symbolName)
+                                }
+                                .disabled(slot.actionType == .none)
+                            }
+                        }
+                        Section(loc.text(es: "Derecha", en: "Right")) {
+                            ForEach(1...3, id: \.self) { count in
+                                let slot = tapPrefs.slot(side: .right, tapCount: count)
+                                Button {
+                                    tapManager.simulateGesture(side: .right, tapCount: count, executeAction: true)
+                                } label: {
+                                    Label("\(slot.knockLabel(using: loc)): \(slot.actionSummary(using: loc))", systemImage: slot.actionType.symbolName)
+                                }
+                                .disabled(slot.actionType == .none)
+                            }
+                        }
+                    } else {
+                        ForEach(1...3, id: \.self) { count in
+                            let slot = tapPrefs.slot(side: .left, tapCount: count)
+                            Button {
+                                tapManager.simulateGesture(side: .left, tapCount: count, executeAction: true)
+                            } label: {
+                                Label("\(slot.knockLabel(using: loc)): \(slot.actionSummary(using: loc))", systemImage: slot.actionType.symbolName)
+                            }
+                            .disabled(slot.actionType == .none)
+                        }
+                    }
+                } label: {
+                    Label(
+                        loc.text(es: "Probar gestos configurados", en: "Test Configured Gestures"),
+                        systemImage: "play.circle"
+                    )
+                }
+
+                Divider()
+
+                Toggle(isOn: $tapPrefs.ignoreWhileTyping) {
+                    Label(
+                        loc.text(es: "Ignorar golpes mientras escribo", en: "Ignore Knocks While Typing"),
+                        systemImage: "keyboard"
+                    )
+                }
+
+                Toggle(isOn: $tapPrefs.invertSides) {
+                    Label(
+                        loc.text(es: "Invertir Izquierda ↔ Derecha", en: "Invert Left ↔ Right"),
+                        systemImage: "arrow.left.arrow.right"
+                    )
+                }
+
+                Toggle(isOn: $tapPrefs.showHUD) {
+                    Label(
+                        loc.text(es: "Mostrar aviso visual (HUD)", en: "Show Visual HUD"),
+                        systemImage: "rectangle.inset.bottomleft.filled"
+                    )
+                }
+
+                Toggle(isOn: $tapPrefs.showNotchAnimation) {
+                    Label(
+                        loc.text(es: "Mostrar animación en el Notch", en: "Show Animation in Notch"),
+                        systemImage: "sparkles"
+                    )
+                }
+
+                Menu {
+                    Picker(
+                        loc.text(es: "Animación de Tap en el Notch", en: "Notch Tap Animation"),
+                        selection: $tapPrefs.notchAnimationStyle
+                    ) {
+                        ForEach(TapNotchAnimationStyle.allCases) { style in
+                            Label(style.localizedTitle(using: loc), systemImage: style.symbolName)
+                                .tag(style)
+                        }
+                    }
+                    .pickerStyle(.inline)
+
+                    Divider()
+
+                    Button {
+                        tapManager.previewNotchTapAnimation()
+                    } label: {
+                        Label(loc.text(es: "Probar animación en el Notch", en: "Preview Notch Animation"), systemImage: "play.fill")
+                    }
+                } label: {
+                    Label(
+                        loc.text(es: "Estilo de animación en el Notch", en: "Notch Animation Style"),
+                        systemImage: tapPrefs.notchAnimationStyle.symbolName
+                    )
+                }
+
+                Toggle(isOn: $tapPrefs.soundEnabled) {
+                    Label(
+                        loc.text(es: "Sonido de confirmación", en: "Confirmation Sound"),
+                        systemImage: "speaker.wave.2"
+                    )
+                }
+
+                Divider()
+
+                Toggle(isOn: $tapPrefs.lidEffectsEnabled) {
+                    Label(
+                        loc.text(es: "Efectos al abrir/cerrar el monitor", en: "Mac Lid Open/Close Effects"),
+                        systemImage: "laptopcomputer"
+                    )
+                }
+
+                Menu {
+                    Picker(
+                        loc.text(es: "Sonido de puerta", en: "Door Sound"),
+                        selection: $tapPrefs.lidSoundEffect
+                    ) {
+                        ForEach(TapLidSoundEffect.allCases) { effect in
+                            Label(effect.localizedTitle(using: loc), systemImage: effect.symbolName)
+                                .tag(effect)
+                        }
+                    }
+                    .pickerStyle(.inline)
+
+                    Divider()
+
+                    Button {
+                        tapManager.previewLidDoorSound(direction: .opening)
+                    } label: {
+                        Label(loc.text(es: "Probar sonido de puerta", en: "Preview Door Sound"), systemImage: "speaker.wave.2.fill")
+                    }
+                    .disabled(tapPrefs.lidSoundEffect == .none)
+                } label: {
+                    Label(
+                        loc.text(es: "Sonido gracioso de puerta", en: "Funny Door Sound"),
+                        systemImage: "door.left.hand.open"
+                    )
+                }
+
+                Menu {
+                    Toggle(isOn: $tapPrefs.lidWelcomeEnabled) {
+                        Label(
+                            loc.text(es: "Activar bienvenida animada", en: "Enable Animated Welcome"),
+                            systemImage: "party.popper.fill"
+                        )
+                    }
+
+                    Divider()
+
+                    Picker(
+                        loc.text(es: "Efecto especial de bienvenida", en: "Welcome Special Effect"),
+                        selection: $tapPrefs.lidWelcomeStyle
+                    ) {
+                        ForEach(TapLidWelcomeStyle.allCases) { style in
+                            Label(style.localizedTitle(using: loc), systemImage: style.symbolName)
+                                .tag(style)
+                        }
+                    }
+                    .pickerStyle(.inline)
+
+                    Divider()
+
+                    Button {
+                        tapManager.showWelcomeMessageInNotch()
+                    } label: {
+                        Label(loc.text(es: "Probar bienvenida en el Notch", en: "Preview Welcome in Notch"), systemImage: "sparkles")
+                    }
+                } label: {
+                    Label(
+                        loc.text(es: "Bienvenida animada del Notch", en: "Animated Notch Welcome"),
+                        systemImage: "party.popper"
+                    )
+                }
+
+                Divider()
+
+                Button {
+                    TapSettingsWindowController.shared.show(tab: .notchAndLid)
+                } label: {
+                    Label(
+                        loc.text(es: "Notch y Tapa del Mac…", en: "Notch & Mac Lid FX…"),
+                        systemImage: "sparkles"
+                    )
+                }
+
+                Button {
+                    TapSettingsWindowController.shared.show(tab: .precision)
+                } label: {
+                    Label(
+                        loc.text(es: "Calibrar precisión y sensor…", en: "Calibrate Precision & Sensor…"),
+                        systemImage: "waveform.path.ecg"
+                    )
+                }
+
+                Button {
+                    TapSettingsWindowController.shared.show(tab: .gestures)
+                } label: {
+                    Label(
+                        loc.text(es: "Configuración de Tap…", en: "Tap Settings…"),
+                        systemImage: "slider.horizontal.3"
+                    )
+                }
+            }
+
             CommandMenu("Office") {
                 Toggle(isOn: $officePrefs.isOfficeEditingEnabled) {
                     Label(
@@ -1919,10 +2235,6 @@ struct MacFileExplorerApp: App {
                     )
                 }
                 .disabled(officePrefs.isDefaultConfiguration)
-            }
-
-            CommandMenu(loc.text(es: "Idioma", en: "Language")) {
-                languageSelectionPicker
             }
 
             CommandGroup(replacing: .help) {

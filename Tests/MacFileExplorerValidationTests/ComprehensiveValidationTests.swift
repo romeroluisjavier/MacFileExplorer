@@ -1100,4 +1100,323 @@ struct ComprehensiveValidationTests {
         )
         #expect(floatCollapsed.topFlareRadius == 0)
     }
+
+    // MARK: - 7. Notch Parallel Threads, Non-Disruptive Windows & Low Resource Overhead (4 Tests)
+
+    @Test("24. Notch parallel music updates remain thread-safe without spurious menu/state churn")
+    @MainActor
+    func test24_NotchConcurrentMusicUpdatesThreadSafetyAndZeroSpuriousStateChurn() async {
+        let media = NotchMediaService.shared
+        let manager = NotchManager.shared
+        let initialExpanded = manager.isAnyPanelExpanded
+
+        // Run parallel background tasks reading/computing track progress & formatting concurrently
+        let baseTrack = NotchTrackInfo(
+            id: "track-force-theme",
+            title: "The Force Theme",
+            artist: "Mofjell",
+            album: "Epic Covers",
+            duration: 179,
+            elapsedTime: 15,
+            isPlaying: true,
+            sourceApp: .youtubeMusic,
+            sourceAppName: "YouTube Music"
+        )
+
+        await withTaskGroup(of: Int.self) { group in
+            for worker in 0..<8 {
+                group.addTask {
+                    var validTicks = 0
+                    for step in 0..<50 {
+                        let sampleDate = Date().addingTimeInterval(Double(step) * 0.25)
+                        let p = baseTrack.progress(at: sampleDate)
+                        let formatted = NotchTrackInfo.formatTime(Double(step + worker))
+                        if p >= 0.0 && p <= 1.0 && !formatted.isEmpty {
+                            validTicks += 1
+                        }
+                    }
+                    return validTicks
+                }
+            }
+            var total = 0
+            for await count in group {
+                total += count
+            }
+            #expect(total == 400)
+        }
+
+        // Stored properties must remain consistent without spurious expansion/invalidation churn
+        #expect(manager.isAnyPanelExpanded == initialExpanded)
+        #expect(media.hasActiveTrack == (media.currentTrack != nil))
+    }
+
+    @Test("25. Notch overlay panel never steals key/main window focus or closes user windows")
+    @MainActor
+    func test25_NotchPlaybackDoesNotCloseWindowsOrStealFocus() {
+        let panel = NotchOverlayPanel(displayID: "test-display-1", contentRect: NSRect(x: 0, y: 0, width: 420, height: 220))
+        defer { panel.close() }
+
+        // Strictly non-activating so music updates never steal focus or dismiss user menus/windows
+        #expect(panel.canBecomeKey == false)
+        #expect(panel.canBecomeMain == false)
+        #expect(panel.styleMask.contains(.nonactivatingPanel))
+        #expect(panel.hidesOnDeactivate == false)
+        #expect(panel.ignoresMouseEvents == true)
+
+        // Calling collapse on an idle/non-expanded manager must not flip isAnyPanelExpanded
+        let manager = NotchManager.shared
+        let wasExpanded = manager.isAnyPanelExpanded
+        if !wasExpanded {
+            manager.collapse(displayID: "test-display-1", forceUnpin: false)
+            #expect(manager.isAnyPanelExpanded == false)
+        }
+    }
+
+    @Test("26. Notch visual metrics & progress updates consume minimal CPU and avoid redundant redraws")
+    @MainActor
+    func test26_NotchVisualMetricsAndProgressComputationLowCPUOverhead() {
+        let geo = NotchDisplayGeometry(
+            displayID: "perf-display",
+            localizedName: "External 4K",
+            screenFrame: CGRect(x: 0, y: 0, width: 2560, height: 1440),
+            visibleFrame: CGRect(x: 0, y: 0, width: 2560, height: 1415),
+            hasHardwareNotch: false,
+            isBuiltIn: false,
+            physicalNotchWidth: 0,
+            physicalNotchHeight: 0,
+            menuBarHeight: 25
+        )
+        let prefs = NotchPreferences.shared
+        let track = NotchTrackInfo(
+            id: "track-marry-me",
+            title: "Marry Me Suite - At World's End",
+            artist: "Adam Richard",
+            duration: 431,
+            elapsedTime: 159,
+            isPlaying: true,
+            sourceApp: .youtubeMusic,
+            sourceAppName: "YouTube Music"
+        )
+
+        let baseline = NotchSilhouetteMetrics.compute(phase: .collapsed, geometry: geo, prefs: prefs, hasActiveTrack: true)
+        let start = Date()
+        for i in 0..<2000 {
+            let mCollapsed = NotchSilhouetteMetrics.compute(phase: .collapsed, geometry: geo, prefs: prefs, hasActiveTrack: true)
+            let mExpanded = NotchSilhouetteMetrics.compute(phase: .expandedCompact, geometry: geo, prefs: prefs, hasActiveTrack: true)
+            _ = track.progress(at: start.addingTimeInterval(Double(i % 60)))
+            _ = NotchTrackInfo.formatTime(Double(i % 431))
+            if i == 0 {
+                // Identical inputs must yield exact Equatable equality so SwiftUI avoids infinite layout loops
+                #expect(mCollapsed == baseline)
+                #expect(mExpanded.width <= geo.screenFrame.width - 24)
+            }
+        }
+        let elapsedMs = Date().timeIntervalSince(start) * 1000.0
+        #expect(elapsedMs < 250.0, "2000 visual Notch metric computations took \(elapsedMs)ms (expected < 250ms)")
+    }
+
+    @Test("27. Main thread stays responsive (<100ms) under parallel Notch & error-logger background work")
+    @MainActor
+    func test27_MainThreadResponsivenessDuringParallelNotchAndLoggerWork() async {
+        #expect(InternalErrorLogger.isRunningUnderTests == true)
+
+        // Launch 6 parallel background workers simulating Notch telemetry + error sanitization load
+        let bgTask = Task.detached(priority: .utility) {
+            await withTaskGroup(of: Void.self) { group in
+                for w in 0..<6 {
+                    group.addTask {
+                        for i in 0..<150 {
+                            _ = InternalErrorLogger.sanitizeForPublicReport("/Users/tester\(w)/Music/track_\(i).mp3 user@test.com")
+                            _ = NotchTrackInfo.formatTime(Double(i))
+                        }
+                    }
+                }
+            }
+        }
+
+        // Measure 15 consecutive MainActor hops while background workers are active
+        var maxHopMs: Double = 0
+        for _ in 0..<15 {
+            let hopStart = ProcessInfo.processInfo.systemUptime
+            await Task.yield()
+            let hopMs = (ProcessInfo.processInfo.systemUptime - hopStart) * 1000.0
+            maxHopMs = max(maxHopMs, hopMs)
+        }
+
+        await bgTask.value
+        #expect(maxHopMs < 100.0, "Main thread hop stalled for \(maxHopMs)ms during parallel Notch work")
+    }
+
+    @Test("28. Tap preferences, 6 presets, 47 actions, and custom keyboard shortcut parser")
+    @MainActor
+    func test28_TapPreferencesPresetsAndShortcutParser() {
+        let suiteName = "com.macfileexplorer.tests.tap.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let prefs = TapPreferences(defaults: defaults)
+        #expect(prefs.slots.count == 6)
+        #expect(TapActionType.allCases.count >= 45)
+        #expect(TapPreset.allCases.count == 6)
+
+        // Default daily preset: Left x1 = Copy, Right x1 = Play/Pause
+        #expect(prefs.slot(side: .left, tapCount: 1).actionType == .copy)
+        #expect(prefs.slot(side: .right, tapCount: 1).actionType == .mediaPlayPause)
+
+        // Switching to anySide maps both sides to the unified 1/2/3 slots
+        prefs.layout = .anySide
+        #expect(prefs.slot(side: .right, tapCount: 2).actionType == prefs.slot(side: .left, tapCount: 2).actionType)
+
+        // Applying MacFileExplorer preset configures native tools
+        prefs.layout = .sides
+        prefs.applyPreset(.macFileExplorer)
+        #expect(prefs.slot(side: .left, tapCount: 1).actionType == .toggleClipboardHistory)
+        #expect(prefs.slot(side: .right, tapCount: 1).actionType == .toggleNotchExpanded)
+
+        // Updating a custom parameter slot persists cleanly
+        prefs.updateSlot(side: .right, tapCount: 3, actionType: .openURL, parameter: "https://example.com")
+        let reloaded = TapPreferences(defaults: defaults)
+        #expect(reloaded.slot(side: .right, tapCount: 3).actionType == .openURL)
+        #expect(reloaded.slot(side: .right, tapCount: 3).parameter == "https://example.com")
+
+        // Custom keyboard shortcut parser handles text and symbols
+        let parsed1 = TapActionExecutor.parseKeyboardShortcut("cmd+shift+p")
+        #expect(parsed1?.keyCode == 35)
+        #expect(parsed1?.cgFlags.contains(.maskCommand) == true)
+        #expect(parsed1?.cgFlags.contains(.maskShift) == true)
+
+        let parsed2 = TapActionExecutor.parseKeyboardShortcut("⌘⇧K")
+        #expect(parsed2?.keyCode == 40)
+        #expect(parsed2?.cgFlags.contains(.maskCommand) == true)
+
+        #expect(TapActionExecutor.parseKeyboardShortcut("invalid_unknown_key_xyz") == nil)
+    }
+
+    @Test("29. TapDetectorEngine classifies 1/2/3 knocks, Left vs Right sides, invertSides, and typing suppression")
+    func test29_TapDetectorEngineKnocksSidesAndTypingRejection() {
+        func feedQuiet(engine: TapDetectorEngine, start: Double, duration: Double) -> Double {
+            var t = start
+            let dt = 0.002 // 500 Hz synthetic cadence
+            while t < start + duration {
+                _ = engine.processSync(TapSensorSample(timestamp: t, x: 0.0005, y: 0, z: 0.0005, magnitude: 0.001, rawMagnitude: 1.0))
+                t += dt
+            }
+            return t
+        }
+
+        func feedKnock(engine: TapDetectorEngine, start: Double, sideX: Double, peakMag: Double = 0.12) -> (Double, TapDetectedGesture?) {
+            var t = start
+            let dt = 0.002
+            var emitted: TapDetectedGesture?
+            // Sharp attack in first 30 ms, then quick decay
+            for i in 0..<45 {
+                let elapsed = Double(i) * dt
+                let decay = exp(-elapsed / 0.012)
+                let x = sideX * decay
+                let mag = peakMag * decay
+                if let g = engine.processSync(TapSensorSample(timestamp: t, x: x, y: 0, z: mag * 0.6, magnitude: mag, rawMagnitude: 1.0 + mag * 0.2)) {
+                    emitted = g
+                }
+                t += dt
+            }
+            return (t, emitted)
+        }
+
+        let engine = TapDetectorEngine(config: TapDetectorConfig(
+            sensitivity: 0.70,
+            snrStrictness: 1.8,
+            groupingWindow: 0.32,
+            invertSides: false,
+            sideBias: 0.0,
+            ignoreWhileTyping: true,
+            layout: .sides
+        ))
+        engine.keyIdleSecondsProvider = { 5.0 } // User not typing
+
+        // 1) Single knock on LEFT (-X)
+        var t = feedQuiet(engine: engine, start: 1.0, duration: 0.15)
+        let (tAfterL1, gImmediate1) = feedKnock(engine: engine, start: t, sideX: -0.09)
+        #expect(gImmediate1 == nil)
+        t = feedQuiet(engine: engine, start: tAfterL1, duration: 0.40)
+        let g1 = engine.flushPendingSync(at: t)
+        // Either emitted during quiet tail or at flush
+        var captured1: TapDetectedGesture? = g1
+        if captured1 == nil {
+            // Re-run with callback capture to verify emission happened during quiet tail
+            let e2 = TapDetectorEngine(config: engine.currentConfig())
+            e2.keyIdleSecondsProvider = { 5.0 }
+            var found: [TapDetectedGesture] = []
+            e2.onGesture = { found.append($0) }
+            var t2 = feedQuiet(engine: e2, start: 1.0, duration: 0.15)
+            (t2, _) = feedKnock(engine: e2, start: t2, sideX: -0.09)
+            t2 = feedQuiet(engine: e2, start: t2, duration: 0.40)
+            _ = e2.flushPendingSync(at: t2)
+            captured1 = found.first
+        }
+        #expect(captured1?.side == .left)
+        #expect(captured1?.tapCount == 1)
+
+        // 2) Double knock on RIGHT (+X)
+        let eDouble = TapDetectorEngine(config: engine.currentConfig())
+        eDouble.keyIdleSecondsProvider = { 5.0 }
+        var doubleGestures: [TapDetectedGesture] = []
+        eDouble.onGesture = { doubleGestures.append($0) }
+        var td = feedQuiet(engine: eDouble, start: 10.0, duration: 0.15)
+        (td, _) = feedKnock(engine: eDouble, start: td, sideX: +0.09)
+        td = feedQuiet(engine: eDouble, start: td, duration: 0.08)
+        (td, _) = feedKnock(engine: eDouble, start: td, sideX: +0.09)
+        td = feedQuiet(engine: eDouble, start: td, duration: 0.42)
+        _ = eDouble.flushPendingSync(at: td)
+        #expect(doubleGestures.count == 1)
+        #expect(doubleGestures.first?.side == .right)
+        #expect(doubleGestures.first?.tapCount == 2)
+
+        // 3) Triple knock on LEFT (-X) with invertSides = true -> emits RIGHT x3 immediately
+        var invCfg = engine.currentConfig()
+        invCfg.invertSides = true
+        let eTriple = TapDetectorEngine(config: invCfg)
+        eTriple.keyIdleSecondsProvider = { 5.0 }
+        var tripleGestures: [TapDetectedGesture] = []
+        eTriple.onGesture = { tripleGestures.append($0) }
+        var tt = feedQuiet(engine: eTriple, start: 20.0, duration: 0.15)
+        (tt, _) = feedKnock(engine: eTriple, start: tt, sideX: -0.09)
+        tt = feedQuiet(engine: eTriple, start: tt, duration: 0.07)
+        (tt, _) = feedKnock(engine: eTriple, start: tt, sideX: -0.09)
+        tt = feedQuiet(engine: eTriple, start: tt, duration: 0.07)
+        (tt, _) = feedKnock(engine: eTriple, start: tt, sideX: -0.09)
+        tt = feedQuiet(engine: eTriple, start: tt, duration: 0.05)
+        #expect(tripleGestures.count == 1)
+        #expect(tripleGestures.first?.side == .right)
+        #expect(tripleGestures.first?.tapCount == 3)
+
+        // 4) Typing suppression rejects knock when last keyDown was 0.08s ago
+        let eTyping = TapDetectorEngine(config: engine.currentConfig())
+        eTyping.keyIdleSecondsProvider = { 0.08 }
+        var typingGestures: [TapDetectedGesture] = []
+        eTyping.onGesture = { typingGestures.append($0) }
+        var tk = feedQuiet(engine: eTyping, start: 30.0, duration: 0.15)
+        (tk, _) = feedKnock(engine: eTyping, start: tk, sideX: -0.10)
+        tk = feedQuiet(engine: eTyping, start: tk, duration: 0.45)
+        _ = eTyping.flushPendingSync(at: tk)
+        #expect(typingGestures.isEmpty)
+    }
+
+    @Test("30. TapHUDPanel is non-activating and TapDetectorEngine processes 4000 high-rate samples quickly")
+    @MainActor
+    func test30_TapHUDPanelNonActivatingAndDetectorPerformance() {
+        let panel = TapHUDPanel(contentRect: NSRect(x: 0, y: 0, width: 320, height: 64))
+        #expect(panel.canBecomeKey == false)
+        #expect(panel.canBecomeMain == false)
+        #expect(panel.ignoresMouseEvents == true)
+
+        let engine = TapDetectorEngine()
+        engine.keyIdleSecondsProvider = { 5.0 }
+        let start = Date()
+        for i in 0..<4000 {
+            let t = Double(i) * 0.00125 // 800 Hz for 5 seconds
+            _ = engine.processSync(TapSensorSample(timestamp: t, x: 0.0004, y: 0.0002, z: 0.0003, magnitude: 0.0012, rawMagnitude: 1.0))
+        }
+        let elapsedMs = Date().timeIntervalSince(start) * 1000.0
+        #expect(elapsedMs < 200.0, "4000 SPU samples took \(elapsedMs)ms (expected < 200ms)")
+    }
 }

@@ -981,6 +981,16 @@ extension HelpGuideView {
 
     private static let highlightedTopics: [HelpTopicCard] = [
         HelpTopicCard(
+            id: "hl-v290-tap-chassis-notch-lid",
+            icon: "hand.tap.fill",
+            badgeES: "Nuevo · v2.9",
+            badgeEN: "New · v2.9",
+            titleES: "Menú «Tap»: golpes en el chasis, 7 animaciones transparentes en el Notch y efectos al abrir la tapa",
+            titleEN: "«Tap» Menu: Chassis Knocks, 7 Transparent Notch Animations & Mac Lid FX",
+            bodyES: "Desde el nuevo menú superior «Tap» podés configurar 1, 2 o 3 golpes suaves a la izquierda o derecha de tu MacBook para disparar más de 45 acciones (Copiar, Pegar, Aceptar/Rechazar IA, Capturas, Dictado, Play/Pausa/Volumen, Bloquear, acoplar ventanas, Atajos de Apple y más) con 6 presets rápidos, calibración en vivo y 7 animaciones flotantes transparentes alrededor del Notch. Además, podés activar 5 sonidos graciosos de puerta y un saludo animado con efectos especiales al abrir o cerrar la pantalla.",
+            bodyEN: "From the new top-level «Tap» menu, configure 1, 2, or 3 light knocks on the left or right side of your MacBook to trigger 45+ actions (Copy, Paste, AI Accept/Reject, Screenshots, Dictation, Media & Volume, Lock Screen, Window Tiling, Apple Shortcuts & more) with 6 quick presets, live calibration, and 7 transparent floating animations around the Notch. You can also enable 5 funny door sounds and a special-effects animated welcome when opening or closing the lid."
+        ),
+        HelpTopicCard(
             id: "hl-v280-notch-calendar-eq-decoy",
             icon: "calendar.badge.clock",
             badgeES: "Nuevo · v2.8",
@@ -1314,6 +1324,14 @@ extension HelpGuideView {
             titleEN: "Reopen Setup Wizard, Replay Interactive Tour & Post-Upgrade Highlights (Help Menu)",
             bodyES: "Podés volver a abrir el asistente en cualquier momento desde Ayuda → Asistente de instalación inicial… (precargando tus ajustes actuales) o iniciar los globitos guiados desde Ayuda → Iniciar tour interactivo… y suspenderlos cuando quieras con «Suspender tour» o Esc. Cuando actualizás desde una versión anterior, MacFileExplorer detecta el cambio automáticamente y abre las Notas de la versión destacando solo lo nuevo desde tu versión previa, con un botón «Ver todo sin resaltar» si preferís la vista clásica.",
             bodyEN: "Reopen the setup assistant anytime via Help → Setup Wizard… (pre-filled with your current settings) or launch the guided callout bubbles via Help → Start Interactive Tour… and stop them anytime with «Stop Tour» or Esc. Whenever you update from an older version, MacFileExplorer automatically detects the upgrade and opens Release Notes highlighting only what's new since your previous version, with a «View all without highlights» button whenever you want the classic view."
+        ),
+        HelpTopicCard(
+            id: "cfg-tap-chassis-and-lid",
+            icon: "hand.tap.fill",
+            titleES: "Tap: Golpes en el chasis, precisión, animaciones en el Notch y tapa del Mac (Menú Tap)",
+            titleEN: "Tap: Chassis Knocks, Precision, Notch Animations & Mac Lid FX (Tap Menu)",
+            bodyES: "Arranca desactivado por defecto. Desde «Tap → Configuración de Tap…» elegís 1, 2 o 3 golpes (Izquierda/Derecha o Cualquier lado), más de 45 acciones, 6 presets rápidos, calibración en vivo (sensibilidad, precisión SNR, ventana de agrupación, enfriamiento, sesgo lateral e ignorar al escribir), 7 animaciones transparentes en el Notch y efectos al abrir/cerrar la tapa (5 sonidos graciosos de puerta + 5 estilos de bienvenida animada).",
+            bodyEN: "Starts disabled by default. Under «Tap → Tap Settings…» configure 1, 2, or 3 knocks (Left/Right or Any Side), 45+ actions, 6 quick presets, live calibration (sensitivity, SNR strictness, grouping window, cooldown, side bias, and typing protection), 7 transparent Notch animations, and lid open/close FX (5 funny door sounds + 5 animated welcome styles)."
         ),
         HelpTopicCard(
             id: "cfg-notch-calendar-eq-decoy",

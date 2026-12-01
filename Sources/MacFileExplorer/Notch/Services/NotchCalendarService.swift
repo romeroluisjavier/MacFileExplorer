@@ -665,25 +665,56 @@ private final class HeadlessGoogleCalendarScraper: NSObject, WKNavigationDelegat
                     dayHeaderText: dayHeaderText
                 };
                 results.push(record);
-                if (!meetUrl && elementsForPopupEnrichment.length < 8) {
+                if (!meetUrl) {
                     elementsForPopupEnrichment.push({ el, record });
                 }
             });
 
-            // Enriquecer en vivo los primeros eventos sin Meet abriendo su tarjeta emergente en segundo plano (~220ms c/u)
-            for (const entry of elementsForPopupEnrichment) {
+            // Priorizar eventos de HOY y próximos días (nunca gastar el cupo en días pasados)
+            const nowD = new Date();
+            const todayDateKey = ((nowD.getFullYear() - 1970) << 9) | ((nowD.getMonth() + 1) << 5) | nowD.getDate();
+            const todayYYYYMMDD = nowD.getFullYear() * 10000 + (nowD.getMonth() + 1) * 100 + nowD.getDate();
+            const isTodayOrFuture = (rec) => {
+                if (rec.dateKey && /^\\d+$/.test(rec.dateKey)) {
+                    return parseInt(rec.dateKey, 10) >= todayDateKey;
+                }
+                if (rec.dataDate && /^\\d{8}$/.test(rec.dataDate)) {
+                    return parseInt(rec.dataDate, 10) >= todayYYYYMMDD;
+                }
+                return true;
+            };
+            const prioritized = elementsForPopupEnrichment
+                .filter(e => isTodayOrFuture(e.record))
+                .slice(0, 16);
+
+            // Enriquecer en vivo eventos de hoy/próximos abriendo su tarjeta emergente en segundo plano
+            for (const entry of prioritized) {
                 try {
                     entry.el.click();
-                    await delay(230);
-                    const dialog = document.querySelector('[role="dialog"], [data-details-dialog], .pdqVLc, .RDlrG');
-                    if (dialog) {
-                        const found = findMeetInRoot(dialog);
-                        if (found) entry.record.meetUrl = found;
+                    let found = null;
+                    for (let attempt = 0; attempt < 6; attempt++) {
+                        await delay(80);
+                        const dialog = document.querySelector('[role="dialog"], [data-details-dialog], .pdqVLc, .RDlrG');
+                        if (dialog) {
+                            found = findMeetInRoot(dialog);
+                        }
+                        if (!found) {
+                            const directLinks = document.querySelectorAll('a[href*="meet.google.com/"], a[href*="zoom.us/j/"], a[href*="teams.microsoft.com/l/meetup-join/"]');
+                            for (const a of directLinks) {
+                                const resolved = unwrapMeetUrl(a.href || a.getAttribute('href') || '');
+                                if (resolved && !resolved.toLowerCase().includes('/home') && !resolved.toLowerCase().includes('/landing')) {
+                                    found = resolved;
+                                    break;
+                                }
+                            }
+                        }
+                        if (found) break;
                     }
+                    if (found) entry.record.meetUrl = found;
                     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', keyCode: 27, bubbles: true }));
                     const closeBtn = document.querySelector('[role="dialog"] button[aria-label*="Close"], [role="dialog"] button[aria-label*="Cerrar"]');
                     if (closeBtn) closeBtn.click();
-                    await delay(60);
+                    await delay(50);
                 } catch (_) {}
             }
 

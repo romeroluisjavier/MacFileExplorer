@@ -95,6 +95,7 @@ public final class InternalErrorLogger: @unchecked Sendable {
     private var watchdogTimer: DispatchSourceTimer?
     private let lock = NSLock()
     private var lastMainThreadHeartbeat = Date()
+    private var lastSlowMainThreadStack: String?
 
     public static let logFileURL: URL = {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
@@ -143,7 +144,7 @@ public final class InternalErrorLogger: @unchecked Sendable {
         return NSClassFromString("XCTestCase") != nil
     }
 
-    /// Registra un evento `INTERNAL_ERROR` con categoría, mensaje y stack trace actual.
+    /// Registra un evento `INTERNAL_ERROR` con categoría, mensaje, metadatos de versión/hilo y stack trace actual.
     public func logError(
         category: String,
         message: String,
@@ -152,11 +153,20 @@ public final class InternalErrorLogger: @unchecked Sendable {
     ) {
         guard !Self.isRunningUnderTests else { return }
         let timestamp = ISO8601DateFormatter().string(from: Date())
-        let stack = includeStackTrace ? Thread.callStackSymbols.prefix(20).joined(separator: "\n  ") : ""
+        let stack = includeStackTrace ? Thread.callStackSymbols.prefix(24).joined(separator: "\n  ") : ""
         let sanitizedMessage = Self.sanitizeForPublicReport(message)
-        let contextText = context.isEmpty
+
+        var enriched = context
+        if enriched["appVersion"] == nil {
+            enriched["appVersion"] = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "dev"
+        }
+        if enriched["thread"] == nil {
+            enriched["thread"] = Thread.isMainThread ? "main" : (Thread.current.name?.isEmpty == false ? Thread.current.name! : "background")
+        }
+
+        let contextText = enriched.isEmpty
             ? ""
-            : "\nContext: " + context
+            : "\nContext: " + enriched
                 .map { "\($0.key)=\(Self.sanitizeForPublicReport($0.value))" }
                 .sorted()
                 .joined(separator: ", ")
@@ -174,12 +184,31 @@ public final class InternalErrorLogger: @unchecked Sendable {
         }
     }
 
+    /// Registra una operación lenta o hilo bloqueado con su duración exacta y stack trace para diagnóstico.
+    public func logSlowOperation(
+        category: String = "SLOW_THREAD",
+        operation: String,
+        durationSeconds: TimeInterval,
+        context: [String: String] = [:]
+    ) {
+        var enriched = context
+        enriched["operation"] = operation
+        enriched["durationMs"] = String(Int((durationSeconds * 1000).rounded()))
+        logError(
+            category: category,
+            message: String(format: "Operación lenta '%@' tardó %.2fs.", operation, durationSeconds),
+            context: enriched,
+            includeStackTrace: true
+        )
+    }
+
     /// Registra un error Swift no fatal evitando registrar cancelaciones normales del usuario o falta de internet.
+    /// Incluye stack trace por defecto para facilitar la reproducción de bugs.
     public func logNonFatalError(
         category: String,
         error: Error,
         context: [String: String] = [:],
-        includeStackTrace: Bool = false
+        includeStackTrace: Bool = true
     ) {
         let nsError = error as NSError
         if nsError.domain == NSCocoaErrorDomain && nsError.code == NSUserCancelledError {
@@ -544,7 +573,7 @@ public final class InternalErrorLogger: @unchecked Sendable {
         }
     }
 
-    // MARK: - Watchdog de Cuelgues del Hilo Principal (> 3.0s sin responder, coalescido para Apple Silicon)
+    // MARK: - Watchdog de Cuelgues y Lentitud del Hilo Principal (> 1.2s lento, > 3.0s hang)
 
     private func startMainThreadHangWatchdog() {
         let timer = DispatchSource.makeTimerSource(queue: watchdogQueue)
@@ -554,11 +583,27 @@ public final class InternalErrorLogger: @unchecked Sendable {
             let semaphore = DispatchSemaphore(value: 0)
             let checkStartUptime = ProcessInfo.processInfo.systemUptime
             let checkStartWall = Date()
+
             DispatchQueue.main.async {
+                let recoveryAwake = ProcessInfo.processInfo.systemUptime - checkStartUptime
+                let recoveryWall = Date().timeIntervalSince(checkStartWall)
                 self.lock.lock()
                 self.lastMainThreadHeartbeat = Date()
+                if recoveryAwake >= 1.2, abs(recoveryWall - recoveryAwake) < 2.0 {
+                    self.lastSlowMainThreadStack = Thread.callStackSymbols.prefix(24).joined(separator: "\n  ")
+                }
                 self.lock.unlock()
                 semaphore.signal()
+
+                // Si el hilo principal tardó entre 1.2s y 3.0s (lento pero sin timeout), registrarlo con stack trace
+                if recoveryAwake >= 1.2, recoveryAwake < 3.0, abs(recoveryWall - recoveryAwake) < 2.0 {
+                    self.logError(
+                        category: "MAIN_THREAD_SLOW",
+                        message: String(format: "El hilo principal tardó %.2fs en responder (bloqueo parcial de UI).", recoveryAwake),
+                        context: ["durationMs": String(Int((recoveryAwake * 1000).rounded()))],
+                        includeStackTrace: true
+                    )
+                }
             }
             let waitResult = semaphore.wait(timeout: .now() + 3.0)
             if waitResult == .timedOut {
@@ -568,10 +613,22 @@ public final class InternalErrorLogger: @unchecked Sendable {
                 guard awakeElapsed >= 2.8, abs(wallElapsed - awakeElapsed) < 2.0 else {
                     return
                 }
+                self.lock.lock()
+                let recoveredStack = self.lastSlowMainThreadStack
+                self.lock.unlock()
+
+                var ctx: [String: String] = [
+                    "durationMs": String(Int((awakeElapsed * 1000).rounded())),
+                    "thread": "main-hung"
+                ]
+                if let recoveredStack, !recoveredStack.isEmpty {
+                    ctx["recoveredMainStack"] = recoveredStack
+                }
                 self.logError(
                     category: "MAIN_THREAD_HANG",
                     message: String(format: "El hilo principal tardó más de %.2fs en responder (posible cuelgue / freeze).", awakeElapsed),
-                    includeStackTrace: false
+                    context: ctx,
+                    includeStackTrace: true
                 )
             }
         }

@@ -311,6 +311,16 @@ public final class LocalizationManager: NSObject, NSMenuDelegate {
 
         let targetSpanish = isSpanish
 
+        // Quitar el menú superior "Window / Ventana" redundante porque ahora vive como submenú dentro de Archivo / File
+        let topWindowItems = mainMenu.items.filter { item in
+            let t = item.title
+            let st = item.submenu?.title ?? ""
+            return t == "Window" || t == "Ventana" || st == "Window" || st == "Ventana"
+        }
+        for windowTopItem in topWindowItems {
+            mainMenu.removeItem(windowTopItem)
+        }
+
         for topItem in mainMenu.items {
             if let submenu = topItem.submenu {
                 ensureDelegateInstalled(on: submenu)

@@ -2,7 +2,24 @@
 
 > ☕ **MacFileExplorer es 100% gratis y sin anuncios.** Si te resulta útil y querés colaborar con una **propina opcional** para apoyar el desarrollo, podés invitar un café en [**ko-fi.com/luisjavierromero**](https://ko-fi.com/luisjavierromero) *(o escanear el código QR desde *Acerca de MacFileExplorer* o *Ayuda → Historial de releases* dentro de la app)*.
 
-## Versión 2.8.3 (Versión Actual)
+## Versión 2.9.0 (Versión Actual)
+
+- **Instalador (GitHub Releases):** [`MacFileExplorer-2.9.0.dmg`](https://github.com/romeroluisjavier/MacFileExplorer/releases/download/v2.9.0/MacFileExplorer-2.9.0.dmg) *(copia local: [`./MacFileExplorer-2.9.0.dmg`](./MacFileExplorer-2.9.0.dmg))*
+- **Tamaño:** ~35 MB
+- **Arquitectura:** Binario Universal (`arm64` Apple Silicon + `x86_64` Intel)
+- **Requisitos del sistema:** macOS 14.0 (Sonoma) o posterior
+
+### Novedades principales en la v2.9.0:
+1. **Nuevo menú «Tap» (golpes en el chasis del MacBook)**:
+   - Configurá **1, 2 o 3 golpes** a la izquierda o derecha del chasis para disparar **más de 45 acciones** (Copiar, Pegar, Deshacer, Aceptar/Rechazar IA, Capturas, Dictado, Multimedia/Volumen, Mission Control, Bloquear pantalla, acoplar ventanas, abrir apps/URLs, Atajos de Apple, comandos de Terminal y acciones nativas de MacFileExplorer), con **6 presets rápidos**, calibración en vivo y protección automática mientras escribís.
+2. **7 animaciones transparentes en el Notch + efectos al abrir o cerrar la pantalla**:
+   - Elegí entre **7 animaciones flotantes sin recuadro negro** alrededor del Notch al hacer Tap, y activá **5 sonidos graciosos de puerta** o un **mensaje de bienvenida animado con efectos especiales** al abrir o cerrar la pantalla del MacBook.
+3. **Barra de menús más compacta**:
+   - **Ir** y **Ventana** ahora viven como submenús dentro de **Archivo**, e **Idioma** dentro de **Ver**.
+
+---
+
+## Versión 2.8.3
 
 - **Instalador (GitHub Releases):** [`MacFileExplorer-2.8.3.dmg`](https://github.com/romeroluisjavier/MacFileExplorer/releases/download/v2.8.3/MacFileExplorer-2.8.3.dmg) *(copia local: [`./MacFileExplorer-2.8.3.dmg`](./MacFileExplorer-2.8.3.dmg))*
 - **Tamaño:** ~33 MB

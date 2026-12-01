@@ -95,6 +95,40 @@ public enum ReleaseNotesCatalog {
 
     public static let sections: [ReleaseNoteSection] = [
         ReleaseNoteSection(
+            id: "v2.9.0-tap-chassis-knocks-notch-fx-and-lid-effects",
+            semanticVersion: "2.9.0",
+            versionLabelES: "Versión 2.9.0 — Nuevo menú «Tap» (golpes en el chasis), animaciones transparentes en el Notch y efectos al abrir/cerrar el Mac",
+            versionLabelEN: "Version 2.9.0 — New «Tap» Menu (Chassis Knocks), Transparent Notch Animations & Mac Lid Open/Close FX",
+            dateLabelES: "1 dic 2026",
+            dateLabelEN: "Dec 1, 2026",
+            items: [
+                ReleaseNoteItem(
+                    id: "language-menu-moved-inside-view",
+                    icon: "menubar.rectangle",
+                    titleES: "Barra de menús más compacta: «Ir» y «Ventana» dentro de «Archivo», e «Idioma» dentro de «Ver»",
+                    titleEN: "Cleaner Menu Bar: «Go» & «Window» Inside «File», and «Language» Inside «View»",
+                    summaryES: "Se reorganizó la barra superior para que quede más limpia y cómoda: los menús «Ir» y «Ventana» ahora están como submenús dentro de «Archivo», y el selector de «Idioma» dentro de «Ver».",
+                    summaryEN: "Reorganized the top menu bar so it stays clean and uncluttered: «Go» and «Window» are now submenus inside «File», and «Language» lives inside «View»."
+                ),
+                ReleaseNoteItem(
+                    id: "tap-notch-animations-and-lid-door-welcome-fx",
+                    icon: "sparkles",
+                    titleES: "7 animaciones transparentes de «Tap» alrededor del Notch y efectos al abrir/cerrar la pantalla",
+                    titleEN: "7 Transparent Floating «Tap» Notch Animations & Funny Door / Welcome FX on Mac Lid",
+                    summaryES: "En el menú «Tap» → «Notch y Tapa del Mac…» ahora podés elegir entre 7 animaciones flotantes con fondo transparente que animan el contorno visible del Notch sin bajar ningún recuadro negro (Arcos de impacto lateral, Halo expansivo, Contorno Neón, Chispas estelares, Alas sísmicas, Cometa láser y Orbes flotantes). Además, podés activar efectos en tiempo real al abrir o cerrar el monitor de tu MacBook: 5 sonidos graciosos de puerta y un mensaje de bienvenida animado con efectos especiales.",
+                    summaryEN: "In «Tap» → «Notch & Mac Lid FX…» you can now pick from 7 transparent floating animations around the visible Notch rim without dropping a dark slab (Side Impact Arcs, Transparent Pulse Halo, Floating Neon Rim, Floating Star Sparks, Floating Seismic Wings, Orbital Laser Comet, and Floating Glow Orbs). Plus real-time funny door sounds and an animated special-effects welcome when opening or closing the MacBook lid."
+                ),
+                ReleaseNoteItem(
+                    id: "tap-chassis-knock-gestures-menu",
+                    icon: "hand.tap.fill",
+                    titleES: "Nuevo menú «Tap»: ejecutá acciones golpeando el chasis de tu Mac",
+                    titleEN: "New «Tap» Menu: Trigger Actions by Knocking Your Mac Chassis",
+                    summaryES: "Se sumó el menú superior «Tap» para configurar 1, 2 o 3 golpes suaves en el chasis del MacBook, distinguiendo entre el lado izquierdo y el derecho (o cualquier lado). Incluye más de 45 acciones (Copiar, Pegar, Deshacer, aceptar/rechazar IA, Capturas, Dictado, Play/Pausa/Volumen, Mission Control, Bloquear pantalla, acoplar ventanas, abrir apps, URLs, Atajos de Apple, comandos de Terminal y acciones nativas de MacFileExplorer), 6 presets rápidos, calibración en vivo de sensibilidad/precisión y protección automática mientras escribís.",
+                    summaryEN: "Added the top-level «Tap» menu to trigger actions with 1, 2, or 3 light knocks on your MacBook chassis, distinguishing between the left and right sides (or any side). Includes 45+ actions (Copy, Paste, Undo, AI Accept/Reject, Screenshots, Dictation, Media & Volume, Mission Control, Lock Screen, Window Tiling, Open App/URL, Apple Shortcuts, Shell commands, and native MacFileExplorer tools), 6 quick presets, live sensitivity/precision calibration, and automatic typing protection."
+                )
+            ]
+        ),
+        ReleaseNoteSection(
             id: "v2.8.3-notch-playback-styles-meet-alert-stability-and-sizing",
             semanticVersion: "2.8.3",
             versionLabelES: "Versión 2.8.3 — Estilos de botones de reproducción en el «Notch», avisos de Meet estables y ajuste multi-resolución",
