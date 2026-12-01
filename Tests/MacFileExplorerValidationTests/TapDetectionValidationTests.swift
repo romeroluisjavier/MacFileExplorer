@@ -775,4 +775,43 @@ struct TapDetectionValidationTests {
         let drained = synth.flushQueueForTesting(timeoutSeconds: 2.0)
         #expect(drained == true, "Audio queue deadlocked during rapid interrupt previews (Test Close)")
     }
+
+    @Test("T18. Lid ignores brief micro-adjustments (<10°) and suppresses false Tap detection during lid motion")
+    func test18_LidRequiresSustainedSweepAndSuppressesFalseTap() {
+        // 1. Micro-ajustes breves (< 10°) no deben disparar sonido de puerta (.moving)
+        var machine = TapLidAngleStateMachine(movementDeadzoneDegrees: 1.5, sustainedMovementDegrees: 10.0)
+        #expect(machine.ingest(angleDegrees: 100.0, timestamp: 1.0).isEmpty)
+        let small1 = machine.ingest(angleDegrees: 103.5, timestamp: 1.15)
+        let small2 = machine.ingest(angleDegrees: 106.5, timestamp: 1.30)
+        #expect(!small1.contains { if case .moving = $0 { return true }; return false })
+        #expect(!small2.contains { if case .moving = $0 { return true }; return false })
+
+        // Un barrido sostenido (>= 10° acumulados en la misma dirección) sí dispara .moving
+        let sustained = machine.ingest(angleDegrees: 112.0, timestamp: 1.45)
+        #expect(sustained.contains { if case .moving(.opening, _, _) = $0 { return true }; return false })
+
+        // 2. Mover la tapa suprime falsos Taps en TapDetectorEngine durante 0.85 s
+        let engine = TapDetectorEngine(config: TapDetectorConfig(
+            sensitivity: 0.75,
+            snrStrictness: 1.8,
+            groupingWindow: 0.28,
+            ignoreWhileTyping: false
+        ))
+        var gestures: [TapDetectedGesture] = []
+        engine.onGesture = { gestures.append($0) }
+
+        var t = feedQuiet(engine: engine, start: 10.0, duration: 0.14)
+        engine.recordLidActivity(at: t)
+        t = feedKnock(engine: engine, start: t + 0.05, deltaX: -0.10, peakMag: 0.14)
+        t = feedQuiet(engine: engine, start: t, duration: 0.35)
+        _ = engine.flushPendingSync(at: t)
+        #expect(gestures.isEmpty, "Lid movement must suppress false Tap detection")
+
+        // Pasados > 0.85 s desde el último movimiento de tapa, un Tap real vuelve a detectarse
+        t = feedQuiet(engine: engine, start: t + 0.65, duration: 0.14)
+        t = feedKnock(engine: engine, start: t, deltaX: -0.10, peakMag: 0.14)
+        t = feedQuiet(engine: engine, start: t, duration: 0.35)
+        _ = engine.flushPendingSync(at: t)
+        #expect(gestures.count == 1)
+    }
 }

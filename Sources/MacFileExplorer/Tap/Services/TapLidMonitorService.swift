@@ -20,15 +20,22 @@ public struct TapLidAngleStateMachine: Sendable {
     private var minAngleInEpisode: Double = 180.0
     private var lastWelcomeTimestamp: Double = -100.0
     private var accumulatedOpenDelta: Double = 0.0
+    private var accumulatedDirectionalDelta: Double = 0.0
+    private var activeSweepDirection: TapLidMovementDirection = .idle
+    private var lastRawMoveTimestamp: Double = -100.0
+    private var isSustainedMoving: Bool = false
 
     public var movementDeadzoneDegrees: Double
+    public var sustainedMovementDegrees: Double
     public var welcomeCooldownSeconds: Double
 
     public init(
         movementDeadzoneDegrees: Double = 1.5,
+        sustainedMovementDegrees: Double = 10.0,
         welcomeCooldownSeconds: Double = 8.0
     ) {
         self.movementDeadzoneDegrees = movementDeadzoneDegrees
+        self.sustainedMovementDegrees = sustainedMovementDegrees
         self.welcomeCooldownSeconds = welcomeCooldownSeconds
     }
 
@@ -38,6 +45,10 @@ public struct TapLidAngleStateMachine: Sendable {
         lastDirection = .idle
         minAngleInEpisode = 180.0
         accumulatedOpenDelta = 0.0
+        accumulatedDirectionalDelta = 0.0
+        activeSweepDirection = .idle
+        lastRawMoveTimestamp = -100.0
+        isSustainedMoving = false
     }
 
     public mutating func ingest(angleDegrees: Double, timestamp: Double) -> [TapLidAngleEvent] {
@@ -53,6 +64,13 @@ public struct TapLidAngleStateMachine: Sendable {
         let delta = clamped - prevAngle
         lastTimestamp = timestamp
 
+        // Si dejó de moverse por > 0.65 s, resetear el barrido sostenido
+        if (timestamp - lastRawMoveTimestamp) > 0.65 {
+            accumulatedDirectionalDelta = 0.0
+            activeSweepDirection = .idle
+            isSustainedMoving = false
+        }
+
         // Si el ángulo casi no cambió, quedar en reposo
         guard abs(delta) >= movementDeadzoneDegrees else {
             lastDirection = .idle
@@ -63,13 +81,27 @@ public struct TapLidAngleStateMachine: Sendable {
         }
 
         lastAngle = clamped
+        lastRawMoveTimestamp = timestamp
         let speed = abs(delta) / dt
         let direction: TapLidMovementDirection = delta > 0 ? .opening : .closing
         lastDirection = direction
 
-        var events: [TapLidAngleEvent] = [
-            .moving(direction: direction, angleDegrees: clamped, angularSpeedDegPerSec: speed)
-        ]
+        if activeSweepDirection != direction {
+            activeSweepDirection = direction
+            accumulatedDirectionalDelta = abs(delta)
+            isSustainedMoving = false
+        } else {
+            accumulatedDirectionalDelta += abs(delta)
+        }
+
+        if accumulatedDirectionalDelta >= sustainedMovementDegrees {
+            isSustainedMoving = true
+        }
+
+        var events: [TapLidAngleEvent] = []
+        if isSustainedMoving {
+            events.append(.moving(direction: direction, angleDegrees: clamped, angularSpeedDegPerSec: speed))
+        }
 
         if direction == .closing {
             minAngleInEpisode = min(minAngleInEpisode, clamped)
@@ -98,6 +130,7 @@ public final class TapLidMonitorService: @unchecked Sendable {
     public var onAngleUpdated: ((Double, TapLidMovementDirection) -> Void)?
     public var onLidMoving: ((TapLidMovementDirection, Double, Double) -> Void)?
     public var onLidOpenedForWelcome: ((Double?) -> Void)?
+    public var onLidMotionForTapSuppression: (() -> Void)?
     public var onHardwareStateChanged: ((TapLidHardwareState) -> Void)?
 
     private let lock = NSLock()
@@ -293,8 +326,10 @@ public final class TapLidMonitorService: @unchecked Sendable {
         let angleCb = shouldEmitAngle ? onAngleUpdated : nil
         let movingCb = onLidMoving
         let welcomeCb = onLidOpenedForWelcome
+        let suppressTapCb = (shouldEmitAngle && currentDir != .idle) ? onLidMotionForTapSuppression : nil
         lock.unlock()
 
+        suppressTapCb?()
         angleCb?(angle, currentDir)
 
         for event in events {

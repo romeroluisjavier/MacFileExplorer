@@ -2,7 +2,22 @@
 
 > ☕ **MacFileExplorer es 100% gratis y sin anuncios.** Si te resulta útil y querés colaborar con una **propina opcional** para apoyar el desarrollo, podés invitar un café en [**ko-fi.com/luisjavierromero**](https://ko-fi.com/luisjavierromero) *(o escanear el código QR desde *Acerca de MacFileExplorer* o *Ayuda → Historial de releases* dentro de la app)*.
 
-## Versión 2.9.0 (Versión Actual)
+## Versión 3.0.0 (Versión Actual)
+
+- **Instalador (GitHub Releases):** [`MacFileExplorer-3.0.0.dmg`](https://github.com/romeroluisjavier/MacFileExplorer/releases/download/v3.0.0/MacFileExplorer-3.0.0.dmg) *(copia local: [`./MacFileExplorer-3.0.0.dmg`](./MacFileExplorer-3.0.0.dmg))*
+- **Tamaño:** ~34 MB
+- **Arquitectura:** Binario Universal (`arm64` Apple Silicon + `x86_64` Intel)
+- **Requisitos del sistema:** macOS 14.0 (Sonoma) o posterior
+
+### Novedades principales en la v3.0.0:
+1. **Tap silencioso cuando no hay acción asignada**:
+   - Los gestos configurados en «Sin acción» ya no muestran avisos ni animaciones en el Notch.
+2. **Detección inteligente al mover el monitor del Mac**:
+   - Los sonidos de puerta solo se activan ante un movimiento sostenido de la pantalla (`≥ 10°`) y bloquean automáticamente falsos Taps mientras movés la tapa.
+
+---
+
+## Versión 2.9.0
 
 - **Instalador (GitHub Releases):** [`MacFileExplorer-2.9.0.dmg`](https://github.com/romeroluisjavier/MacFileExplorer/releases/download/v2.9.0/MacFileExplorer-2.9.0.dmg) *(copia local: [`./MacFileExplorer-2.9.0.dmg`](./MacFileExplorer-2.9.0.dmg))*
 - **Tamaño:** ~35 MB

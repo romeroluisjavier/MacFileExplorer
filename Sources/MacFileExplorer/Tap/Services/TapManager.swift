@@ -134,6 +134,9 @@ public final class TapManager {
                 self?.handleLidOpenedForWelcome(angle: angle)
             }
         }
+        lidMonitor.onLidMotionForTapSuppression = { [weak self] in
+            self?.detector.recordLidActivity()
+        }
 
         TaskbarWindowTracker.shared.registerOwnedWindowNumbersProvider(key: "tap") {
             var nums = Set<Int>()
@@ -302,25 +305,6 @@ public final class TapManager {
         let actionLabel = slot.actionSummary(using: loc)
 
         if slot.actionType == .none {
-            if prefs.showNotchAnimation {
-                TapNotchEffectWindowController.shared.showTapAnimation(
-                    style: prefs.notchAnimationStyle,
-                    side: gesture.side,
-                    tapCount: gesture.tapCount,
-                    gestureLabel: gestureLabel,
-                    actionLabel: loc.text(es: "Sin acción asignada", en: "No action assigned"),
-                    symbolName: "hand.tap",
-                    peakMagnitude: gesture.peakMagnitude
-                )
-            }
-            if prefs.showHUD {
-                TapHUDWindowController.shared.showFeedback(
-                    gestureLabel: gestureLabel,
-                    actionLabel: loc.text(es: "Sin acción asignada", en: "No action assigned"),
-                    symbolName: "hand.tap",
-                    isError: false
-                )
-            }
             return
         }
 

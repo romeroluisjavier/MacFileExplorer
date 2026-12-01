@@ -110,10 +110,11 @@ public final class TapDetectorEngine: @unchecked Sendable {
     private var pendingLastTapTime: Double = 0
     private var pendingFlushWorkItem: DispatchWorkItem?
 
-    // Anti-falsos positivos (teclado + ráfaga continua)
+    // Anti-falsos positivos (teclado + ráfaga continua + movimiento de tapa)
     private var recentOnsetTimes: [Double] = []
     private var burstLockoutUntil: Double = 0
     private var lastExternalKeyActivityTime: Double = -10
+    private var lastLidActivityTime: Double = -10
     private var lastRejectReason: String?
 
     // Throttle de telemetría hacia la UI (~20 Hz solo cuando telemetryEnabled == true)
@@ -173,6 +174,14 @@ public final class TapDetectorEngine: @unchecked Sendable {
     public func recordTypingActivity(at timestamp: Double = ProcessInfo.processInfo.systemUptime) {
         stateLock.lock()
         lastExternalKeyActivityTime = max(lastExternalKeyActivityTime, timestamp)
+        stateLock.unlock()
+    }
+
+    /// Registra movimiento de la tapa/monitor del MacBook para suprimir falsos Taps durante 0.85 s.
+    public func recordLidActivity(at timestamp: Double = ProcessInfo.processInfo.systemUptime) {
+        stateLock.lock()
+        lastLidActivityTime = max(lastLidActivityTime, timestamp)
+        clearPendingLocked()
         stateLock.unlock()
     }
 
@@ -303,6 +312,9 @@ public final class TapDetectorEngine: @unchecked Sendable {
             if isAboveThreshold && pastRefractory {
                 if !sample.isSimulated && now < burstLockoutUntil {
                     lastRejectReason = "Vibración continua ignorada"
+                } else if !sample.isSimulated && (now - lastLidActivityTime) < 0.85 {
+                    lastRejectReason = "Movimiento de pantalla ignorado"
+                    lastTapOnsetTime = now
                 } else if !sample.isSimulated && cfg.ignoreWhileTyping && isTypingActiveLocked(at: now) {
                     lastRejectReason = "Ignorado al escribir"
                     lastTapOnsetTime = now

@@ -95,6 +95,24 @@ public enum ReleaseNotesCatalog {
 
     public static let sections: [ReleaseNoteSection] = [
         ReleaseNoteSection(
+            id: "v3.0.0-tap-precision-lid-stability-and-silent-unassigned",
+            semanticVersion: "3.0.0",
+            versionLabelES: "Versión 3.0.0 — Tap sin avisos vacíos, protección al mover la pantalla y Wizard validado",
+            versionLabelEN: "Version 3.0.0 — Silent Unassigned Taps, Lid-Motion Protection & Validated Setup Wizard",
+            dateLabelES: "1 dic 2026",
+            dateLabelEN: "Dec 1, 2026",
+            items: [
+                ReleaseNoteItem(
+                    id: "tap-lid-sustained-and-silent-none",
+                    icon: "hand.tap.fill",
+                    titleES: "Tap silencioso sin acción asignada y detección inteligente al mover el monitor",
+                    titleEN: "Silent Unassigned Taps & Smart Lid-Motion Protection",
+                    summaryES: "Si un gesto de Tap no tiene ninguna acción asignada, ya no muestra avisos ni animaciones. Además, los sonidos de puerta al abrir o cerrar la pantalla ahora solo suenan ante un movimiento sostenido (≥ 10°) y bloquean falsos Taps mientras movés el monitor.",
+                    summaryEN: "Unassigned Tap gestures no longer trigger any HUD or Notch notifications. In addition, MacBook lid door sounds now only trigger on sustained lid movement (≥ 10°) and automatically suppress false Tap detections while moving the screen."
+                )
+            ]
+        ),
+        ReleaseNoteSection(
             id: "v2.9.0-tap-chassis-knocks-notch-fx-and-lid-effects",
             semanticVersion: "2.9.0",
             versionLabelES: "Versión 2.9.0 — Nuevo menú «Tap» (golpes en el chasis), animaciones transparentes en el Notch y efectos al abrir/cerrar el Mac",
