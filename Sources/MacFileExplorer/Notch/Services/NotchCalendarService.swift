@@ -382,17 +382,58 @@ public final class NotchCalendarService: NSObject {
         openGoogleURL(finalURL, accountEmail: email)
     }
 
-    /// Abre el enlace directo de Google Meet / Zoom en Google Chrome (1 clic desde «Unirse a Meet»).
+    /// Abre el enlace directo de Google Meet / Zoom en Google Chrome (1 clic desde «Unirse a Meet», nunca abre Calendar).
     public func joinMeeting(for event: NotchCalendarEvent) {
-        guard let meetURL = event.meetingURL else {
-            openCalendar(for: event)
+        let email = event.accountEmail ?? resolvePreferredGoogleEmail()
+
+        // 1. Si el evento ya tiene el link directo de Meet/Zoom/Teams, abrirlo al instante
+        if let meetURL = event.meetingURL {
+            let finalURL = meetURL.host?.lowercased().contains("google.com") == true
+                ? GoogleDriveUploadService.urlWithAuthUser(meetURL, email: email)
+                : meetURL
+            openGoogleURL(finalURL, accountEmail: email)
             return
         }
-        let email = event.accountEmail ?? resolvePreferredGoogleEmail()
-        let finalURL = meetURL.host?.lowercased().contains("google.com") == true
-            ? GoogleDriveUploadService.urlWithAuthUser(meetURL, email: email)
-            : meetURL
+
+        // 2. Buscar en EventKit / eventos cargados si alguno con el mismo título/horario ya trajo la URL de Meet
+        if let matchingMeet = findMatchingMeetingURL(for: event) {
+            let finalURL = matchingMeet.host?.lowercased().contains("google.com") == true
+                ? GoogleDriveUploadService.urlWithAuthUser(matchingMeet, email: email)
+                : matchingMeet
+            openGoogleURL(finalURL, accountEmail: email)
+            return
+        }
+
+        // 3. Fallback directo a Google Meet (NUNCA abre Google Calendar desde el botón "Join Meet")
+        let fallbackMeetURL = URL(string: "https://meet.google.com/landing")!
+        let finalURL = GoogleDriveUploadService.urlWithAuthUser(fallbackMeetURL, email: email)
         openGoogleURL(finalURL, accountEmail: email)
+    }
+
+    private func findMatchingMeetingURL(for event: NotchCalendarEvent) -> URL? {
+        if let matched = events.first(where: { candidate in
+            candidate.meetingURL != nil
+                && candidate.title.caseInsensitiveCompare(event.title) == .orderedSame
+                && abs(candidate.startDate.timeIntervalSince(event.startDate)) < 300
+        })?.meetingURL {
+            return matched
+        }
+
+        let auth = EKEventStore.authorizationStatus(for: .event)
+        if auth == .fullAccess {
+            let pred = eventStore.predicateForEvents(
+                withStart: event.startDate.addingTimeInterval(-300),
+                end: event.endDate.addingTimeInterval(300),
+                calendars: nil
+            )
+            for ekEvent in eventStore.events(matching: pred) {
+                if ekEvent.title?.caseInsensitiveCompare(event.title) == .orderedSame,
+                   let meet = NotchCalendarEvent.extractMeetingURL(from: [ekEvent.url?.absoluteString, ekEvent.location, ekEvent.notes]) {
+                    return meet
+                }
+            }
+        }
+        return nil
     }
 
     private func openGoogleURL(_ url: URL, accountEmail: String?) {
@@ -505,20 +546,47 @@ private final class HeadlessGoogleCalendarScraper: NSObject, WKNavigationDelegat
 
     private func extractEventsFromDOM(in webView: WKWebView) {
         let js = """
-        (function() {
+        (async function() {
+            const delay = ms => new Promise(r => setTimeout(r, ms));
+            const meetRegex = /(?:https?:\\/\\/)?(?:meet\\.google\\.com\\/[a-zA-Z0-9\\-?=&_]+|[a-z0-9.-]*zoom\\.us\\/j\\/[0-9a-zA-Z?=&_\\-]+|teams\\.microsoft\\.com\\/l\\/meetup-join\\/[^\\s"'<>]+)/i;
+            const unwrapMeetUrl = (raw) => {
+                if (!raw) return null;
+                let url = raw;
+                if (url.includes('google.com/url?')) {
+                    try {
+                        const parsed = new URL(url);
+                        const q = parsed.searchParams.get('q') || parsed.searchParams.get('url');
+                        if (q) url = q;
+                    } catch (_) {}
+                }
+                const m = url.match(meetRegex);
+                if (!m) return null;
+                return m[0].toLowerCase().startsWith('http') ? m[0] : ('https://' + m[0]);
+            };
+
+            const findMeetInRoot = (root) => {
+                if (!root) return null;
+                const links = root.querySelectorAll ? root.querySelectorAll('a[href], [data-href], [data-url]') : [];
+                for (const node of links) {
+                    const candidate = node.href || node.getAttribute('href') || node.getAttribute('data-href') || node.getAttribute('data-url') || '';
+                    const resolved = unwrapMeetUrl(candidate);
+                    if (resolved) return resolved;
+                }
+                const txt = ((root.innerText || '') + ' ' + (root.getAttribute ? (root.getAttribute('aria-label') || '') : '') + ' ' + (root.innerHTML || ''));
+                return unwrapMeetUrl(txt);
+            };
+
             const results = [];
             const seenEventIds = new Set();
             const seenTextKeys = new Set();
-            const meetRegex = /https?:\\/\\/(?:meet\\.google\\.com\\/[a-zA-Z0-9\\-?=&_]+|[a-z0-9.-]*zoom\\.us\\/j\\/[0-9a-zA-Z?=&_\\-]+)/i;
+            const elementsForPopupEnrichment = [];
 
-            // Preferir nodos hoja con [data-eventid] para no duplicar contenedor [role="listitem"] + hijo [data-eventid]
             let candidates = Array.from(document.querySelectorAll('[data-eventid]'));
             if (candidates.length === 0) {
                 candidates = Array.from(document.querySelectorAll('[data-eventchip], [role="button"][data-draggable-id], [role="listitem"]'));
             }
 
             candidates.forEach((el) => {
-                // Evitar contenedores padre que envuelven otro [data-eventid]
                 if (el.querySelector && el.querySelector('[data-eventid]')) return;
 
                 const eventId = (el.getAttribute('data-eventid') || '').trim();
@@ -529,7 +597,6 @@ private final class HeadlessGoogleCalendarScraper: NSObject, WKNavigationDelegat
                 const lines = rawText.split(/\\n+/).map(s => s.trim()).filter(Boolean);
                 if (lines.length === 0) return;
 
-                // Detectar color RGB del chip o punto indicador del evento
                 let colorRGB = null;
                 const colorNodes = [el, el.querySelector('[style*="background"], [style*="border-color"]')].filter(Boolean);
                 for (const node of colorNodes) {
@@ -545,18 +612,8 @@ private final class HeadlessGoogleCalendarScraper: NSObject, WKNavigationDelegat
                     }
                 }
 
-                // Buscar enlace Meet dentro del elemento
-                let meetUrl = null;
-                const links = el.querySelectorAll('a[href]');
-                links.forEach(a => {
-                    if (!meetUrl && meetRegex.test(a.href)) meetUrl = a.href;
-                });
-                if (!meetUrl) {
-                    const m = (rawText + ' ' + aria).match(meetRegex);
-                    if (m) meetUrl = m[0];
-                }
+                const meetUrl = findMeetInRoot(el);
 
-                // Buscar fecha del día padre (`data-datekey` bit-packed, `data-date` YYYYMMDD, o encabezado del día)
                 let dateKey = null;
                 let dataDate = null;
                 let dayHeaderText = null;
@@ -590,7 +647,7 @@ private final class HeadlessGoogleCalendarScraper: NSObject, WKNavigationDelegat
                 if (seenTextKeys.has(textKey)) return;
                 seenTextKeys.add(textKey);
 
-                results.push({
+                const record = {
                     eventId: eventId,
                     text: rawText,
                     aria: aria,
@@ -600,15 +657,41 @@ private final class HeadlessGoogleCalendarScraper: NSObject, WKNavigationDelegat
                     dateKey: dateKey,
                     dataDate: dataDate,
                     dayHeaderText: dayHeaderText
-                });
+                };
+                results.push(record);
+                if (!meetUrl && elementsForPopupEnrichment.length < 8) {
+                    elementsForPopupEnrichment.push({ el, record });
+                }
             });
+
+            // Enriquecer en vivo los primeros eventos sin Meet abriendo su tarjeta emergente en segundo plano (~220ms c/u)
+            for (const entry of elementsForPopupEnrichment) {
+                try {
+                    entry.el.click();
+                    await delay(230);
+                    const dialog = document.querySelector('[role="dialog"], [data-details-dialog], .pdqVLc, .RDlrG');
+                    if (dialog) {
+                        const found = findMeetInRoot(dialog);
+                        if (found) entry.record.meetUrl = found;
+                    }
+                    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', keyCode: 27, bubbles: true }));
+                    const closeBtn = document.querySelector('[role="dialog"] button[aria-label*="Close"], [role="dialog"] button[aria-label*="Cerrar"]');
+                    if (closeBtn) closeBtn.click();
+                    await delay(60);
+                } catch (_) {}
+            }
+
             return JSON.stringify(results.slice(0, 80));
         })();
         """
 
-        webView.evaluateJavaScript(js) { [weak self] value, _ in
+        webView.callAsyncJavaScript(js.replacingOccurrences(of: "(async function() {", with: "").replacingOccurrences(of: "})();", with: ""), arguments: [:], in: nil, in: .page) { [weak self] result in
             Task { @MainActor in
                 guard let self, !self.finished else { return }
+                let value: Any? = switch result {
+                case .success(let val): val
+                case .failure: nil
+                }
                 guard let jsonStr = value as? String,
                       let data = jsonStr.data(using: .utf8),
                       let rawItems = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {

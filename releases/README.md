@@ -2,7 +2,28 @@
 
 > ☕ **MacFileExplorer es 100% gratis y sin anuncios.** Si te resulta útil y querés colaborar con una **propina opcional** para apoyar el desarrollo, podés invitar un café en [**ko-fi.com/luisjavierromero**](https://ko-fi.com/luisjavierromero) *(o escanear el código QR desde *Acerca de MacFileExplorer* o *Ayuda → Historial de releases* dentro de la app)*.
 
-## Versión 2.8.1 (Versión Actual)
+## Versión 2.8.2 (Versión Actual)
+
+- **Instalador (GitHub Releases):** [`MacFileExplorer-2.8.2.dmg`](https://github.com/romeroluisjavier/MacFileExplorer/releases/download/v2.8.2/MacFileExplorer-2.8.2.dmg) *(copia local: [`./MacFileExplorer-2.8.2.dmg`](./MacFileExplorer-2.8.2.dmg))*
+- **Tamaño:** ~33 MB
+- **Arquitectura:** Binario Universal (`arm64` Apple Silicon + `x86_64` Intel)
+- **Requisitos del sistema:** macOS 14.0 (Sonoma) o posterior
+
+### Novedades principales en la v2.8.2:
+1. **«Notch» en monitores externos y modo «Solo monitor secundario»**:
+   - Elegí entre **Simular Notch (pegado arriba)** (ajustado exactamente al alto de la barra de menú) o **Píldora flotante**, y agregá el modo **Solo monitor secundario (externo)**.
+   - El botón **Join Meet** del Notch ahora abre Google Meet directamente en Chrome.
+2. **Indicador de monitor configurable en la Barra de tareas**:
+   - Mostrá en cada botón si la ventana está en la pantalla de la Mac o en un monitor extendido, eligiendo posición, 4 estilos de ícono y 4 paletas de color.
+   - Corregido **«Nueva ventana»** al hacer clic derecho sobre apps con ventanas abiertas (Google Chrome, Edge, Safari, Finder, etc.).
+3. **Bloqueo de Apple Mail o redirección de «mailto:» a Gmail** (`Archivo → Herramientas`):
+   - Evitá que macOS abra la app nativa Mail al hacer clic en correos o enlaces `mailto:`, o configuralo para abrirlos directo en Gmail.
+4. **Guía transparente de permisos de macOS**:
+   - Detalle claro de para qué se usa cada permiso dentro del Asistente inicial, Ayuda, Notas de la versión y la web.
+
+---
+
+## Versión 2.8.1
 
 - **Instalador (GitHub Releases):** [`MacFileExplorer-2.8.1.dmg`](https://github.com/romeroluisjavier/MacFileExplorer/releases/download/v2.8.1/MacFileExplorer-2.8.1.dmg) *(copia local: [`./MacFileExplorer-2.8.1.dmg`](./MacFileExplorer-2.8.1.dmg))*
 - **Tamaño:** ~33 MB
@@ -16,6 +37,16 @@
    - Tocando la cápsula de tu app musical (*YouTube Music*, *Spotify*, etc.) mientras ves Calendar, Volumen, Ecualizador o un aviso de Meet, el Notch vuelve al instante al reproductor de música.
 3. **Selector de tamaño limpio**:
    - Corregido el control segmentado *Tamaño del ícono / cápsula* (`Pequeño` / `Mediano` / `Grande`) para que nunca se recorte.
+
+### 🔐 Permisos de macOS (transparencia y mínimo necesario):
+Todo funciona localmente en tu Mac y cada permiso se solicita únicamente bajo demanda si activás la función correspondiente:
+- **Archivos y Carpetas (Escritorio, Documentos, Descargas y Volúmenes externos):** para explorar, copiar, mover, renombrar y buscar tus archivos (nunca solicita Acceso Total al Disco).
+- **Accesibilidad *(Opcional)*:** para listar, enfocar, organizar o abrir *«Nueva ventana»* en Barra de tareas y AltTab, y para pegar automáticamente desde el Portapapeles (`⌃⌘V`).
+- **Grabación de pantalla *(Opcional)*:** únicamente para dibujar miniaturas de ventanas en vivo en RAM en Barra de tareas y AltTab (nunca graba video ni guarda capturas).
+- **Automatización *(Puntual)*:** solo al usar *Vaciar Papelera* / *Mostrar en Finder*, *Añadir a Slack* o controles de volumen/reproductor en el Notch.
+- **Audio del sistema *(Opcional)*:** solo si encendés el Ecualizador de 5 bandas del Notch (procesa audio en RAM en tiempo real, nunca graba ni sube audio).
+- **Calendario de macOS *(Opcional)*:** solo si elegís *Calendario de macOS* en el Notch (Google Calendar usa tu sesión Gmail dentro de la app).
+*(También explicado paso a paso dentro del Asistente de instalación inicial y en Ayuda → Permisos de macOS.)*
 
 ---
 

@@ -952,8 +952,8 @@ public struct NotchSettingsView: View {
                             .font(.system(size: 13, weight: .medium))
                         Text(
                             loc.text(
-                                es: "Las pantallas con notch usan curvas cóncavas; los monitores externos usan modo Isla Dinámica flotante.",
-                                en: "Notched displays use concave bezel curves; external displays use Floating Island mode."
+                                es: "Elegí en qué pantallas se muestra el reproductor Notch (solo en el MacBook o también en monitores externos).",
+                                en: "Choose which displays show the Notch player (built-in notched screen only or also external monitors)."
                             )
                         )
                         .font(.system(size: 11.5))
@@ -966,7 +966,32 @@ public struct NotchSettingsView: View {
                         }
                     }
                     .labelsHidden()
-                    .frame(width: 220)
+                    .frame(width: 245)
+                }
+
+                Divider()
+
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(loc.text(es: "Apariencia en monitores sin notch", en: "Non-Notch Display Appearance"))
+                            .font(.system(size: 13, weight: .medium))
+                        Text(
+                            loc.text(
+                                es: "En monitores extendidos podés simular un Notch superior pegado al borde con curvas cóncavas, o mostrar una píldora flotante debajo de la barra de menú.",
+                                en: "On extended displays without a physical notch, simulate a top-bezel Notch with concave curves or show a floating pill below the menu bar."
+                            )
+                        )
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Picker("", selection: $prefs.externalDisplayStyle) {
+                        ForEach(NotchExternalDisplayStyle.allCases) { style in
+                            Label(style.localizedTitle(using: loc), systemImage: style.symbolName).tag(style)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 235)
                 }
 
                 Divider()
@@ -977,6 +1002,7 @@ public struct NotchSettingsView: View {
                         .foregroundStyle(.secondary)
 
                     ForEach(manager.connectedDisplays, id: \.displayID) { geo in
+                        let isSimulating = geo.isSimulatedNotch(using: prefs)
                         HStack(spacing: 10) {
                             Image(systemName: geo.hasHardwareNotch ? "laptopcomputer" : "display")
                                 .font(.system(size: 15))
@@ -996,16 +1022,18 @@ public struct NotchSettingsView: View {
                             Text(
                                 geo.hasHardwareNotch
                                     ? loc.text(es: "Notch físico (\(Int(geo.physicalNotchWidth))×\(Int(geo.physicalNotchHeight)) pt)", en: "Hardware Notch (\(Int(geo.physicalNotchWidth))×\(Int(geo.physicalNotchHeight)) pt)")
-                                    : loc.text(es: "Isla Dinámica flotante", en: "Floating Dynamic Island")
+                                    : (isSimulating
+                                        ? loc.text(es: "Notch simulado arriba", en: "Simulated Top Notch")
+                                        : loc.text(es: "Píldora flotante (Isla Dinámica)", en: "Floating Pill (Dynamic Island)"))
                             )
                             .font(.system(size: 11, weight: .medium))
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3.5)
                             .background(
                                 Capsule()
-                                    .fill(geo.hasHardwareNotch ? Color.accentColor.opacity(0.14) : Color.secondary.opacity(0.12))
+                                    .fill((geo.hasHardwareNotch || isSimulating) ? Color.accentColor.opacity(0.14) : Color.secondary.opacity(0.12))
                             )
-                            .foregroundStyle(geo.hasHardwareNotch ? Color.accentColor : Color.secondary)
+                            .foregroundStyle((geo.hasHardwareNotch || isSimulating) ? Color.accentColor : Color.secondary)
                         }
                         .padding(.vertical, 3)
                     }
@@ -1593,6 +1621,56 @@ public struct NotchSettingsView: View {
                         .buttonStyle(.borderedProminent)
                         .tint(.green)
                         .controlSize(.small)
+                    }
+
+                    Divider()
+
+                    // Vista previa en vivo de la notificación de Meet en el Notch
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text(loc.text(es: "Vista previa en vivo de la notificación", en: "Live Notification Preview"))
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Text(prefs.calendarAlertAnimationStyle.localizedTitle(using: loc))
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundStyle(.tertiary)
+                        }
+
+                        let previewEvent = NotchCalendarEvent(
+                            id: "settings-preview-meet",
+                            title: loc.text(es: "[Equipo] Daily Sync · Meet", en: "[Team] Daily Sync · Meet"),
+                            startDate: Date().addingTimeInterval(180),
+                            endDate: Date().addingTimeInterval(1980),
+                            isAllDay: false,
+                            isGoogleCalendar: true,
+                            accountEmail: googleAccounts.accounts.first?.email,
+                            calendarName: "Google Calendar",
+                            color: NotchRGBColor(r: 0.20, g: 0.66, b: 0.33),
+                            eventURL: URL(string: "https://calendar.google.com/calendar/u/0/r"),
+                            meetingURL: URL(string: "https://meet.google.com/new"),
+                            location: "Google Meet"
+                        )
+
+                        NotchImminentMeetBannerView(
+                            event: previewEvent,
+                            showDirectJoinButton: prefs.calendarShowDirectJoinMeetButton,
+                            enableAnimations: prefs.enableAnimations,
+                            onJoin: {
+                                if !prefs.isEnabled { manager.setEnabled(true) }
+                                calService.triggerTestMeetingAlert()
+                            },
+                            onOpenCalendar: {
+                                calService.openCalendar(for: previewEvent)
+                            },
+                            onDismiss: {}
+                        )
+                        .frame(height: 118)
+                        .padding(10)
+                        .background(
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .fill(Color.black.opacity(0.92))
+                        )
                     }
                 }
 

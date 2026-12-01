@@ -1455,12 +1455,32 @@ extension HelpGuideView {
         HelpTopicCard(
             id: "perm-automation",
             icon: "gearshape.2.fill",
-            badgeES: "Opcional · Solo 2 acciones puntuales",
-            badgeEN: "Optional · 2 specific actions only",
-            titleES: "4. Automatización (Finder y System Events)",
-            titleEN: "4. Automation (Finder & System Events)",
-            bodyES: "• Para qué funciones se precisa (únicamente si usás estas 2 opciones):\n  – «Vaciar Papelera» desde el menú lateral: solicita autorización puntual para pedirle a Finder que vacíe la Papelera con el diálogo nativo de macOS.\n  – «Añadir a Slack» desde el menú contextual: si activás la integración con Slack, solicita autorización puntual para traer Slack al frente y pegar el archivo con System Events.\n• Por qué es lo mínimo y necesario: si no hacés clic en ninguna de esas dos acciones, macOS nunca te pedirá permiso de Automatización.",
-            bodyEN: "• Which features need it (only if you trigger these 2 actions):\n  – «Empty Trash» from the sidebar: asks once to let Finder empty Trash with macOS's native confirmation.\n  – «Add to Slack» from the context menu: if you enable Slack sharing, asks once to bring Slack forward and paste the file via System Events.\n• Why it's the strict minimum: if you never use those two actions, macOS will never ask you for Automation permission."
+            badgeES: "Opcional · Acciones puntuales",
+            badgeEN: "Optional · Specific actions only",
+            titleES: "4. Automatización (Finder, Audio y Reproductores)",
+            titleEN: "4. Automation (Finder, Volume & Media Players)",
+            bodyES: "• Para qué funciones se precisa (únicamente al usar estas acciones):\n  – «Vaciar Papelera» o «Mostrar en Finder»: solicita autorización para usar el diálogo o ventana nativa de Finder.\n  – «Añadir a Slack» desde el menú contextual: traer Slack al frente y pegar el archivo.\n  – Control de volumen y reproductor del Notch: ajustar el volumen del sistema y enviar Reproducir/Pausa/Avanzar a Spotify o Apple Music.\n• Por qué es lo mínimo y necesario: solo se pide si hacés clic en alguna de esas acciones.",
+            bodyEN: "• Which features need it (only when triggering these actions):\n  – «Empty Trash» or «Reveal in Finder»: asks to invoke Finder's native Trash confirmation or window.\n  – «Add to Slack» context menu action: brings Slack forward and pastes the file.\n  – Notch volume & media playback controls: adjusts system volume and sends Play/Pause/Seek to Spotify or Apple Music.\n• Why it's the strict minimum: macOS only asks if you trigger one of these actions."
+        ),
+        HelpTopicCard(
+            id: "perm-system-audio",
+            icon: "waveform",
+            badgeES: "100% Opcional · Ecualizador",
+            badgeEN: "100% Optional · Equalizer",
+            titleES: "5. Audio del Sistema (Ecualizador de 5 bandas del Notch)",
+            titleEN: "5. System Audio Capture (Notch 5-Band Equalizer)",
+            bodyES: "• Para qué se precisa: únicamente si activás el Ecualizador de 5 bandas dentro del reproductor Notch para aplicar en tiempo real los graves, medios y agudos.\n• Privacidad garantizada: el audio se procesa en memoria RAM dentro de tu Mac y JAMÁS se graba en disco ni se envía por internet. Si no usás el ecualizador, este permiso nunca se solicita.",
+            bodyEN: "• What it's used for: only if you turn on the 5-band Equalizer inside the Notch music player to shape bass, mids, and treble in real time.\n• Guaranteed privacy: audio is processed in RAM on your Mac and is NEVER recorded to disk or uploaded anywhere. If you don't enable the equalizer, this permission is never requested."
+        ),
+        HelpTopicCard(
+            id: "perm-macos-calendar",
+            icon: "calendar.badge.clock",
+            badgeES: "100% Opcional · Calendario",
+            badgeEN: "100% Optional · Calendar",
+            titleES: "6. Calendario de macOS (solo si elegís Calendario nativo en el Notch)",
+            titleEN: "6. macOS Calendar (Only if Selecting Native macOS Calendar in Notch)",
+            bodyES: "• Para qué se precisa: únicamente si en Configuración de Notch → Calendario y Meet elegís la fuente «Calendario de macOS» o «Ambos» para listar tus eventos del día/semana y avisarte antes de tus reuniones.\n• Si solo usás Google Calendar con tu cuenta de Gmail logueada dentro de MacFileExplorer, nunca se solicita permiso del Calendario de macOS.",
+            bodyEN: "• What it's used for: only if you choose «macOS Calendar» or «Both» under Notch Settings → Calendar & Meet to display upcoming events and meeting alerts.\n• If you use Google Calendar via your signed-in Gmail session in MacFileExplorer, macOS Calendar permission is never requested."
         ),
         HelpTopicCard(
             id: "perm-none-needed-and-never-asked",

@@ -20,3 +20,10 @@
   3. [`GithubPages/index.html`](./GithubPages/index.html) y **GIFs animados (`GithubPages/assets/*.gif`)**:
      - Actualizar el número de versión (`nav-version-pill`, `hero-release-badge`, etiquetas de descarga), los enlaces directos al nuevo `.dmg` (`nav-download-cta`, `hero-download-cta`, `install-download-cta`) y la lista de novedades (`STATIC_RELEASES`).
      - Generar/incluir **GIFs animados** en `GithubPages/assets/` para todas las funcionalidades nuevas relevantes (y sumarlos a `DEMO_ITEMS` actualizando los contadores de filtros y descripciones EN/ES), manteniendo siempre un **lenguaje sencillo orientado al usuario final no técnico**.
+
+## Validación de Issues en GitHub en Releases
+
+- Cada vez que el usuario pida generar un release (o validar issues), **revisar obligatoriamente** los issues abiertos en `https://github.com/romeroluisjavier/MacFileExplorer/issues`:
+  1. Validar contra el código actual si cada issue ya está corregido o sigue pendiente.
+  2. Si algún issue sigue sin corregir, agregar un caso de test de validación en `Tests/MacFileExplorerValidationTests/` y corregir el problema antes de empaquetar el release.
+  3. Cuando un issue ya esté corregido (o quede corregido y verificado con tests), marcarlo como **DONE** (cerrándolo en GitHub con un comentario explicando la solución y la versión, o informando si falta autenticación para cerrarlo).

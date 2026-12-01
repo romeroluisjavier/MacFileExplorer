@@ -454,6 +454,7 @@ public enum NotchArtworkStyle: String, CaseIterable, Identifiable, Codable, Send
 public enum NotchDisplayMode: String, CaseIterable, Identifiable, Codable, Sendable {
     case notchDisplayOnly
     case primaryDisplay
+    case secondaryDisplayOnly
     case allDisplays
 
     public var id: String { rawValue }
@@ -462,6 +463,7 @@ public enum NotchDisplayMode: String, CaseIterable, Identifiable, Codable, Senda
         switch self {
         case .notchDisplayOnly: return "laptopcomputer"
         case .primaryDisplay: return "display"
+        case .secondaryDisplayOnly: return "rectangle.on.rectangle"
         case .allDisplays: return "display.2"
         }
     }
@@ -473,8 +475,35 @@ public enum NotchDisplayMode: String, CaseIterable, Identifiable, Codable, Senda
             return loc.text(es: "Solo pantalla con Notch", en: "Notch Display Only")
         case .primaryDisplay:
             return loc.text(es: "Solo pantalla principal", en: "Primary Display Only")
+        case .secondaryDisplayOnly:
+            return loc.text(es: "Solo monitor secundario (externo)", en: "Secondary Display Only (External)")
         case .allDisplays:
             return loc.text(es: "Todas las pantallas", en: "All Displays")
+        }
+    }
+}
+
+/// Apariencia del Notch en monitores sin muesca física (monitores externos o Macs sin notch).
+public enum NotchExternalDisplayStyle: String, CaseIterable, Identifiable, Codable, Sendable {
+    case simulatedNotch
+    case floatingIsland
+
+    public var id: String { rawValue }
+
+    public var symbolName: String {
+        switch self {
+        case .simulatedNotch: return "laptopcomputer"
+        case .floatingIsland: return "capsule"
+        }
+    }
+
+    @MainActor
+    public func localizedTitle(using loc: LocalizationManager = .shared) -> String {
+        switch self {
+        case .simulatedNotch:
+            return loc.text(es: "Simular Notch (pegado arriba)", en: "Simulate Notch (Top Bezel)")
+        case .floatingIsland:
+            return loc.text(es: "Píldora flotante (Isla Dinámica)", en: "Floating Pill (Dynamic Island)")
         }
     }
 }

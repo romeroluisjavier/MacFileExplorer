@@ -517,7 +517,8 @@ public final class TaskbarWindowTracker {
                 localizedName: screen.localizedName,
                 frameCocoa: frameCocoa,
                 frameAX: frameAX,
-                isMain: index == 0
+                isMain: index == 0,
+                isBuiltIn: CGDisplayIsBuiltin(displayID) != 0
             )
         }
     }
@@ -1948,17 +1949,182 @@ public final class TaskbarWindowTracker {
     }
 
     public func openNewWindowForApplication(bundleURL: URL?, pid: pid_t) {
-        if let app = NSRunningApplication(processIdentifier: pid),
-           app.bundleIdentifier == Bundle.main.bundleIdentifier {
+        let runningApp = NSRunningApplication(processIdentifier: pid)
+            ?? bundleURL.flatMap { targetURL in
+                let targetPath = targetURL.standardizedFileURL.path(percentEncoded: false)
+                return NSWorkspace.shared.runningApplications.first { app in
+                    !app.isTerminated
+                        && app.bundleURL?.standardizedFileURL.path(percentEncoded: false) == targetPath
+                }
+            }
+
+        if let app = runningApp, app.bundleIdentifier == Bundle.main.bundleIdentifier {
             GoogleAccountsManager.shared.openStandaloneFileExplorerWindow()
             return
         }
-        if let bundleURL {
-            openApplicationViaWorkspaceAndFallback(
-                bundleURL: bundleURL,
-                isPWA: TaskbarStringSanitizer.isWebAppPWA(bundleIdentifier: "", bundleURL: bundleURL)
-            )
+
+        let resolvedBundleURL = bundleURL ?? runningApp?.bundleURL
+        let bundleIDLower = runningApp?.bundleIdentifier?.lowercased() ?? ""
+        let isPWA = resolvedBundleURL.map {
+            TaskbarStringSanitizer.isWebAppPWA(bundleIdentifier: runningApp?.bundleIdentifier ?? "", bundleURL: $0)
+        } ?? false
+
+        // Si la app NO está corriendo todavía, lanzarla normalmente
+        guard let runningApp, !runningApp.isTerminated else {
+            if let resolvedBundleURL {
+                openApplicationViaWorkspaceAndFallback(bundleURL: resolvedBundleURL, isPWA: isPWA)
+            }
+            return
         }
+
+        // Navegadores Chromium (Chrome, Edge, Brave, Vivaldi, Opera): abrir nueva ventana directo vía argumento `--new-window` + activación
+        let chromiumBundleIDs: Set<String> = [
+            "com.google.chrome",
+            "com.google.chrome.canary",
+            "com.google.chrome.beta",
+            "com.microsoft.edgemac",
+            "com.brave.browser",
+            "org.chromium.chromium",
+            "com.vivaldi.vivaldi",
+            "com.operasoftware.opera"
+        ]
+        if chromiumBundleIDs.contains(bundleIDLower),
+           let execURL = resolvedBundleURL.flatMap({ Bundle(url: $0)?.executableURL }) {
+            activateRunningApp(runningApp, allWindows: false)
+            DispatchQueue.global(qos: .userInitiated).async {
+                let proc = Process()
+                proc.executableURL = execURL
+                proc.arguments = ["--new-window"]
+                proc.standardOutput = Pipe()
+                proc.standardError = Pipe()
+                try? proc.run()
+            }
+            scheduleCoalescedRefresh(delay: 0.35)
+            return
+        }
+
+        // Resto de apps de macOS ya abiertas: activar + pulsar su menú nativo "Nueva ventana" / "New Window" (⌘N) vía AX
+        activateRunningApp(runningApp, allWindows: false)
+        let targetPID = runningApp.processIdentifier
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
+            guard let self else { return }
+            if AXIsProcessTrusted() {
+                if self.triggerNewWindowMenuItemViaAX(pid: targetPID) {
+                    self.scheduleCoalescedRefresh(delay: 0.35)
+                    return
+                }
+                if self.postCommandNToProcess(pid: targetPID) {
+                    self.scheduleCoalescedRefresh(delay: 0.35)
+                    return
+                }
+            }
+            if let resolvedBundleURL {
+                self.openApplicationViaWorkspaceAndFallback(bundleURL: resolvedBundleURL, isPWA: isPWA)
+            }
+        }
+    }
+
+    /// Busca y ejecuta en la barra de menús de la app (`kAXMenuBarAttribute`) el comando "New Window" / "Nueva ventana" o el atajo `⌘N` sin modificadores extra.
+    private func triggerNewWindowMenuItemViaAX(pid: pid_t) -> Bool {
+        let appElement = AXUIElementCreateApplication(pid)
+        var menuBarObj: AnyObject?
+        guard AXUIElementCopyAttributeValue(appElement, kAXMenuBarAttribute as CFString, &menuBarObj) == .success,
+              let menuBarObj else {
+            return false
+        }
+        let menuBar = unsafeDowncast(menuBarObj, to: AXUIElement.self)
+        guard let topItems = copyAXChildren(of: menuBar) else { return false }
+
+        // Priorizar menú Archivo / File / Shell y luego el resto de los menús
+        let prioritized = topItems.sorted { lhs, rhs in
+            let lt = (copyAXStringAttribute(kAXTitleAttribute, of: lhs) ?? "").lowercased()
+            let rt = (copyAXStringAttribute(kAXTitleAttribute, of: rhs) ?? "").lowercased()
+            let lIsFile = (lt == "file" || lt == "archivo" || lt == "shell" || lt == "window" || lt == "ventana")
+            let rIsFile = (rt == "file" || rt == "archivo" || rt == "shell" || rt == "window" || rt == "ventana")
+            return lIsFile && !rIsFile
+        }
+
+        for topItem in prioritized {
+            if let match = findNewWindowMenuItem(in: topItem, depth: 0) {
+                if AXUIElementPerformAction(match, kAXPressAction as CFString) == .success {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    private func findNewWindowMenuItem(in element: AXUIElement, depth: Int) -> AXUIElement? {
+        guard depth <= 4 else { return nil }
+        guard let children = copyAXChildren(of: element) else { return nil }
+
+        var titleMatch: AXUIElement?
+        for child in children {
+            var enabledObj: AnyObject?
+            let isEnabled: Bool = {
+                if AXUIElementCopyAttributeValue(child, kAXEnabledAttribute as CFString, &enabledObj) == .success,
+                   let num = enabledObj as? NSNumber {
+                    return num.boolValue
+                }
+                return true
+            }()
+
+            let cmdChar = copyAXStringAttribute("AXMenuItemCmdChar", of: child)?.uppercased()
+            var modsObj: AnyObject?
+            let mods: Int = {
+                if AXUIElementCopyAttributeValue(child, "AXMenuItemCmdModifiers" as CFString, &modsObj) == .success,
+                   let num = modsObj as? NSNumber {
+                    return num.intValue
+                }
+                return 0
+            }()
+
+            if isEnabled, cmdChar == "N", mods == 0 {
+                return child
+            }
+
+            let title = (copyAXStringAttribute(kAXTitleAttribute, of: child) ?? "").lowercased()
+            if isEnabled,
+               !title.contains("private"), !title.contains("incognito"), !title.contains("incógnito"),
+               (title == "new window" || title == "nueva ventana" || title == "new browser window" || title == "nueva ventana del navegador") {
+                titleMatch = titleMatch ?? child
+            }
+
+            if let nested = findNewWindowMenuItem(in: child, depth: depth + 1) {
+                return nested
+            }
+        }
+        return titleMatch
+    }
+
+    private func copyAXChildren(of element: AXUIElement) -> [AXUIElement]? {
+        var value: AnyObject?
+        guard AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &value) == .success,
+              let array = value as? [AXUIElement] else {
+            return nil
+        }
+        return array
+    }
+
+    private func copyAXStringAttribute(_ attr: String, of element: AXUIElement) -> String? {
+        var value: AnyObject?
+        guard AXUIElementCopyAttributeValue(element, attr as CFString, &value) == .success else {
+            return nil
+        }
+        return value as? String
+    }
+
+    private func postCommandNToProcess(pid: pid_t) -> Bool {
+        guard let source = CGEventSource(stateID: .hidSystemState),
+              let keyDown = CGEvent(keyboardEventSource: source, virtualKey: 45, keyDown: true),
+              let keyUp = CGEvent(keyboardEventSource: source, virtualKey: 45, keyDown: false) else {
+            return false
+        }
+        keyDown.flags = .maskCommand
+        keyUp.flags = .maskCommand
+        keyDown.postToPid(pid)
+        keyUp.postToPid(pid)
+        return true
     }
 
     public func isAppRunning(bundleIdentifier: String, bundlePath: String) -> Bool {

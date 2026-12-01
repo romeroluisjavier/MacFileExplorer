@@ -782,6 +782,70 @@ public struct TaskbarSettingsView: View {
                     loc.text(es: "Indicar visualmente ventanas minimizadas u ocultas", en: "Visually indicate minimized or hidden windows"),
                     isOn: $prefs.showMinimizedIndicator
                 )
+
+                Toggle(isOn: $prefs.showWindowMonitorBadge) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(loc.text(
+                            es: "Indicar en cada botón en qué monitor está abierta la ventana",
+                            en: "Show monitor icon on each button (Mac vs Extended Display)"
+                        ))
+                        HStack(spacing: 6) {
+                            Label(loc.text(es: "Pantalla de la Mac", en: "Mac Display"), systemImage: "laptopcomputer")
+                            Text("·")
+                            Label(loc.text(es: "Monitor extendido", en: "Extended Display"), systemImage: "display")
+                        }
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                    }
+                }
+
+                if prefs.showWindowMonitorBadge {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text(loc.text(es: "Posición del ícono:", en: "Icon Position:"))
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Picker("", selection: $prefs.monitorBadgePosition) {
+                                ForEach(TaskbarMonitorBadgePosition.allCases) { pos in
+                                    Text(pos.localizedTitle(using: loc)).tag(pos)
+                                }
+                            }
+                            .labelsHidden()
+                            .frame(width: 245)
+                        }
+
+                        HStack {
+                            Text(loc.text(es: "Estilo de ícono:", en: "Icon Style:"))
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Picker("", selection: $prefs.monitorBadgeStyle) {
+                                ForEach(TaskbarMonitorBadgeStyle.allCases) { style in
+                                    Text(style.localizedTitle(using: loc)).tag(style)
+                                }
+                            }
+                            .labelsHidden()
+                            .frame(width: 245)
+                        }
+
+                        HStack {
+                            Text(loc.text(es: "Colores (Mac vs Extendido):", en: "Colors (Mac vs Extended):"))
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Picker("", selection: $prefs.monitorBadgeColorMode) {
+                                ForEach(TaskbarMonitorBadgeColorMode.allCases) { colorMode in
+                                    Text(colorMode.localizedTitle(using: loc)).tag(colorMode)
+                                }
+                            }
+                            .labelsHidden()
+                            .frame(width: 245)
+                        }
+                    }
+                    .padding(.leading, 22)
+                    .padding(.top, 2)
+                }
             }
 
             sectionCard(title: loc.text(es: "Notificaciones y animaciones", en: "Notifications & Animations")) {

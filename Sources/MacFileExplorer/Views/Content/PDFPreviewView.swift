@@ -837,6 +837,7 @@ private struct InteractivePDFCanvasRepresentable: NSViewRepresentable {
         pdfView.autoScales = true
         pdfView.displayMode = .singlePageContinuous
         pdfView.displaysPageBreaks = true
+        pdfView.delegate = context.coordinator
 
         split.addArrangedSubview(thumbView)
         split.addArrangedSubview(pdfView)
@@ -845,6 +846,24 @@ private struct InteractivePDFCanvasRepresentable: NSViewRepresentable {
 
         controller.attach(pdfView: pdfView, thumbnailView: thumbView)
         return split
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
+    final class Coordinator: NSObject, PDFViewDelegate {
+        func pdfViewWillClick(onLink sender: PDFView, with url: URL) {
+            if url.scheme?.lowercased() == "mailto" {
+                let handled = MainActor.assumeIsolated {
+                    MailtoLinkHandlerService.shared.handleIncomingMailtoURL(url)
+                }
+                if handled {
+                    return
+                }
+            }
+            NSWorkspace.shared.open(url)
+        }
     }
 
     func updateNSView(_ nsView: NSSplitView, context: Context) {

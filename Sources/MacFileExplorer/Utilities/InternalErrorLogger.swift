@@ -129,6 +129,20 @@ public final class InternalErrorLogger: @unchecked Sendable {
         startMainThreadHangWatchdog()
     }
 
+    /// Detecta si el proceso actual corresponde a una ejecución de tests automatizados (`swift test` / XCTest / Swift Testing)
+    /// para evitar contaminar el registro real de diagnósticos del usuario en disco.
+    public static var isRunningUnderTests: Bool {
+        let name = ProcessInfo.processInfo.processName.lowercased()
+        if name.contains("xctest") || name.contains("testing") {
+            return true
+        }
+        let env = ProcessInfo.processInfo.environment
+        if env["XCTestConfigurationFilePath"] != nil || env["SWIFT_TESTING_ENABLED"] != nil {
+            return true
+        }
+        return NSClassFromString("XCTestCase") != nil
+    }
+
     /// Registra un evento `INTERNAL_ERROR` con categoría, mensaje y stack trace actual.
     public func logError(
         category: String,
@@ -136,6 +150,7 @@ public final class InternalErrorLogger: @unchecked Sendable {
         context: [String: String] = [:],
         includeStackTrace: Bool = true
     ) {
+        guard !Self.isRunningUnderTests else { return }
         let timestamp = ISO8601DateFormatter().string(from: Date())
         let stack = includeStackTrace ? Thread.callStackSymbols.prefix(20).joined(separator: "\n  ") : ""
         let sanitizedMessage = Self.sanitizeForPublicReport(message)
@@ -272,8 +287,9 @@ public final class InternalErrorLogger: @unchecked Sendable {
             text = text.replacingOccurrences(of: "/Users/\(userName)", with: "~")
         }
 
-        // 2. Ocultar cualquier otro /Users/<nombre> genérico.
+        // 2. Ocultar cualquier otro /Users/<nombre> genérico y rutas temporales /var/folders/.../T/...
         text = replacingRegex(in: text, pattern: #"/Users/[^/\s:,;"')\]>]+"#, with: "~")
+        text = replacingRegex(in: text, pattern: #"/var/folders/[^/\s:,;"')\]>]+/[^/\s:,;"')\]>]+/T/[^\s:,;"')\]>]+"#, with: "$TMPDIR/<temp>")
 
         // 3. Redactar nombres de archivos personales dentro de carpetas sensibles conservando solo la extensión.
         let sensitiveDirs = ["Desktop", "Documents", "Downloads", "Movies", "Pictures", "Music", "Escritorio", "Documentos", "Descargas"]

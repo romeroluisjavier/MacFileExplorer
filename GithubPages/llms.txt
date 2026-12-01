@@ -1,0 +1,26 @@
+# MacFileExplorer
+
+> Free, native macOS (macOS 14+ · Apple Silicon M1–M4 & Intel) productivity app bringing everything comfortable from Windows to Mac: Tabbed File Explorer, Windows-style Taskbar & Start Menu, AltTab window switcher, dynamic Notch music & Google Meet bar, Clipboard History, and built-in Word/Excel/PowerPoint/CSV/PDF editing.
+
+- Official Website: https://romeroluisjavier.github.io/MacFileExplorer/
+- Features & macOS Permissions Guide: https://romeroluisjavier.github.io/MacFileExplorer/features.html
+- Source Repository: https://github.com/romeroluisjavier/MacFileExplorer
+- Latest DMG Installer (v2.8.2): https://github.com/romeroluisjavier/MacFileExplorer/releases/download/v2.8.2/MacFileExplorer-2.8.2.dmg
+- Price: 100% Free, ad-free, no account or subscription required
+- Author: Luis Javier Romero
+
+## Core Modules (Each Independently Toggleable ON/OFF)
+- **Tabbed File Explorer**: Familiar folder tabs, Quick Access sidebar favorites, List/Thumbnail views, editable path bar, mouse Back/Forward buttons, instant Cmd+Z undo, Duplicate Finder, OCR text search inside images/PDFs, one-click image/video tools, Send to Google Drive, and `mailto:` Apple Mail blocker / Gmail redirect.
+- **Taskbar & Start Menu**: Bottom window bar per display (Edge-to-Edge or Floating Island), live hover previews, Mac vs Extended display indicator badge (customizable position, icons & colors), working right-click "New Window" action, pinned apps, drag-to-raise (1s), Start Menu with 8 animations, and optional Dock auto-hide sync.
+- **AltTab Window Switcher**: Option+Tab large live previews, instant search filter, close/minimize actions, 3 visual layouts.
+- **Notch Player, Calendar & Meet**: Displays YouTube Music, Spotify, and Apple Music inside the MacBook Notch — or as a Simulated Top Notch / Floating Pill on external monitors — with synced karaoke lyrics, 5-band Equalizer, Google Calendar / macOS Calendar agenda, and 1-click "Join Meet" alerts.
+- **Built-in Office, CSV & Interactive PDF Viewer/Editor**: Press Space on `.docx`, `.xlsx`, `.xls`, `.pptx`, `.csv`, `.tsv`, `.pdf`, `.json`, or `.xml` to inspect and edit natively without launching external apps.
+- **Clipboard History**: Press `Ctrl+Cmd+V` anywhere to search, sort by date/type/usage, pin, and paste text, links, or images.
+
+## macOS Permissions Explained (100% Local Privacy)
+- **Files & Folders**: Used only when browsing Desktop, Documents, Downloads, or USB/external drives in the Explorer.
+- **Accessibility**: Used by Taskbar, AltTab, "New Window", and Clipboard History auto-paste.
+- **Screen Recording (Optional)**: Used strictly in-RAM for live window thumbnails in Taskbar & AltTab; never records video or saves screenshots.
+- **Automation / Apple Events (Optional)**: Prompted only on demand for Finder sync, Share to Slack/Mail, or Notch media/volume actions.
+- **System Audio (Optional)**: Requested only if you turn on the Notch 5-band Equalizer.
+- **Calendars (Optional)**: Requested only if you choose native macOS Calendar instead of Google Calendar sync.

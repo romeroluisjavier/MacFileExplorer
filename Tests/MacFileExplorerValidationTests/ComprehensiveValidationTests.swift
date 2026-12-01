@@ -988,4 +988,116 @@ struct ComprehensiveValidationTests {
             "Found forbidden @State usage in Sources/ (must use @ViewState): \(violations.joined(separator: "; "))"
         )
     }
+
+    // MARK: - 6. GitHub Issues #1 & #2 Regression Validation (2 Tests)
+
+    @Test("21. Issue #2: mailto: URL scheme in Info.plist & MailtoLinkHandlerService blocking/routing")
+    @MainActor
+    func test21_MailtoLinkHandlingAndInfoPlistRegistration() throws {
+        // 1. Verify Config/Info.plist registers the `mailto` URL scheme
+        let mainPlistURL = repoRootURL.appendingPathComponent("Config/Info.plist")
+        let data = try Data(contentsOf: mainPlistURL)
+        let dict = try #require(PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any])
+        let urlTypes = try #require(dict["CFBundleURLTypes"] as? [[String: Any]])
+        let hasMailtoScheme = urlTypes.contains { entry in
+            (entry["CFBundleURLSchemes"] as? [String])?.contains("mailto") == true
+        }
+        #expect(hasMailtoScheme, "Config/Info.plist must register mailto in CFBundleURLTypes")
+
+        // 2. Snapshot & restore MailtoPreferences around test
+        let prefs = MailtoPreferences.shared
+        let savedBehavior = prefs.behavior
+        let savedTarget = prefs.gmailTarget
+        defer {
+            UserDefaults.standard.set(savedBehavior.rawValue, forKey: "com.macfileexplorer.tools.mailto.behavior")
+            UserDefaults.standard.set(savedTarget.rawValue, forKey: "com.macfileexplorer.tools.mailto.gmailTarget")
+        }
+
+        let sampleMailto = try #require(URL(string: "mailto:hello@example.com?subject=Test&body=Hola"))
+        let sampleHTTP = try #require(URL(string: "https://example.com"))
+
+        // `.doNothing` must intercept and return true without opening Apple Mail
+        prefs.behavior = .doNothing
+        #expect(MailtoLinkHandlerService.shared.handleIncomingMailtoURL(sampleMailto) == true)
+        #expect(MailtoLinkHandlerService.shared.handleIncomingMailtoURL(sampleHTTP) == false)
+
+        // `.systemDefault` must return false (defer to system)
+        prefs.behavior = .systemDefault
+        #expect(MailtoLinkHandlerService.shared.handleIncomingMailtoURL(sampleMailto) == false)
+    }
+
+    @Test("22. Issues #1 & #2: InternalErrorLogger skips disk logging under tests and sanitizes paths")
+    func test22_InternalErrorLoggerTestIsolationAndSanitization() {
+        #expect(InternalErrorLogger.isRunningUnderTests == true)
+
+        let raw = "The path '/var/folders/nx/kw9yrpgn7rj76w4ldlc21mhh0000gn/T/MFE_Test_123' for /Users/alice/Desktop/secret.pdf from alice@example.com"
+        let sanitized = InternalErrorLogger.sanitizeForPublicReport(raw)
+        #expect(!sanitized.contains("/var/folders/nx/"))
+        #expect(!sanitized.contains("/Users/alice"))
+        #expect(!sanitized.contains("alice@example.com"))
+        #expect(sanitized.contains("<redacted-email>"))
+    }
+
+    @Test("23. Notch external display appearance: Simulated Top Notch vs Floating Pill geometry & metrics")
+    @MainActor
+    func test23_NotchExternalDisplayStyleGeometryAndMetrics() {
+        let externalGeo = NotchDisplayGeometry(
+            displayID: "ext-1",
+            localizedName: "External 27\" Display",
+            screenFrame: CGRect(x: 0, y: 0, width: 2560, height: 1440),
+            visibleFrame: CGRect(x: 0, y: 0, width: 2560, height: 1415),
+            hasHardwareNotch: false,
+            physicalNotchWidth: 0,
+            physicalNotchHeight: 0,
+            menuBarHeight: 25
+        )
+
+        let prefs = NotchPreferences.shared
+        let savedStyle = prefs.externalDisplayStyle
+        let savedSize = prefs.pillSize
+        defer {
+            prefs.externalDisplayStyle = savedStyle
+            prefs.pillSize = savedSize
+        }
+
+        prefs.pillSize = .normal
+
+        // 1. Simulated Notch mode: flush top bezel shape (topFlareRadius > 0), matches menu bar height when collapsed
+        prefs.externalDisplayStyle = .simulatedNotch
+        #expect(externalGeo.isBuiltIn == false)
+        #expect(externalGeo.usesFloatingIsland(using: prefs) == false)
+        #expect(externalGeo.isSimulatedNotch(using: prefs) == true)
+        #expect(NotchDisplayMode.allCases.contains(.secondaryDisplayOnly))
+
+        let simCollapsed = NotchSilhouetteMetrics.compute(
+            phase: .collapsed,
+            geometry: externalGeo,
+            prefs: prefs,
+            hasActiveTrack: true
+        )
+        #expect(simCollapsed.topFlareRadius > 0)
+        #expect(simCollapsed.height == 25)
+
+        let simExpanded = NotchSilhouetteMetrics.compute(
+            phase: .expandedCompact,
+            geometry: externalGeo,
+            prefs: prefs,
+            hasActiveTrack: true
+        )
+        #expect(simExpanded.topFlareRadius > 0)
+        #expect(simExpanded.topSafeInset >= 12)
+
+        // 2. Floating Pill mode: rounded capsule below menu bar (topFlareRadius == 0)
+        prefs.externalDisplayStyle = .floatingIsland
+        #expect(externalGeo.usesFloatingIsland(using: prefs) == true)
+        #expect(externalGeo.isSimulatedNotch(using: prefs) == false)
+
+        let floatCollapsed = NotchSilhouetteMetrics.compute(
+            phase: .collapsed,
+            geometry: externalGeo,
+            prefs: prefs,
+            hasActiveTrack: true
+        )
+        #expect(floatCollapsed.topFlareRadius == 0)
+    }
 }

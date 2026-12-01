@@ -46,6 +46,7 @@ public final class NotchPreferences {
         static let artworkStyle = "com.macfileexplorer.notch.artworkStyle"
         static let pillSize = "com.macfileexplorer.notch.pillSize"
         static let displayMode = "com.macfileexplorer.notch.displayMode"
+        static let externalDisplayStyle = "com.macfileexplorer.notch.externalDisplayStyle"
         static let expandTrigger = "com.macfileexplorer.notch.expandTrigger"
         static let hoverExpandDelay = "com.macfileexplorer.notch.hoverExpandDelay"
         static let showTrackTitleInCollapsedPill = "com.macfileexplorer.notch.showTrackTitleInCollapsedPill"
@@ -157,6 +158,14 @@ public final class NotchPreferences {
         didSet {
             guard !isBootstrapping, displayMode != oldValue else { return }
             defaults.set(displayMode.rawValue, forKey: Keys.displayMode)
+            onAppearanceOrLayoutChanged?()
+        }
+    }
+
+    public var externalDisplayStyle: NotchExternalDisplayStyle {
+        didSet {
+            guard !isBootstrapping, externalDisplayStyle != oldValue else { return }
+            defaults.set(externalDisplayStyle.rawValue, forKey: Keys.externalDisplayStyle)
             onAppearanceOrLayoutChanged?()
         }
     }
@@ -823,6 +832,7 @@ public final class NotchPreferences {
         self.artworkStyle = (defaults.string(forKey: Keys.artworkStyle).flatMap(NotchArtworkStyle.init(rawValue:))) ?? .circleWithRing
         self.pillSize = (defaults.string(forKey: Keys.pillSize).flatMap(NotchPillSize.init(rawValue:))) ?? .normal
         self.displayMode = (defaults.string(forKey: Keys.displayMode).flatMap(NotchDisplayMode.init(rawValue:))) ?? .notchDisplayOnly
+        self.externalDisplayStyle = (defaults.string(forKey: Keys.externalDisplayStyle).flatMap(NotchExternalDisplayStyle.init(rawValue:))) ?? .simulatedNotch
         self.expandTrigger = (defaults.string(forKey: Keys.expandTrigger).flatMap(NotchExpandTrigger.init(rawValue:))) ?? .hoverAndClick
 
         let savedHoverDelay = defaults.object(forKey: Keys.hoverExpandDelay) as? Double ?? Self.defaultHoverExpandDelay
@@ -911,6 +921,7 @@ public final class NotchPreferences {
         artworkStyle = .circleWithRing
         pillSize = .normal
         displayMode = .notchDisplayOnly
+        externalDisplayStyle = .simulatedNotch
         expandTrigger = .hoverAndClick
         hoverExpandDelay = Self.defaultHoverExpandDelay
         showTrackTitleInCollapsedPill = true

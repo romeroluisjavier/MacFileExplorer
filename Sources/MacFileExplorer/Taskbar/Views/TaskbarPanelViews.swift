@@ -419,6 +419,11 @@ public struct TaskbarBarView: View {
                         fontSize: CGFloat(prefs.fontSize),
                         showTitle: layout.showTitles[idx],
                         showMinimizedIndicator: prefs.showMinimizedIndicator,
+                        showMonitorBadge: prefs.showWindowMonitorBadge,
+                        monitorBadgePosition: prefs.monitorBadgePosition,
+                        monitorBadgeStyle: prefs.monitorBadgeStyle,
+                        monitorBadgeColorMode: prefs.monitorBadgeColorMode,
+                        monitorScreen: TaskbarWindowTracker.shared.connectedScreens.first(where: { $0.id == item.screenID }),
                         showNotificationBadges: prefs.showNotificationBadges,
                         notificationAnimation: prefs.notificationAnimation,
                         notificationCadence: prefs.notificationAnimationCadence,
@@ -809,6 +814,11 @@ private struct TaskbarWindowButtonView: View {
     let fontSize: CGFloat
     let showTitle: Bool
     let showMinimizedIndicator: Bool
+    let showMonitorBadge: Bool
+    let monitorBadgePosition: TaskbarMonitorBadgePosition
+    let monitorBadgeStyle: TaskbarMonitorBadgeStyle
+    let monitorBadgeColorMode: TaskbarMonitorBadgeColorMode
+    let monitorScreen: TaskbarScreenDescriptor?
     let showNotificationBadges: Bool
     let notificationAnimation: TaskbarNotificationAnimation
     let notificationCadence: TaskbarNotificationAnimationCadence
@@ -932,6 +942,10 @@ private struct TaskbarWindowButtonView: View {
                         .lineLimit(1)
                         .truncationMode(.tail)
                         .frame(maxWidth: .infinity, alignment: .leading)
+
+                    if showMonitorBadge && !item.isWindowlessApp && monitorBadgePosition == .inlineAfterTitle {
+                        monitorBadgeGlyph
+                    }
                 }
             }
             .padding(.horizontal, horizontalPadding)
@@ -976,18 +990,42 @@ private struct TaskbarWindowButtonView: View {
             .scaleEffect(dragHoverState.didActivate ? 1.03 : 1.0)
             .animation(.spring(response: 0.20, dampingFraction: 0.65), value: dragHoverState.didActivate)
             .overlay(alignment: showTitle ? .topTrailing : .topLeading) {
-                if isPinnedOrderLocked {
-                    Image(systemName: "pin.fill")
-                        .font(.system(size: 7.5, weight: .semibold))
-                        .rotationEffect(.degrees(32))
-                        .foregroundStyle(
-                            effectiveDark
-                                ? Color.white.opacity(isHovered || item.isFocused ? 0.56 : 0.34)
-                                : Color.black.opacity(isHovered || item.isFocused ? 0.48 : 0.26)
-                        )
+                let showOverlayMonitorHere = showMonitorBadge && !item.isWindowlessApp
+                    && (monitorBadgePosition == .topTrailing || (!showTitle && monitorBadgePosition == .inlineAfterTitle))
+                if isPinnedOrderLocked || showOverlayMonitorHere {
+                    let pinTint: Color = effectiveDark
+                        ? Color.white.opacity(isHovered || item.isFocused ? 0.56 : 0.34)
+                        : Color.black.opacity(isHovered || item.isFocused ? 0.48 : 0.26)
+                    HStack(spacing: 3) {
+                        if showOverlayMonitorHere {
+                            monitorBadgeGlyph
+                        }
+                        if isPinnedOrderLocked {
+                            Image(systemName: "pin.fill")
+                                .font(.system(size: 7.5, weight: .semibold))
+                                .rotationEffect(.degrees(32))
+                                .foregroundStyle(pinTint)
+                        }
+                    }
+                    .padding(.top, 3)
+                    .padding(.trailing, showTitle ? (buttonStyle == .pill ? 7 : 4.5) : 0)
+                    .padding(.leading, showTitle ? 0 : 4)
+                    .allowsHitTesting(false)
+                }
+            }
+            .overlay(alignment: .topLeading) {
+                if showTitle && showMonitorBadge && !item.isWindowlessApp && monitorBadgePosition == .topLeading {
+                    monitorBadgeGlyph
                         .padding(.top, 3)
-                        .padding(.trailing, showTitle ? (buttonStyle == .pill ? 7 : 4.5) : 0)
-                        .padding(.leading, showTitle ? 0 : 4)
+                        .padding(.leading, buttonStyle == .pill ? 7 : 4.5)
+                        .allowsHitTesting(false)
+                }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if showMonitorBadge && !item.isWindowlessApp && monitorBadgePosition == .bottomTrailing {
+                    monitorBadgeGlyph
+                        .padding(.bottom, 3)
+                        .padding(.trailing, showTitle ? (buttonStyle == .pill ? 7 : 4.5) : 3)
                         .allowsHitTesting(false)
                 }
             }
@@ -1057,6 +1095,41 @@ private struct TaskbarWindowButtonView: View {
         .help(buttonHelpTooltip)
     }
 
+    @ViewBuilder
+    private var monitorBadgeGlyph: some View {
+        let isBuiltInScreen = monitorScreen?.isBuiltIn ?? false
+        let tint = monitorBadgeColorMode.resolvedColor(
+            isBuiltIn: isBuiltInScreen,
+            effectiveDark: effectiveDark,
+            emphasized: isHovered || item.isFocused
+        )
+
+        switch monitorBadgeStyle {
+        case .macLaptopAndDisplay:
+            Image(systemName: isBuiltInScreen ? "laptopcomputer" : "display")
+                .font(.system(size: 7.5, weight: .semibold))
+                .foregroundStyle(tint)
+        case .macBookAndDualDisplay:
+            Image(systemName: isBuiltInScreen ? "macbook" : "display.2")
+                .font(.system(size: 8, weight: .semibold))
+                .foregroundStyle(tint)
+        case .badgeLetter:
+            Text(isBuiltInScreen ? "M" : "E")
+                .font(.system(size: 7, weight: .heavy, design: .rounded))
+                .foregroundStyle(tint)
+                .padding(.horizontal, 3)
+                .padding(.vertical, 0.5)
+                .background(
+                    RoundedRectangle(cornerRadius: 3, style: .continuous)
+                        .stroke(tint.opacity(0.65), lineWidth: 0.7)
+                )
+        case .dotMarker:
+            Circle()
+                .fill(tint)
+                .frame(width: 5.5, height: 5.5)
+        }
+    }
+
     private var buttonHelpTooltip: String {
         let loc = LocalizationManager.shared
         let base = item.isWindowlessApp
@@ -1065,13 +1138,20 @@ private struct TaskbarWindowButtonView: View {
                 en: "\(item.appName) — Running without open windows (click to open)"
             )
             : item.displayTitle
+        let titleWithMonitor: String = {
+            guard showMonitorBadge, !item.isWindowlessApp, let monitorScreen else { return base }
+            let monitorLabel = monitorScreen.isBuiltIn
+                ? loc.text(es: "Pantalla de la Mac", en: "Mac Display")
+                : loc.text(es: "Monitor extendido (\(monitorScreen.localizedName))", en: "Extended Display (\(monitorScreen.localizedName))")
+            return "\(base) · \(monitorLabel)"
+        }()
         if isPinnedOrderLocked {
-            return base + loc.text(
+            return titleWithMonitor + loc.text(
                 es: " · Orden fijado según tus apps pineadas (arrastrá su ícono fijado a la izquierda para reordenar)",
                 en: " · Locked to pinned apps order (drag its pinned icon on the left to reorder)"
             )
         }
-        return base
+        return titleWithMonitor
     }
 }
 
@@ -2017,6 +2097,18 @@ private enum TaskbarContextMenuBuilder {
         shrinkToFitItem.state = (prefs.overflowMode == .shrinkToFit) ? .on : .off
         menu.addItem(shrinkToFitItem)
 
+        let monitorBadgeItem = makeItem(
+            title: loc.text(
+                es: "Indicar monitor en cada botón (Mac / Extendido)",
+                en: "Show Monitor Icon on Buttons (Mac / Extended)"
+            ),
+            symbol: "display.2"
+        ) {
+            prefs.showWindowMonitorBadge.toggle()
+        }
+        monitorBadgeItem.state = prefs.showWindowMonitorBadge ? .on : .off
+        menu.addItem(monitorBadgeItem)
+
         let iconsOnlyItem = makeItem(
             title: loc.text(
                 es: "Mostrar solo íconos",
@@ -2249,6 +2341,18 @@ private enum TaskbarContextMenuBuilder {
         }
         shrinkToFitItem.state = (prefs.overflowMode == .shrinkToFit) ? .on : .off
         menu.addItem(shrinkToFitItem)
+
+        let monitorBadgeItem = makeItem(
+            title: loc.text(
+                es: "Indicar monitor en cada botón (Mac / Extendido)",
+                en: "Show Monitor Icon on Buttons (Mac / Extended)"
+            ),
+            symbol: "display.2"
+        ) {
+            prefs.showWindowMonitorBadge.toggle()
+        }
+        monitorBadgeItem.state = prefs.showWindowMonitorBadge ? .on : .off
+        menu.addItem(monitorBadgeItem)
 
         let iconsOnlyItem = makeItem(
             title: loc.text(

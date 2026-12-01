@@ -95,13 +95,69 @@ public enum ReleaseNotesCatalog {
 
     public static let sections: [ReleaseNoteSection] = [
         ReleaseNoteSection(
-            id: "v2.8.1-notch-futuristic-meet-animations-and-music-switch",
-            semanticVersion: "2.8.1",
-            versionLabelES: "Versión 2.8.1 — Animaciones futuristas de Meet y cambio rápido a Música en el «Notch»",
-            versionLabelEN: "Version 2.8.1 — Futuristic Meet Drop-Down Animations & 1-Click Switch Back to Music in «Notch»",
-            dateLabelES: "27 nov 2026",
-            dateLabelEN: "Nov 27, 2026",
+            id: "v2.8.2-notch-external-taskbar-badges-mailto-and-permissions",
+            semanticVersion: "2.8.2",
+            versionLabelES: "Versión 2.8.2 — Notch en monitores externos, indicador de monitor en Barra de tareas, «mailto:» a Gmail y guía de permisos",
+            versionLabelEN: "Version 2.8.2 — External Display Notch, Taskbar Monitor Indicator, \"mailto:\" Gmail Redirect & Permissions Guide",
+            dateLabelES: "1 dic 2026",
+            dateLabelEN: "Dec 1, 2026",
             items: [
+                ReleaseNoteItem(
+                    id: "notch-simulated-top-bezel-on-external-displays",
+                    icon: "macbook",
+                    titleES: "«Notch» simulado del alto exacto del menú y opción «Solo monitor secundario»",
+                    titleEN: "Menu-Bar-Height Simulated Top Notch & \"Secondary Display Only\" Mode",
+                    summaryES: "En Configuración del Notch → General podés elegir «Solo monitor secundario (externo)» para ver el Notch únicamente fuera de la Mac, y configurar en monitores sin notch entre «Simular Notch (pegado arriba)» (ajustado exactamente al alto de la barra de menú para no tapar las pestañas de tus apps) o «Píldora flotante (Isla Dinámica)».",
+                    summaryEN: "In Notch Settings → General you can now select «Secondary Display Only (External)» to show the Notch exclusively on external monitors, and choose between «Simulate Notch (Top Bezel)» (sized cleanly to the macOS menu bar height so it doesn't overlap app tabs) or «Floating Pill (Dynamic Island)»."
+                ),
+                ReleaseNoteItem(
+                    id: "transparent-macos-permissions-wizard-help-release",
+                    icon: "checkmark.shield.fill",
+                    titleES: "Guía transparente de cada permiso de macOS en el Asistente inicial, Ayuda y Notas de la versión",
+                    titleEN: "Transparent Explanation of Every macOS Permission in Setup Wizard, Help & Release Info",
+                    summaryES: "Se sumó el detalle claro de para qué se usa cada permiso que puede pedir la app (Archivos y Carpetas para navegar Escritorio/Documentos/Descargas/USB; Accesibilidad para Barra de tareas, AltTab, «Nueva ventana» y auto-pegado; Grabación de pantalla opcional solo para miniaturas en RAM sin grabar ni guardar capturas; Automatización solo para Finder/Slack/volumen/reproductor; Audio del sistema solo si encendés el Ecualizador 5 bandas; y Calendario de macOS solo si elegís el calendario nativo) dentro del Asistente inicial, Ayuda → Permisos de macOS y esta ventana.",
+                    summaryEN: "Added a clear, plain-language breakdown of what every requested macOS permission is used for (Files & Folders for Desktop/Documents/Downloads/USB drives; Accessibility for Taskbar, AltTab, «New Window», and auto-paste; optional Screen Recording only for in-RAM window thumbnails without ever recording or saving captures; Automation only for Finder/Slack/volume/media; System Audio only if you turn on the 5-band Equalizer; and macOS Calendar only if you select native calendar) inside the Setup Wizard, Help → macOS Permissions, and Release Info."
+                ),
+                ReleaseNoteItem(
+                    id: "notch-join-meet-opens-meet-directly",
+                    icon: "video.fill",
+                    titleES: "El botón «Join Meet» del «Notch» ahora abre Google Meet directamente (no Calendar)",
+                    titleEN: "\"Join Meet\" Button in «Notch» Now Opens Google Meet Directly (Not Calendar)",
+                    summaryES: "Se mejoró la sincronización de eventos de Google Calendar para extraer el enlace real de cada videollamada desde la ficha del evento y se ajustó el botón «Join Meet» del Notch para abrir siempre Google Meet directamente en Chrome (dejando el botón «Open Calendar» para abrir el calendario).",
+                    summaryEN: "Improved Google Calendar event syncing to extract each meeting's real video link from its event details, and ensured the Notch \"Join Meet\" button always opens Google Meet directly in Chrome (leaving \"Open Calendar\" for opening the calendar)."
+                ),
+                ReleaseNoteItem(
+                    id: "taskbar-new-window-context-menu-fix",
+                    icon: "plus.rectangle.on.rectangle",
+                    titleES: "«Nueva ventana» funcional al hacer clic derecho en Chrome y apps de la Barra de tareas",
+                    titleEN: "Working \"New Window\" Right-Click Action for Chrome & Apps in Taskbar",
+                    summaryES: "Se corrigió la opción «Nueva ventana» del menú contextual de la Barra de tareas para que apps que ya tienen ventanas abiertas (como Google Chrome, Edge, Brave, Safari, Finder o Terminal) abran realmente una ventana nueva en lugar de solo enfocarse.",
+                    summaryEN: "Fixed the \"New Window\" right-click menu action in the Taskbar so apps that already have open windows (such as Google Chrome, Edge, Brave, Safari, Finder, and Terminal) actually open a brand-new window instead of only focusing the existing one."
+                ),
+                ReleaseNoteItem(
+                    id: "taskbar-window-monitor-badge-mac-vs-extended",
+                    icon: "display.2",
+                    titleES: "Indicador de monitor configurable en la Barra de tareas (posición, íconos y colores)",
+                    titleEN: "Customizable Monitor Indicator on Taskbar Buttons (Position, Icons & Colors)",
+                    summaryES: "En Configuración de Barra de tareas → Apariencia ahora podés activar el indicador que muestra si cada ventana está en la pantalla de la Mac o en un monitor extendido, y elegir dónde ubicarlo (arriba a la derecha junto al pin, arriba a la izquierda, abajo a la derecha o al lado del nombre), 4 estilos de ícono (Laptop/Monitor, MacBook/Doble pantalla, Etiqueta M/E o Puntos) y 4 esquemas de color (Sutil monocromo por defecto, Azul/Verde, Ámbar/Cian o Índigo/Naranja).",
+                    summaryEN: "In Taskbar Settings → Appearance you can now toggle an indicator showing whether each window is on your Mac's built-in screen or an extended monitor, and customize its position (top right next to pin, top left, bottom right, or inline beside title), 4 icon styles (Laptop/Display, MacBook/Dual Display, M/E Badge, or Minimalist Dots), and 4 color palettes (Subtle Monochrome by default, Blue/Green, Amber/Cyan, or Indigo/Orange)."
+                ),
+                ReleaseNoteItem(
+                    id: "tools-mailto-blocker-and-gmail-redirect",
+                    icon: "envelope.badge.shield.half.filled",
+                    titleES: "Bloquear Apple Mail o abrir en Gmail al hacer clic en «mailto:» (Archivo → Herramientas)",
+                    titleEN: "Block Apple Mail or Open in Gmail on \"mailto:\" Links (File → Tools)",
+                    summaryES: "En Archivo → Herramientas → Enlaces de correo (mailto:) ahora podés elegir qué pasa cuando hacés clic en un correo o enlace mailto: (en PDFs, navegador o macOS): dejar el comportamiento de macOS, no hacer nada para que deje de abrir la app nativa de Mail, o abrirlo directamente en Gmail (en Chrome o en una pestaña de MacFileExplorer).",
+                    summaryEN: "Under File → Tools → Email Links (mailto:) you can now choose what happens when clicking an email address or mailto: link (in PDFs, browsers, or macOS): keep macOS default, do nothing so Apple Mail stops popping up, or open directly in Gmail (in Chrome or a MacFileExplorer tab)."
+                ),
+                ReleaseNoteItem(
+                    id: "notch-join-meet-always-visible-and-settings-preview",
+                    icon: "video.fill",
+                    titleES: "Botón «Unirse a Meet» siempre visible y vista previa en vivo en Configuración",
+                    titleEN: "Always-Visible \"Join Meet\" Button & Live Notification Preview in Settings",
+                    summaryES: "Se restauró el botón «Unirse a Meet» en todas las notificaciones de reunión del Notch (incluso cuando el evento no expone el enlace directo en la lista) y se agregó una vista previa en vivo dentro de Configuración de Notch → Calendario y Meet para ver al instante cómo queda la tarjeta con tus ajustes.",
+                    summaryEN: "Restored the \"Join Meet\" button on all Notch meeting notifications (even when an event doesn't expose its direct link in the list) and added a live notification preview inside Notch Settings → Calendar & Meet so you can see changes in real time."
+                ),
                 ReleaseNoteItem(
                     id: "notch-futuristic-meet-drop-animations-and-size-picker-fix",
                     icon: "sparkles.tv",

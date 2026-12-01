@@ -83,6 +83,10 @@ public final class TaskbarPreferences {
         static let minimizedWindowDisplayMode = "com.macfileexplorer.taskbar.minimizedWindowDisplayMode"
         static let overflowMode = "com.macfileexplorer.taskbar.overflowMode"
         static let showMinimizedIndicator = "com.macfileexplorer.taskbar.showMinimizedIndicator"
+        static let showWindowMonitorBadge = "com.macfileexplorer.taskbar.showWindowMonitorBadge"
+        static let monitorBadgePosition = "com.macfileexplorer.taskbar.monitorBadgePosition"
+        static let monitorBadgeStyle = "com.macfileexplorer.taskbar.monitorBadgeStyle"
+        static let monitorBadgeColorMode = "com.macfileexplorer.taskbar.monitorBadgeColorMode"
         static let showNotificationBadges = "com.macfileexplorer.taskbar.showNotificationBadges"
         static let notificationAnimation = "com.macfileexplorer.taskbar.notificationAnimation"
         static let notificationAnimationCadence = "com.macfileexplorer.taskbar.notificationAnimationCadence"
@@ -318,6 +322,39 @@ public final class TaskbarPreferences {
         didSet {
             guard !isBootstrapping, showMinimizedIndicator != oldValue else { return }
             defaults.set(showMinimizedIndicator, forKey: Keys.showMinimizedIndicator)
+            onAppearanceOrLayoutChanged?()
+        }
+    }
+
+    /// Muestra un ícono discreto en cada botón de la barra indicando si esa ventana está en la pantalla de la Mac (`laptopcomputer`) o en un monitor extendido (`display`).
+    public var showWindowMonitorBadge: Bool {
+        didSet {
+            guard !isBootstrapping, showWindowMonitorBadge != oldValue else { return }
+            defaults.set(showWindowMonitorBadge, forKey: Keys.showWindowMonitorBadge)
+            onAppearanceOrLayoutChanged?()
+        }
+    }
+
+    public var monitorBadgePosition: TaskbarMonitorBadgePosition {
+        didSet {
+            guard !isBootstrapping, monitorBadgePosition != oldValue else { return }
+            defaults.set(monitorBadgePosition.rawValue, forKey: Keys.monitorBadgePosition)
+            onAppearanceOrLayoutChanged?()
+        }
+    }
+
+    public var monitorBadgeStyle: TaskbarMonitorBadgeStyle {
+        didSet {
+            guard !isBootstrapping, monitorBadgeStyle != oldValue else { return }
+            defaults.set(monitorBadgeStyle.rawValue, forKey: Keys.monitorBadgeStyle)
+            onAppearanceOrLayoutChanged?()
+        }
+    }
+
+    public var monitorBadgeColorMode: TaskbarMonitorBadgeColorMode {
+        didSet {
+            guard !isBootstrapping, monitorBadgeColorMode != oldValue else { return }
+            defaults.set(monitorBadgeColorMode.rawValue, forKey: Keys.monitorBadgeColorMode)
             onAppearanceOrLayoutChanged?()
         }
     }
@@ -566,6 +603,10 @@ public final class TaskbarPreferences {
         self.minimizedWindowDisplayMode = (defaults.string(forKey: Keys.minimizedWindowDisplayMode).flatMap(TaskbarMinimizedWindowDisplayMode.init(rawValue:))) ?? .sameAsNormal
         self.overflowMode = (defaults.string(forKey: Keys.overflowMode).flatMap(TaskbarOverflowMode.init(rawValue:))) ?? .shrinkToFit
         self.showMinimizedIndicator = defaults.object(forKey: Keys.showMinimizedIndicator) as? Bool ?? true
+        self.showWindowMonitorBadge = defaults.object(forKey: Keys.showWindowMonitorBadge) as? Bool ?? true
+        self.monitorBadgePosition = (defaults.string(forKey: Keys.monitorBadgePosition).flatMap(TaskbarMonitorBadgePosition.init(rawValue:))) ?? .topTrailing
+        self.monitorBadgeStyle = (defaults.string(forKey: Keys.monitorBadgeStyle).flatMap(TaskbarMonitorBadgeStyle.init(rawValue:))) ?? .macLaptopAndDisplay
+        self.monitorBadgeColorMode = (defaults.string(forKey: Keys.monitorBadgeColorMode).flatMap(TaskbarMonitorBadgeColorMode.init(rawValue:))) ?? .subtleMonochrome
         self.showNotificationBadges = defaults.object(forKey: Keys.showNotificationBadges) as? Bool ?? true
         self.notificationAnimation = (defaults.string(forKey: Keys.notificationAnimation).flatMap(TaskbarNotificationAnimation.init(rawValue:))) ?? .bounce
         self.notificationAnimationCadence = (defaults.string(forKey: Keys.notificationAnimationCadence).flatMap(TaskbarNotificationAnimationCadence.init(rawValue:))) ?? .periodic
@@ -779,6 +820,10 @@ public final class TaskbarPreferences {
         showWindowTitles = true
         minimizedWindowDisplayMode = .sameAsNormal
         showMinimizedIndicator = true
+        showWindowMonitorBadge = true
+        monitorBadgePosition = .topTrailing
+        monitorBadgeStyle = .macLaptopAndDisplay
+        monitorBadgeColorMode = .subtleMonochrome
         showNotificationBadges = true
         notificationAnimation = .bounce
         notificationAnimationCadence = .periodic

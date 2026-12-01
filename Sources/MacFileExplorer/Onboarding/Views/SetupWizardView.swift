@@ -1747,39 +1747,128 @@ public struct SetupWizardView: View {
                 )
             }
 
-            // Nota de privacidad y mínimos permisos
-            HStack(alignment: .top, spacing: 11) {
-                iconBadge(systemName: "checkmark.shield.fill", tint: .green, size: 32)
+            // Desglose transparente de permisos de macOS y privacidad
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 10) {
+                    iconBadge(systemName: "checkmark.shield.fill", tint: .green, size: 30)
 
-                VStack(alignment: .leading, spacing: 2.5) {
-                    Text(loc.text(
-                        es: "Privacidad total y permisos bajo demanda",
-                        en: "Full privacy & least-privilege permissions"
-                    ))
-                    .font(.system(size: 12.2, weight: .semibold))
-                    .foregroundStyle(.primary)
+                    VStack(alignment: .leading, spacing: 1.5) {
+                        Text(loc.text(
+                            es: "Privacidad total: para qué se usa cada permiso de macOS",
+                            en: "Privacy First: What Each macOS Permission Is Used For"
+                        ))
+                        .font(.system(size: 12.2, weight: .semibold))
+                        .foregroundStyle(.primary)
 
-                    Text(loc.text(
-                        es: "Todo corre localmente en tu Mac. MacFileExplorer nunca pide permisos que no necesites: solo solicitará Accesibilidad o Grabación de pantalla si usás una función que los requiera, y podés encender o apagar cada módulo cuando quieras desde los menús superiores.",
-                        en: "Everything runs locally on your Mac. MacFileExplorer never asks for permissions you don't need—it only requests Accessibility or Screen Recording if you use a feature that requires them, and every module can be toggled anytime from the top menu bar."
-                    ))
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .lineSpacing(1.5)
+                        Text(loc.text(
+                            es: "Todo corre localmente en tu Mac. Solo se piden bajo demanda cuando usás esa función:",
+                            en: "Everything runs locally on your Mac. Permissions are requested only on demand when using each feature:"
+                        ))
+                        .font(.system(size: 10.8))
+                        .foregroundStyle(.secondary)
+                    }
+                }
+
+                LazyVGrid(columns: columns, spacing: 6) {
+                    wizardPermissionMiniRow(
+                        icon: "folder.fill",
+                        tint: .blue,
+                        title: loc.text(es: "Archivos y Carpetas", en: "Files & Folders"),
+                        detail: loc.text(
+                            es: "Ver Escritorio, Documentos, Descargas y discos USB (sin Acceso Total al Disco).",
+                            en: "Browse Desktop, Documents, Downloads & USB drives (never Full Disk Access)."
+                        )
+                    )
+                    wizardPermissionMiniRow(
+                        icon: "figure.walk.circle.fill",
+                        tint: .indigo,
+                        title: loc.text(es: "Accesibilidad (Opcional)", en: "Accessibility (Optional)"),
+                        detail: loc.text(
+                            es: "Listar/enfocar ventanas en Barra de tareas y AltTab, «Nueva ventana» y auto-pegar.",
+                            en: "List/focus windows in Taskbar & AltTab, «New Window», and Clipboard auto-paste."
+                        )
+                    )
+                    wizardPermissionMiniRow(
+                        icon: "rectangle.dashed.badge.record",
+                        tint: .purple,
+                        title: loc.text(es: "Grabación de Pantalla (Opcional)", en: "Screen Recording (Optional)"),
+                        detail: loc.text(
+                            es: "Solo miniaturas de ventanas en RAM (nunca graba video ni guarda capturas).",
+                            en: "Live window thumbnails in RAM only (never records video or saves screenshots)."
+                        )
+                    )
+                    wizardPermissionMiniRow(
+                        icon: "gearshape.2.fill",
+                        tint: .orange,
+                        title: loc.text(es: "Automatización (Puntual)", en: "Automation (On Action)"),
+                        detail: loc.text(
+                            es: "Solo al vaciar Papelera (Finder), Añadir a Slack, o volumen/reproductor del Notch.",
+                            en: "Only for Empty Trash (Finder), Add to Slack, or Notch volume & media controls."
+                        )
+                    )
+                    wizardPermissionMiniRow(
+                        icon: "waveform",
+                        tint: Color(red: 0.96, green: 0.24, blue: 0.44),
+                        title: loc.text(es: "Audio del Sistema (Opcional)", en: "System Audio (Optional)"),
+                        detail: loc.text(
+                            es: "Solo si encendés el Ecualizador de 5 bandas del Notch (nunca graba audio).",
+                            en: "Only if you enable the Notch 5-band Equalizer (never records or uploads audio)."
+                        )
+                    )
+                    wizardPermissionMiniRow(
+                        icon: "calendar.badge.clock",
+                        tint: .teal,
+                        title: loc.text(es: "Calendario de macOS (Opcional)", en: "macOS Calendar (Optional)"),
+                        detail: loc.text(
+                            es: "Solo si elegís ver el Calendario nativo en el Notch (Google Calendar usa tu Gmail).",
+                            en: "Only if you choose macOS Calendar in Notch (Google Calendar uses your Gmail)."
+                        )
+                    )
                 }
             }
-            .padding(12)
+            .padding(11)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .fill(Color.green.opacity(colorScheme == .dark ? 0.12 : 0.075))
+                    .fill(Color.green.opacity(colorScheme == .dark ? 0.11 : 0.065))
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 11, style: .continuous)
                     .strokeBorder(Color.green.opacity(0.28), lineWidth: 0.9)
             )
         }
+    }
+
+    private func wizardPermissionMiniRow(
+        icon: String,
+        tint: Color,
+        title: String,
+        detail: String
+    ) -> some View {
+        HStack(alignment: .top, spacing: 7) {
+            Image(systemName: icon)
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(tint)
+                .frame(width: 15, height: 15)
+                .padding(.top, 1)
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(.primary)
+                Text(detail)
+                    .font(.system(size: 9.8))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .lineSpacing(1.1)
+            }
+        }
+        .padding(7)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(Color(nsColor: .controlBackgroundColor).opacity(colorScheme == .dark ? 0.55 : 0.85))
+        )
     }
 
     private func productivitySummaryText(for draft: SetupWizardDraft) -> String {

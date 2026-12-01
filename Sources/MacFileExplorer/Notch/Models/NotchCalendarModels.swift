@@ -324,9 +324,9 @@ public struct NotchCalendarEvent: Identifiable, Equatable, Sendable {
         return df.string(from: startDate)
     }
 
-    /// Extrae el primer enlace de Google Meet, Zoom o Microsoft Teams de un texto arbitrario.
+    /// Extrae el primer enlace de Google Meet, Zoom o Microsoft Teams de un texto arbitrario (con o sin esquema `https://`).
     public nonisolated static func extractMeetingURL(from texts: [String?]) -> URL? {
-        let pattern = #"https?://(?:meet\.google\.com/[a-zA-Z0-9\-?=&_]+|[a-z0-9.-]*zoom\.us/j/[0-9a-zA-Z?=&_\-]+|teams\.microsoft\.com/l/meetup-join/[^\s"'<>]+)"#
+        let pattern = #"(?:https?://)?(?:meet\.google\.com/[a-zA-Z0-9\-?=&_]+|[a-z0-9.-]*zoom\.us/j/[0-9a-zA-Z?=&_\-]+|teams\.microsoft\.com/l/meetup-join/[^\s"'<>]+)"#
         guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else {
             return nil
         }
@@ -334,9 +334,14 @@ public struct NotchCalendarEvent: Identifiable, Equatable, Sendable {
             guard let text = raw, !text.isEmpty else { continue }
             let range = NSRange(text.startIndex..<text.endIndex, in: text)
             if let match = regex.firstMatch(in: text, range: range),
-               let swiftRange = Range(match.range, in: text),
-               let url = URL(string: String(text[swiftRange])) {
-                return url
+               let swiftRange = Range(match.range, in: text) {
+                var candidate = String(text[swiftRange])
+                if !candidate.lowercased().hasPrefix("http") {
+                    candidate = "https://" + candidate
+                }
+                if let url = URL(string: candidate) {
+                    return url
+                }
             }
         }
         return nil

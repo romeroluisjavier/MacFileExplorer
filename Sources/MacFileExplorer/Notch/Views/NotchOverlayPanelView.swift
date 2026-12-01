@@ -11,6 +11,7 @@ public struct NotchDisplayGeometry: Equatable, Sendable {
     public let screenFrame: CGRect
     public let visibleFrame: CGRect
     public let hasHardwareNotch: Bool
+    public let isBuiltIn: Bool
     public let physicalNotchWidth: CGFloat
     public let physicalNotchHeight: CGFloat
     public let menuBarHeight: CGFloat
@@ -21,6 +22,7 @@ public struct NotchDisplayGeometry: Equatable, Sendable {
         screenFrame: CGRect,
         visibleFrame: CGRect,
         hasHardwareNotch: Bool,
+        isBuiltIn: Bool? = nil,
         physicalNotchWidth: CGFloat,
         physicalNotchHeight: CGFloat,
         menuBarHeight: CGFloat
@@ -30,6 +32,7 @@ public struct NotchDisplayGeometry: Equatable, Sendable {
         self.screenFrame = screenFrame
         self.visibleFrame = visibleFrame
         self.hasHardwareNotch = hasHardwareNotch
+        self.isBuiltIn = isBuiltIn ?? hasHardwareNotch
         self.physicalNotchWidth = physicalNotchWidth
         self.physicalNotchHeight = physicalNotchHeight
         self.menuBarHeight = menuBarHeight
@@ -43,6 +46,7 @@ public struct NotchDisplayGeometry: Equatable, Sendable {
         let visible = screen.visibleFrame
         let topSafe = screen.safeAreaInsets.top
         let hasNotch = topSafe > 0.5
+        let isBuiltIn = screenNumber.map { CGDisplayIsBuiltin($0) != 0 } ?? hasNotch
 
         let notchWidth: CGFloat
         let notchHeight: CGFloat
@@ -70,15 +74,29 @@ public struct NotchDisplayGeometry: Equatable, Sendable {
             screenFrame: frame,
             visibleFrame: visible,
             hasHardwareNotch: hasNotch,
+            isBuiltIn: isBuiltIn,
             physicalNotchWidth: notchWidth,
             physicalNotchHeight: notchHeight,
             menuBarHeight: menuBarHeight
         )
     }
 
-    /// Si el monitor no tiene notch físico, el reproductor se presenta como Isla Dinámica flotante 6 pt debajo del menú.
+    /// Indica que el monitor carece de muesca física.
     public var isFloatingIsland: Bool {
         !hasHardwareNotch
+    }
+
+    /// Devuelve `true` cuando este monitor debe renderizarse como píldora flotante 6 pt debajo del menú
+    /// según la configuración del usuario en monitores sin notch físico.
+    @MainActor
+    public func usesFloatingIsland(using prefs: NotchPreferences = .shared) -> Bool {
+        !hasHardwareNotch && prefs.externalDisplayStyle == .floatingIsland
+    }
+
+    /// Devuelve `true` cuando el monitor no tiene notch físico y está configurado para simular uno pegado arriba.
+    @MainActor
+    public func isSimulatedNotch(using prefs: NotchPreferences = .shared) -> Bool {
+        !hasHardwareNotch && prefs.externalDisplayStyle == .simulatedNotch
     }
 }
 
@@ -111,7 +129,9 @@ public struct NotchSilhouetteMetrics: Equatable, Sendable {
         hasActiveTrack: Bool,
         activeFeedback: NotchTransientFeedback = .none
     ) -> NotchSilhouetteMetrics {
-        let isFloating = geometry.isFloatingIsland
+        let isFloating = geometry.usesFloatingIsland(using: prefs)
+        let hasCameraNotch = geometry.hasHardwareNotch
+        let simulatedTopHeight = max(geometry.menuBarHeight, 24)
         let pillSize = prefs.pillSize
 
         switch phase {
@@ -125,12 +145,21 @@ public struct NotchSilhouetteMetrics: Equatable, Sendable {
                     topSafeInset: 0
                 )
             }
+            if hasCameraNotch {
+                return NotchSilhouetteMetrics(
+                    width: max(geometry.physicalNotchWidth, 160),
+                    height: max(geometry.physicalNotchHeight, 32),
+                    topFlareRadius: 10,
+                    bottomCornerRadius: 10,
+                    topSafeInset: geometry.physicalNotchHeight
+                )
+            }
             return NotchSilhouetteMetrics(
-                width: max(geometry.physicalNotchWidth, 160),
-                height: max(geometry.physicalNotchHeight, 32),
-                topFlareRadius: 10,
-                bottomCornerRadius: 10,
-                topSafeInset: geometry.physicalNotchHeight
+                width: 196,
+                height: simulatedTopHeight,
+                topFlareRadius: 8,
+                bottomCornerRadius: 9,
+                topSafeInset: 8
             )
 
         case .collapsed:
@@ -150,7 +179,7 @@ public struct NotchSilhouetteMetrics: Equatable, Sendable {
                     bottomCornerRadius: height * 0.5,
                     topSafeInset: 0
                 )
-            } else {
+            } else if hasCameraNotch {
                 let flare: CGFloat = 11
                 let wing = pillSize.collapsedWingWidth
                 let width = geometry.physicalNotchWidth + wing * 2 + flare * 2
@@ -161,6 +190,23 @@ public struct NotchSilhouetteMetrics: Equatable, Sendable {
                     topFlareRadius: flare,
                     bottomCornerRadius: 13,
                     topSafeInset: geometry.physicalNotchHeight
+                )
+            } else {
+                let flare: CGFloat = simulatedTopHeight <= 28 ? 8 : 10
+                let bottomRadius: CGFloat = simulatedTopHeight <= 28 ? 9 : 12
+                let showTitle = prefs.showTrackTitleInCollapsedPill && hasActiveTrack
+                let contentWidth: CGFloat
+                switch pillSize {
+                case .compact: contentWidth = showTitle ? 242 : 184
+                case .normal: contentWidth = showTitle ? 274 : 200
+                case .spacious: contentWidth = showTitle ? 308 : 216
+                }
+                return NotchSilhouetteMetrics(
+                    width: contentWidth + flare * 2,
+                    height: simulatedTopHeight,
+                    topFlareRadius: flare,
+                    bottomCornerRadius: bottomRadius,
+                    topSafeInset: 0
                 )
             }
 
@@ -176,7 +222,7 @@ public struct NotchSilhouetteMetrics: Equatable, Sendable {
                         bottomCornerRadius: height * 0.5,
                         topSafeInset: 0
                     )
-                } else {
+                } else if hasCameraNotch {
                     let flare: CGFloat = 13
                     let extraPerSide: CGFloat = activeFeedback.isPauseFeedback ? 52 : 76
                     let wing = pillSize.collapsedWingWidth + extraPerSide
@@ -189,6 +235,17 @@ public struct NotchSilhouetteMetrics: Equatable, Sendable {
                         topFlareRadius: flare,
                         bottomCornerRadius: 14,
                         topSafeInset: geometry.physicalNotchHeight
+                    )
+                } else {
+                    let flare: CGFloat = simulatedTopHeight <= 28 ? 9 : 12
+                    let bottomRadius: CGFloat = simulatedTopHeight <= 28 ? 10 : 13
+                    let contentWidth: CGFloat = pillSize == .spacious ? 388 : (pillSize == .compact ? 328 : 358)
+                    return NotchSilhouetteMetrics(
+                        width: contentWidth + flare * 2,
+                        height: simulatedTopHeight,
+                        topFlareRadius: flare,
+                        bottomCornerRadius: bottomRadius,
+                        topSafeInset: 0
                     )
                 }
             } else if isFloating {
@@ -203,7 +260,7 @@ public struct NotchSilhouetteMetrics: Equatable, Sendable {
                     bottomCornerRadius: activeFeedback.isPauseFeedback ? 20 : 22,
                     topSafeInset: 0
                 )
-            } else {
+            } else if hasCameraNotch {
                 let flare: CGFloat = 14
                 let minNotchSpan = geometry.physicalNotchWidth + pillSize.collapsedWingWidth * 2 + flare * 2
                 let targetWidth = max(minNotchSpan, activeFeedback.isPauseFeedback ? 308 : (pillSize == .spacious ? 364 : 334))
@@ -215,6 +272,20 @@ public struct NotchSilhouetteMetrics: Equatable, Sendable {
                     topFlareRadius: flare,
                     bottomCornerRadius: 18,
                     topSafeInset: geometry.physicalNotchHeight
+                )
+            } else {
+                let flare: CGFloat = 14
+                let targetWidth: CGFloat = activeFeedback.isPauseFeedback
+                    ? 308
+                    : (pillSize == .spacious ? 364 : 334)
+                let topInset: CGFloat = 12
+                let contentHeight: CGFloat = activeFeedback.isPauseFeedback ? 46 : 52
+                return NotchSilhouetteMetrics(
+                    width: targetWidth + flare * 2,
+                    height: topInset + contentHeight,
+                    topFlareRadius: flare,
+                    bottomCornerRadius: 18,
+                    topSafeInset: topInset
                 )
             }
 
@@ -228,12 +299,22 @@ public struct NotchSilhouetteMetrics: Equatable, Sendable {
                     bottomCornerRadius: 26,
                     topSafeInset: 10
                 )
-            } else {
+            } else if hasCameraNotch {
                 let flare: CGFloat = 18
                 let topSafe = max(geometry.physicalNotchHeight + 6, 38)
                 return NotchSilhouetteMetrics(
                     width: base.width + flare * 2,
                     height: base.height + max(0, topSafe - 24),
+                    topFlareRadius: flare,
+                    bottomCornerRadius: 24,
+                    topSafeInset: topSafe
+                )
+            } else {
+                let flare: CGFloat = 18
+                let topSafe: CGFloat = 14
+                return NotchSilhouetteMetrics(
+                    width: base.width + flare * 2,
+                    height: base.height - 10,
                     topFlareRadius: flare,
                     bottomCornerRadius: 24,
                     topSafeInset: topSafe
@@ -250,12 +331,22 @@ public struct NotchSilhouetteMetrics: Equatable, Sendable {
                     bottomCornerRadius: 26,
                     topSafeInset: 10
                 )
-            } else {
+            } else if hasCameraNotch {
                 let flare: CGFloat = 18
                 let topSafe = max(geometry.physicalNotchHeight + 6, 38)
                 return NotchSilhouetteMetrics(
                     width: base.width + flare * 2,
                     height: base.height + max(0, topSafe - 24),
+                    topFlareRadius: flare,
+                    bottomCornerRadius: 26,
+                    topSafeInset: topSafe
+                )
+            } else {
+                let flare: CGFloat = 18
+                let topSafe: CGFloat = 14
+                return NotchSilhouetteMetrics(
+                    width: base.width + flare * 2,
+                    height: base.height - 10,
                     topFlareRadius: flare,
                     bottomCornerRadius: 26,
                     topSafeInset: topSafe
@@ -380,7 +471,7 @@ public struct NotchOverlayPanelView: View {
 
     public var body: some View {
         let currentMetrics = metrics
-        let isFloating = geometry.isFloatingIsland
+        let isFloating = geometry.usesFloatingIsland(using: prefs)
         let shape = OrganicNotchShape(
             topFlareRadius: currentMetrics.topFlareRadius,
             bottomCornerRadius: currentMetrics.bottomCornerRadius,
@@ -521,11 +612,16 @@ public struct NotchOverlayPanelView: View {
 
         TimelineView(.animation(minimumInterval: 0.5, paused: !isPlaying)) { context in
             let progress = track?.progress(at: context.date) ?? 0
+            let isFloating = geometry.usesFloatingIsland(using: prefs)
 
-            if geometry.isFloatingIsland {
-                floatingCollapsedPill(progress: progress)
-            } else {
+            if geometry.hasHardwareNotch {
                 notchedCollapsedWings(metrics: metrics, progress: progress)
+            } else {
+                floatingCollapsedPill(
+                    metrics: metrics,
+                    progress: progress,
+                    horizontalPadding: isFloating ? 14 : (metrics.topFlareRadius + 11)
+                )
             }
         }
     }
@@ -612,11 +708,15 @@ public struct NotchOverlayPanelView: View {
         .frame(width: metrics.width, height: metrics.height)
     }
 
-    /// En pantallas sin notch físico: píldora orgánica flotante estilo Dynamic Island (`[Carátula] Título [Ecualizador]`).
-    private func floatingCollapsedPill(progress: Double) -> some View {
-        let artSize = prefs.pillSize.collapsedArtworkSize + 1
+    /// En pantallas sin notch físico (tanto píldora flotante como notch simulado): fila orgánica (`[Carátula] Título [Ecualizador]`).
+    private func floatingCollapsedPill(metrics: NotchSilhouetteMetrics, progress: Double, horizontalPadding: CGFloat = 14) -> some View {
+        let isFloating = geometry.usesFloatingIsland(using: prefs)
+        let artSize = isFloating
+            ? (prefs.pillSize.collapsedArtworkSize + 1)
+            : min(max(15, metrics.height - 7), prefs.pillSize.collapsedArtworkSize)
+        let titleFontSize: CGFloat = (!isFloating && metrics.height <= 28) ? 11.2 : 12
 
-        return HStack(spacing: 10) {
+        return HStack(spacing: isFloating ? 10 : 8) {
             if let track {
                 if prefs.showAlbumArtwork {
                     NotchAlbumArtBadgeView(
@@ -642,7 +742,7 @@ public struct NotchOverlayPanelView: View {
                 if prefs.showTrackTitleInCollapsedPill {
                     NotchMarqueeTextView(
                         text: track.formattedTitleAndArtist,
-                        font: .system(size: 12, weight: .semibold),
+                        font: .system(size: titleFontSize, weight: .semibold),
                         color: Color.white.opacity(0.95),
                         enableMarquee: prefs.enableMarqueeTitle,
                         alignment: .leading,
@@ -680,7 +780,7 @@ public struct NotchOverlayPanelView: View {
                 .fixedSize()
             }
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, horizontalPadding)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
@@ -787,13 +887,15 @@ public struct NotchOverlayPanelView: View {
 
     /// Modo «Ensancharse lateralmente»: mantiene exactamente la altura colapsada y abre a los costados.
     private func sidewaysPeekingView(metrics: NotchSilhouetteMetrics) -> some View {
-        let isFloating = geometry.isFloatingIsland
+        let isFloating = geometry.usesFloatingIsland(using: prefs)
         let isPausedNotice = manager.activeFeedback.isPauseFeedback
-        let artSize = prefs.pillSize.collapsedArtworkSize
+        let artSize = isFloating
+            ? (prefs.pillSize.collapsedArtworkSize + 1)
+            : min(max(15, metrics.height - 7), prefs.pillSize.collapsedArtworkSize)
 
         return Group {
-            if isFloating {
-                HStack(spacing: 10) {
+            if !geometry.hasHardwareNotch {
+                HStack(spacing: isFloating ? 10 : 8) {
                     if let track {
                         if prefs.showAlbumArtwork {
                             NotchAlbumArtBadgeView(
@@ -802,7 +904,7 @@ public struct NotchOverlayPanelView: View {
                                 accentColor: accentColor,
                                 progress: media.liveProgress(),
                                 style: prefs.artworkStyle,
-                                size: artSize + 1,
+                                size: artSize,
                                 isPlaying: isPausedNotice ? false : track.isPlaying,
                                 enableAnimations: prefs.enableAnimations,
                                 showProgressRing: prefs.artworkStyle == .circleWithRing,
@@ -810,7 +912,7 @@ public struct NotchOverlayPanelView: View {
                             )
                             .fixedSize()
                         } else {
-                            collapsedSourceSymbolGlyph(source: track.sourceApp, size: artSize + 1)
+                            collapsedSourceSymbolGlyph(source: track.sourceApp, size: artSize)
                                 .fixedSize()
                         }
 
@@ -844,7 +946,7 @@ public struct NotchOverlayPanelView: View {
                             .fixedSize()
                     }
                 }
-                .padding(.horizontal, 14)
+                .padding(.horizontal, isFloating ? 14 : (metrics.topFlareRadius + 12))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 let sideWingWidth = max(48, (metrics.width - geometry.physicalNotchWidth - metrics.topFlareRadius * 2) * 0.5)
@@ -912,14 +1014,19 @@ public struct NotchOverlayPanelView: View {
 
     /// Modo «Desplegar hacia abajo»: baja suavemente debajo del Notch mostrando el aviso y vuelve arriba.
     private func dropDownPeekingView(metrics: NotchSilhouetteMetrics) -> some View {
-        let isFloating = geometry.isFloatingIsland
+        let isFloating = geometry.usesFloatingIsland(using: prefs)
+        let hasCameraNotch = geometry.hasHardwareNotch
         let isPausedNotice = manager.activeFeedback.isPauseFeedback
 
         return VStack(spacing: 0) {
-            if !isFloating {
+            if hasCameraNotch {
                 // Zona física de la cámara despejada
                 Color.clear
                     .frame(height: max(geometry.physicalNotchHeight, 32))
+            } else if !isFloating {
+                // Margen superior limpio del borde al simular un Notch
+                Color.clear
+                    .frame(height: metrics.topSafeInset)
             }
 
             if let track {
@@ -931,14 +1038,14 @@ public struct NotchOverlayPanelView: View {
                             accentColor: accentColor,
                             progress: media.liveProgress(),
                             style: prefs.artworkStyle,
-                            size: isFloating ? (isPausedNotice ? 28 : 32) : (isPausedNotice ? 22 : 26),
+                            size: hasCameraNotch ? (isPausedNotice ? 22 : 26) : (isPausedNotice ? 28 : 32),
                             isPlaying: isPausedNotice ? false : track.isPlaying,
                             enableAnimations: prefs.enableAnimations,
                             showProgressRing: prefs.artworkStyle == .circleWithRing,
                             fallbackSymbol: track.sourceApp.symbolName
                         )
                     } else {
-                        collapsedSourceSymbolGlyph(source: track.sourceApp, size: isFloating ? 28 : 24)
+                        collapsedSourceSymbolGlyph(source: track.sourceApp, size: hasCameraNotch ? 24 : 28)
                     }
 
                     VStack(alignment: .leading, spacing: 1) {

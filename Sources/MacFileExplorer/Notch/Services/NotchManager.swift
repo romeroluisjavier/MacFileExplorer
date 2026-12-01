@@ -326,6 +326,12 @@ public final class NotchManager {
             return [all[0]]
         case .primaryDisplay:
             return [all[0]]
+        case .secondaryDisplayOnly:
+            let external = all.filter { !$0.isBuiltIn }
+            if !external.isEmpty {
+                return external
+            }
+            return all.count > 1 ? Array(all.dropFirst()) : []
         case .allDisplays:
             return all
         }
@@ -396,7 +402,7 @@ public final class NotchManager {
         let height: CGFloat = maxLyrics.height + max(geo.physicalNotchHeight, 38) + 56
 
         let originX = round(geo.screenFrame.midX - width * 0.5)
-        let topY: CGFloat = geo.isFloatingIsland
+        let topY: CGFloat = geo.usesFloatingIsland(using: NotchPreferences.shared)
             ? round(geo.screenFrame.maxY - geo.menuBarHeight - 6)
             : round(geo.screenFrame.maxY)
         let originY = topY - height
@@ -713,10 +719,11 @@ public final class NotchManager {
 
         let currentPhase = phase(for: displayID)
         if currentPhase == .hidden {
-            // Pequeña zona superior de reactivación si el usuario lleva el cursor justo al notch
-            if geo.hasHardwareNotch {
-                let w = geo.physicalNotchWidth + 24
-                let h = max(geo.physicalNotchHeight, 32)
+            // Pequeña zona superior de reactivación si el usuario lleva el cursor justo al notch (físico o simulado)
+            let prefs = NotchPreferences.shared
+            if geo.hasHardwareNotch || geo.isSimulatedNotch(using: prefs) {
+                let w = (geo.hasHardwareNotch ? geo.physicalNotchWidth : 196) + 24
+                let h = geo.hasHardwareNotch ? max(geo.physicalNotchHeight, 32) : max(geo.menuBarHeight, 24)
                 return CGRect(
                     x: panel.frame.midX - w * 0.5,
                     y: panel.frame.maxY - h,

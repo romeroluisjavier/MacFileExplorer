@@ -6,6 +6,7 @@ import SwiftUI
 /// Diseñada para incorporar fácilmente nuevas utilidades y configuraciones globales del sistema.
 public enum ToolsSettingsSection: String, CaseIterable, Identifiable, Sendable {
     case viewDesktop
+    case mailto
 
     public var id: String { rawValue }
 
@@ -14,6 +15,8 @@ public enum ToolsSettingsSection: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .viewDesktop:
             return loc.text(es: "View Desktop Shortcut", en: "View Desktop Shortcut")
+        case .mailto:
+            return loc.text(es: "Enlaces de correo (mailto:)", en: "Email Links (mailto:)")
         }
     }
 
@@ -22,6 +25,8 @@ public enum ToolsSettingsSection: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .viewDesktop:
             return loc.text(es: "Mostrar y enfocar el Escritorio", en: "Show & focus Mac Desktop")
+        case .mailto:
+            return loc.text(es: "Bloquear Apple Mail o abrir en Gmail", en: "Block Apple Mail or open in Gmail")
         }
     }
 
@@ -29,6 +34,8 @@ public enum ToolsSettingsSection: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .viewDesktop:
             return "macwindow.on.rectangle"
+        case .mailto:
+            return "envelope.badge.shield.half.filled"
         }
     }
 }
@@ -111,6 +118,9 @@ private struct ToolsSettingsView: View {
     @Bindable private var loc = LocalizationManager.shared
     @Bindable private var shortcutPrefs = AppShortcutPreferences.shared
     @Bindable private var toolsManager = ToolsShortcutManager.shared
+    @Bindable private var mailtoPrefs = MailtoPreferences.shared
+    @Bindable private var mailtoService = MailtoLinkHandlerService.shared
+    @Bindable private var googleAccounts = GoogleAccountsManager.shared
 
     @ViewState private var isRecordingViewDesktop = false
     @ViewState private var recordingMonitor: Any? = nil
@@ -243,15 +253,121 @@ private struct ToolsSettingsView: View {
 
     private var detailPane: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 18) {
                 switch state.selectedSection {
                 case .viewDesktop:
                     viewDesktopDetailContent
+                case .mailto:
+                    mailtoDetailSection
                 }
             }
             .padding(20)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var mailtoDetailSection: some View {
+        let authAccounts = googleAccounts.accounts.filter { $0.isAuthenticated }
+        return VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(loc.text(es: "Enlaces de correo (mailto:)", en: "Email Links (mailto:)"))
+                    .font(.system(size: 16, weight: .bold))
+                Text(loc.text(
+                    es: "Evitá que macOS abra la app nativa de Mail cada vez que hacés clic en un correo o enlace mailto: (en PDFs, navegador o cualquier app).",
+                    en: "Stop macOS from launching the native Apple Mail app whenever you click an email address or mailto: link (in PDFs, browsers, or any app)."
+                ))
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+            }
+
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(loc.text(es: "Al hacer clic en un enlace mailto:", en: "When clicking a mailto: link"))
+                            .font(.system(size: 12.5, weight: .semibold))
+                        Text(loc.text(
+                            es: "Elegí si querés bloquearlo por completo o abrir una redacción nueva en Gmail.",
+                            en: "Choose whether to block it silently or open a new compose window in Gmail."
+                        ))
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Picker("", selection: $mailtoPrefs.behavior) {
+                        ForEach(MailtoLinkBehavior.allCases) { behavior in
+                            Text(behavior.localizedTitle(using: loc)).tag(behavior)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 240)
+                }
+
+                if mailtoPrefs.behavior == .openInGmail {
+                    Divider()
+
+                    HStack {
+                        Text(loc.text(es: "Dónde abrir Gmail", en: "Open Gmail in"))
+                            .font(.system(size: 12.5, weight: .medium))
+                        Spacer()
+                        Picker("", selection: $mailtoPrefs.gmailTarget) {
+                            ForEach(MailtoOpenTarget.allCases) { target in
+                                Text(target.localizedTitle(using: loc)).tag(target)
+                            }
+                        }
+                        .labelsHidden()
+                        .frame(width: 240)
+                    }
+
+                    if !authAccounts.isEmpty {
+                        HStack {
+                            Text(loc.text(es: "Cuenta de Gmail", en: "Gmail Account"))
+                                .font(.system(size: 12.5, weight: .medium))
+                            Spacer()
+                            Picker("", selection: $mailtoPrefs.selectedGoogleAccountID) {
+                                Text(loc.text(es: "Cuenta principal", en: "Primary Account")).tag("")
+                                ForEach(authAccounts) { acc in
+                                    Text(acc.displayLabel).tag(acc.id.uuidString)
+                                }
+                            }
+                            .labelsHidden()
+                            .frame(width: 240)
+                        }
+                    }
+                }
+
+                Divider()
+
+                HStack(spacing: 10) {
+                    Image(systemName: mailtoService.isMacFileExplorerDefaultHandler ? "checkmark.circle.fill" : "info.circle")
+                        .foregroundStyle(mailtoService.isMacFileExplorerDefaultHandler ? .green : .secondary)
+                    Text(
+                        mailtoService.isMacFileExplorerDefaultHandler
+                            ? loc.text(es: "MacFileExplorer está configurado como manejador de mailto: en macOS.", en: "MacFileExplorer is currently set as your macOS mailto: handler.")
+                            : loc.text(es: "El manejador actual de mailto: es la app del sistema (Mail).", en: "Current system mailto: handler is the macOS default (Mail).")
+                    )
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    Spacer()
+                    Button(loc.text(es: "Aplicar ahora", en: "Apply Now")) {
+                        mailtoService.syncSystemDefaultHandler()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+            }
+            .padding(14)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(Color.primary.opacity(0.04))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.8)
+            )
+        }
+        .onAppear {
+            mailtoService.refreshDefaultHandlerStatus()
+        }
     }
 
     private var viewDesktopDetailContent: some View {

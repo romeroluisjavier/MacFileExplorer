@@ -47,6 +47,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApplication.shared.activate(ignoringOtherApps: true)
     }
 
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls {
+            if url.scheme?.lowercased() == "mailto" {
+                _ = MailtoLinkHandlerService.shared.handleIncomingMailtoURL(url)
+            }
+        }
+    }
+
     func applicationDidBecomeActive(_ notification: Notification) {
         LocalizationManager.shared.applyLanguageToMainMenu()
     }
@@ -107,6 +115,7 @@ struct MacFileExplorerApp: App {
     @Bindable private var drivePrefs = GoogleDriveUploadPreferences.shared
     @Bindable private var googleManager = GoogleAccountsManager.shared
     @Bindable private var fileIconProvider = FileIconProvider.shared
+    @Bindable private var mailtoPrefs = MailtoPreferences.shared
     @FocusedValue(\.explorerViewModel) private var focusedExplorerViewModel
 
     var body: some Scene {
@@ -439,6 +448,36 @@ struct MacFileExplorerApp: App {
                         Label(
                             loc.text(es: "Modo de «Ver Escritorio»", en: "View Desktop Mode"),
                             systemImage: "rectangle.inset.bottomleft.filled"
+                        )
+                    }
+
+                    Divider()
+
+                    Menu {
+                        Picker(
+                            loc.text(es: "Al hacer clic en enlaces mailto:", en: "On mailto: Email Links"),
+                            selection: $mailtoPrefs.behavior
+                        ) {
+                            ForEach(MailtoLinkBehavior.allCases) { behavior in
+                                Text(behavior.localizedTitle(using: loc)).tag(behavior)
+                            }
+                        }
+                        .pickerStyle(.inline)
+
+                        Divider()
+
+                        Button {
+                            ToolsSettingsWindowController.shared.show(initialSection: .mailto)
+                        } label: {
+                            Label(
+                                loc.text(es: "Configurar enlaces de correo…", en: "Configure Email Links…"),
+                                systemImage: "envelope.badge.shield.half.filled"
+                            )
+                        }
+                    } label: {
+                        Label(
+                            loc.text(es: "Enlaces de correo (mailto:)", en: "Email Links (mailto:)"),
+                            systemImage: "envelope.badge.shield.half.filled"
                         )
                     }
 

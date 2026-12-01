@@ -1,0 +1,1030 @@
+    /* =====================================================================
+       BASE DESIGN TOKENS — LIGHT DEFAULT + DARK MODE
+    ====================================================================== */
+    :root {
+      color-scheme: light;
+      --bg-page: #f6f8fc;
+      --bg-band: rgba(235, 241, 252, 0.58);
+      --bg-card: rgba(255, 255, 255, 0.88);
+      --bg-card-solid: #ffffff;
+      --bg-card-hover: rgba(255, 255, 255, 0.98);
+      --border-hairline: rgba(15, 23, 42, 0.09);
+      --border-strong: rgba(15, 23, 42, 0.16);
+      --glass-nav: rgba(255, 255, 255, 0.84);
+      --accent-primary: #0071e3;
+      --accent-secondary: #4f46e5;
+      --text-main: #0b1220;
+      --text-muted: #475569;
+    }
+
+    html.dark {
+      color-scheme: dark;
+      --bg-page: #090b10;
+      --bg-band: rgba(18, 22, 34, 0.56);
+      --bg-card: rgba(20, 24, 34, 0.78);
+      --bg-card-solid: #141822;
+      --bg-card-hover: rgba(28, 33, 47, 0.92);
+      --border-hairline: rgba(255, 255, 255, 0.10);
+      --border-strong: rgba(255, 255, 255, 0.18);
+      --glass-nav: rgba(14, 17, 25, 0.82);
+      --accent-primary: #0a84ff;
+      --accent-secondary: #6366f1;
+      --text-main: #f8fafc;
+      --text-muted: #94a3b8;
+    }
+
+    html {
+      overflow-x: clip;
+    }
+
+    body {
+      background-color: var(--bg-page);
+      color: var(--text-main);
+      -webkit-font-smoothing: antialiased;
+      overflow-x: clip;
+      transition: background-color 280ms ease, color 220ms ease;
+    }
+
+    /* Hide scrollbar utility for horizontal pill strips on mobile */
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+    /* Top Scroll Progress Indicator */
+    #scroll-progress {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 3px;
+      z-index: 70;
+      transform-origin: 0% 50%;
+      transform: scaleX(0);
+      background: linear-gradient(90deg, #0071e3 0%, #4f46e5 55%, #10b981 100%);
+      pointer-events: none;
+      will-change: transform;
+    }
+
+    /* Ambient Parallax Orbs */
+    .sequoia-ambient {
+      position: fixed;
+      inset: 0;
+      z-index: -1;
+      pointer-events: none;
+      overflow: hidden;
+    }
+    .sequoia-blob {
+      position: absolute;
+      border-radius: 9999px;
+      filter: blur(110px);
+      opacity: 0.24;
+      will-change: transform;
+    }
+    html.dark .sequoia-blob {
+      opacity: 0.18;
+    }
+    .sequoia-blob-1 {
+      width: 580px; height: 580px;
+      top: -190px; left: -140px;
+      background: radial-gradient(circle, #0A84FF 0%, #6366F1 62%, transparent 100%);
+    }
+    .sequoia-blob-2 {
+      width: 520px; height: 520px;
+      top: 120px; right: -160px;
+      background: radial-gradient(circle, #10B981 0%, #0A84FF 68%, transparent 100%);
+    }
+    .sequoia-blob-3 {
+      width: 500px; height: 500px;
+      bottom: -180px; left: 28%;
+      background: radial-gradient(circle, #6366F1 0%, #38BDF8 65%, transparent 100%);
+    }
+
+    /* Subtle dot-grid texture for modern light depth */
+    .subtle-grid-bg {
+      background-image: radial-gradient(rgba(15, 23, 42, 0.055) 1px, transparent 1px);
+      background-size: 26px 26px;
+    }
+    html.dark .subtle-grid-bg {
+      background-image: radial-gradient(rgba(255, 255, 255, 0.045) 1px, transparent 1px);
+    }
+
+    /* Highlighted section band */
+    .section-band {
+      background: var(--bg-band);
+      border-top: 1px solid var(--border-hairline);
+      border-bottom: 1px solid var(--border-hairline);
+    }
+
+    /* Frosted Glass Cards */
+    .mac-glass {
+      background: var(--bg-card);
+      backdrop-filter: blur(22px) saturate(180%);
+      -webkit-backdrop-filter: blur(22px) saturate(180%);
+      border: 1px solid var(--border-hairline);
+      box-shadow: 0 10px 30px -16px rgba(15, 23, 42, 0.10);
+      transition: background-color 220ms ease, border-color 220ms ease, transform 280ms cubic-bezier(.22,1,.36,1), box-shadow 260ms ease;
+    }
+    html.dark .mac-glass {
+      box-shadow: 0 14px 36px -18px rgba(0, 0, 0, 0.50);
+    }
+    .mac-glass-interactive:hover {
+      background: var(--bg-card-hover);
+      border-color: rgba(10, 132, 255, 0.34);
+      transform: translateY(-4px);
+      box-shadow: 0 22px 44px -16px rgba(0, 113, 227, 0.18);
+    }
+
+    .mac-nav {
+      background: var(--glass-nav);
+      backdrop-filter: blur(24px) saturate(190%);
+      -webkit-backdrop-filter: blur(24px) saturate(190%);
+      border: 1px solid var(--border-hairline);
+    }
+
+    /* Scroll Reveal Animations (staggered directions) */
+    .reveal {
+      opacity: 0;
+      transform: translate3d(0, 22px, 0) scale(0.985);
+      transition: opacity 480ms cubic-bezier(0.22, 1, 0.36, 1), transform 480ms cubic-bezier(0.22, 1, 0.36, 1);
+      will-change: opacity, transform;
+    }
+    .reveal-left {
+      transform: translate3d(-24px, 12px, 0);
+    }
+    .reveal-right {
+      transform: translate3d(24px, 12px, 0);
+    }
+    .reveal-scale {
+      transform: translate3d(0, 18px, 0) scale(0.95);
+    }
+    .reveal.is-visible {
+      opacity: 1;
+      transform: translate3d(0, 0, 0) scale(1);
+    }
+    .reveal[data-delay="1"] { transition-delay: 45ms; }
+    .reveal[data-delay="2"] { transition-delay: 95ms; }
+    .reveal[data-delay="3"] { transition-delay: 145ms; }
+    .reveal[data-delay="4"] { transition-delay: 195ms; }
+
+    @media (prefers-reduced-motion: reduce) {
+      .reveal { opacity: 1 !important; transform: none !important; transition: none !important; }
+      #scroll-progress { display: none; }
+    }
+
+    /* Hero & Feature Cards Horizontal Left/Right Scroll Parallax */
+    .hero-frame {
+      transition: box-shadow 300ms ease, border-color 300ms ease;
+      will-change: transform;
+    }
+    .feature-parallax-wrap {
+      will-change: transform, opacity;
+      transform: translate3d(0, 0, 0);
+    }
+
+    /* Active nav link underline pill */
+    .nav-link.is-active {
+      color: var(--accent-primary);
+      background: rgba(10, 132, 255, 0.11);
+      font-weight: 600;
+    }
+
+    /* Keyboard keycaps */
+    kbd.mac-kbd {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0.13rem 0.45rem;
+      font-family: "SF Pro Text", Inter, system-ui, sans-serif;
+      font-size: 0.74rem;
+      font-weight: 600;
+      border-radius: 6px;
+      border: 1px solid var(--border-strong);
+      background: rgba(128, 128, 140, 0.12);
+      box-shadow: inset 0 -1px 0 rgba(0, 0, 0, 0.12);
+    }
+
+    /* Lightbox */
+    .lightbox-backdrop {
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 200ms ease;
+    }
+    .lightbox-backdrop.open {
+      opacity: 1;
+      pointer-events: auto;
+    }
+    .lightbox-panel {
+      transform: scale(0.96) translateY(8px);
+      transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .lightbox-backdrop.open .lightbox-panel {
+      transform: scale(1) translateY(0);
+    }
+
+    /* Theme dropdown popover (crisp opaque surface so background text never bleeds through) */
+    .theme-menu {
+      background: rgba(255, 255, 255, 0.985);
+      border: 1px solid rgba(15, 23, 42, 0.12);
+      box-shadow: 0 22px 52px -12px rgba(15, 23, 42, 0.22), 0 4px 12px -4px rgba(15, 23, 42, 0.08);
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+      transform: translateY(-6px) scale(0.97);
+      transition: opacity 150ms ease, transform 160ms cubic-bezier(0.22, 1, 0.36, 1), visibility 150ms;
+    }
+    html.dark .theme-menu {
+      background: rgba(18, 22, 32, 0.985);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      box-shadow: 0 24px 56px -12px rgba(0, 0, 0, 0.7);
+    }
+    .theme-menu.open {
+      opacity: 1;
+      visibility: visible;
+      pointer-events: auto;
+      transform: translateY(0) scale(1);
+    }
+
+    /* Mobile nav drawer (opaque crisp card, never bleeds hero text through) */
+    @keyframes drawerDrop {
+      from { opacity: 0; transform: translateY(-6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    #mobile-drawer {
+      display: none;
+      background: rgba(255, 255, 255, 0.99);
+      border: 1px solid rgba(15, 23, 42, 0.12);
+      box-shadow: 0 24px 60px -12px rgba(15, 23, 42, 0.28), 0 4px 14px -4px rgba(15, 23, 42, 0.10);
+    }
+    html.dark #mobile-drawer {
+      background: rgba(16, 20, 30, 0.99);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      box-shadow: 0 24px 60px -12px rgba(0, 0, 0, 0.78);
+    }
+    #mobile-drawer.open {
+      display: block;
+      animation: drawerDrop 140ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+
+    /* Compact Open Editorial Strips (Icons + Modularity — unified twin shelves) */
+    .icon-shelf {
+      border-top: 1px solid var(--border-hairline);
+      border-bottom: 1px solid var(--border-hairline);
+      background: linear-gradient(90deg, transparent 0%, rgba(10, 132, 255, 0.035) 50%, transparent 100%);
+    }
+    html.dark .icon-shelf {
+      background: linear-gradient(90deg, transparent 0%, rgba(10, 132, 255, 0.06) 50%, transparent 100%);
+    }
+    .modular-shelf {
+      border-bottom: 1px solid var(--border-hairline);
+      background: linear-gradient(90deg, transparent 0%, rgba(16, 185, 129, 0.035) 50%, transparent 100%);
+    }
+    html.dark .modular-shelf {
+      background: linear-gradient(90deg, transparent 0%, rgba(16, 185, 129, 0.06) 50%, transparent 100%);
+    }
+    .modular-toggle-btn {
+      background: transparent;
+      border: none;
+      position: relative;
+    }
+    .modular-toggle-btn .mod-icon-wrap {
+      transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease, filter 200ms ease;
+    }
+    .modular-toggle-btn:hover .mod-icon-wrap {
+      transform: translateY(-4px) scale(1.06);
+    }
+    .modular-toggle-btn[data-modular-toggle="false"] .mod-icon-wrap {
+      opacity: 0.45;
+      filter: grayscale(0.75);
+    }
+    .modular-toggle-btn .mod-active-bar {
+      transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease;
+      transform: scaleX(0);
+      opacity: 0;
+    }
+    .modular-toggle-btn[data-modular-toggle="true"] .mod-active-bar {
+      transform: scaleX(1);
+      opacity: 1;
+    }
+    .app-icon-choice {
+      background: transparent;
+      border: none;
+      position: relative;
+    }
+    .app-icon-choice .icon-wrap {
+      position: relative;
+      transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), filter 220ms ease;
+    }
+    .app-icon-choice:hover .icon-wrap {
+      transform: translateY(-4px) scale(1.06);
+    }
+    .app-icon-choice.active .icon-wrap {
+      transform: translateY(-3px) scale(1.08);
+      filter: drop-shadow(0 10px 18px rgba(0, 113, 227, 0.32));
+    }
+    .app-icon-choice .icon-active-bar {
+      opacity: 0;
+      transform: scaleX(0.4);
+      transition: opacity 200ms ease, transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .app-icon-choice.active .icon-active-bar {
+      opacity: 1;
+      transform: scaleX(1);
+    }
+    .app-icon-choice.active .icon-label {
+      color: var(--accent-primary);
+    }
+
+    /* Vertical Card-Free Install Stepper */
+    .install-stepper-line {
+      background: linear-gradient(180deg, rgba(0, 113, 227, 0.55) 0%, rgba(79, 70, 229, 0.5) 52%, rgba(16, 185, 129, 0.55) 100%);
+    }
+
+    /* Timeline vertical */
+    .timeline-line {
+      background: linear-gradient(180deg, rgba(0, 113, 227, 0.78) 0%, rgba(79, 70, 229, 0.45) 55%, rgba(148, 163, 184, 0.15) 100%);
+    }
+
+    /* Retro Easter Egg Banner (hidden in Light/Dark) */
+    #retro-banner {
+      display: none;
+    }
+    html[data-theme="win98"] #retro-banner,
+    html[data-theme="macos98"] #retro-banner {
+      display: block;
+    }
+
+    /* =====================================================================
+       EASTER EGG #1 — WINDOWS 98 (100% PURE CSS TRANSFORMATION)
+       Authentic #008080 teal desktop, #C0C0C0 3D beveled windows,
+       navy-to-cyan titlebars, sharp 0px corners & Tahoma/MS Sans Serif
+    ====================================================================== */
+    html[data-theme="win98"] {
+      color-scheme: light;
+      --bg-page: #008080;
+      --bg-band: #007272;
+      --bg-card: #c0c0c0;
+      --bg-card-solid: #c0c0c0;
+      --bg-card-hover: #c8c8c8;
+      --border-hairline: #808080;
+      --border-strong: #000000;
+      --glass-nav: #c0c0c0;
+      --accent-primary: #000080;
+      --text-main: #000000;
+      --text-muted: #222222;
+    }
+
+    html[data-theme="win98"] body {
+      background-color: #008080 !important;
+      background-image: none !important;
+      color: #000000 !important;
+      font-family: "MS Sans Serif", "Tahoma", "Geneva", Arial, sans-serif !important;
+      letter-spacing: 0 !important;
+    }
+
+    html[data-theme="win98"] .sequoia-ambient,
+    html[data-theme="win98"] #scroll-progress {
+      display: none !important;
+    }
+
+    html[data-theme="win98"] * {
+      border-radius: 0 !important;
+      backdrop-filter: none !important;
+      -webkit-backdrop-filter: none !important;
+    }
+
+    html[data-theme="win98"] .section-band {
+      background: rgba(0, 96, 96, 0.55) !important;
+      border-top: 2px solid #ffffff !important;
+      border-bottom: 2px solid #004040 !important;
+    }
+
+    /* Raised Win98 Window Chrome */
+    html[data-theme="win98"] .mac-glass,
+    html[data-theme="win98"] .mac-nav,
+    html[data-theme="win98"] #mobile-drawer,
+    html[data-theme="win98"] .theme-menu,
+    html[data-theme="win98"] .lightbox-panel {
+      background: #c0c0c0 !important;
+      color: #000000 !important;
+      border-top: 2px solid #ffffff !important;
+      border-left: 2px solid #ffffff !important;
+      border-right: 2px solid #000000 !important;
+      border-bottom: 2px solid #000000 !important;
+      box-shadow: inset 1px 1px 0 #dfdfdf, inset -1px -1px 0 #808080, 4px 4px 0 rgba(0, 0, 0, 0.32) !important;
+      transform: none !important;
+    }
+
+    /* Authentic Win98 Gradient Titlebar Strip on Main Cards & Hero Frame */
+    html[data-theme="win98"] .win98-window {
+      position: relative;
+      padding-top: 2.35rem !important;
+    }
+    html[data-theme="win98"] .win98-window::before {
+      content: attr(data-win-title);
+      position: absolute;
+      top: 3px;
+      left: 3px;
+      right: 3px;
+      height: 22px;
+      line-height: 22px;
+      padding: 0 58px 0 8px;
+      background: linear-gradient(90deg, #000080 0%, #1084d0 100%);
+      color: #ffffff;
+      font-size: 11px;
+      font-weight: 700;
+      text-align: left;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      pointer-events: none;
+    }
+    html[data-theme="win98"] .win98-window::after {
+      content: "_  □  ×";
+      position: absolute;
+      top: 5px;
+      right: 6px;
+      height: 18px;
+      line-height: 16px;
+      padding: 0 5px;
+      background: #c0c0c0;
+      color: #000000;
+      font-size: 10px;
+      font-weight: 900;
+      letter-spacing: 1px;
+      border-top: 1px solid #ffffff;
+      border-left: 1px solid #ffffff;
+      border-right: 1px solid #404040;
+      border-bottom: 1px solid #404040;
+      pointer-events: none;
+    }
+
+    /* Win98 Hero Headline & Section Titles on Teal Desktop */
+    html[data-theme="win98"] .desktop-heading,
+    html[data-theme="win98"] .desktop-heading span {
+      color: #ffffff !important;
+      background: none !important;
+      -webkit-text-fill-color: #ffffff !important;
+      text-shadow: 2px 2px 0 #000000;
+    }
+    html[data-theme="win98"] .desktop-subtext {
+      color: #f0f8f8 !important;
+      text-shadow: 1px 1px 0 rgba(0, 0, 0, 0.65);
+    }
+    html[data-theme="win98"] .desktop-subtext strong {
+      color: #ffff80 !important;
+    }
+    html[data-theme="win98"] .eyebrow-label {
+      background: #000080 !important;
+      color: #ffffff !important;
+      padding: 3px 9px !important;
+      border: 1px solid #ffffff !important;
+      font-weight: 700 !important;
+    }
+
+    /* High contrast text inside Win98 silver windows */
+    html[data-theme="win98"] .mac-glass h2,
+    html[data-theme="win98"] .mac-glass h3,
+    html[data-theme="win98"] .mac-glass h4,
+    html[data-theme="win98"] .mac-glass p,
+    html[data-theme="win98"] .mac-glass li,
+    html[data-theme="win98"] .mac-glass span,
+    html[data-theme="win98"] .mac-glass label,
+    html[data-theme="win98"] .mac-nav a,
+    html[data-theme="win98"] .mac-nav span,
+    html[data-theme="win98"] .mac-nav button,
+    html[data-theme="win98"] #mobile-drawer a,
+    html[data-theme="win98"] #mobile-drawer button,
+    html[data-theme="win98"] #mobile-drawer div,
+    html[data-theme="win98"] footer,
+    html[data-theme="win98"] footer p,
+    html[data-theme="win98"] footer a {
+      color: #000000 !important;
+    }
+    html[data-theme="win98"] .theme-menu {
+      transition: none !important;
+    }
+    html[data-theme="win98"] .mac-glass .eyebrow-label {
+      background: #000080 !important;
+      color: #ffffff !important;
+      border: 1px solid #ffffff !important;
+    }
+    html[data-theme="win98"] .mac-nav .lang-btn.is-lang-active,
+    html[data-theme="win98"] .mac-nav .nav-link.is-active {
+      background: #000080 !important;
+      color: #ffffff !important;
+      transition: none !important;
+    }
+    html[data-theme="win98"] footer {
+      background: #c0c0c0 !important;
+      border-top: 2px solid #ffffff !important;
+      box-shadow: inset 0 1px 0 #dfdfdf !important;
+    }
+
+    /* Classic Win98 3D Raised Buttons */
+    html[data-theme="win98"] .btn-primary,
+    html[data-theme="win98"] .btn-secondary,
+    html[data-theme="win98"] .hero-tab,
+    html[data-theme="win98"] .demo-filter-btn,
+    html[data-theme="win98"] .issue-cat-btn,
+    html[data-theme="win98"] .issue-chip-btn,
+    html[data-theme="win98"] .copy-btn {
+      background: #c0c0c0 !important;
+      background-image: none !important;
+      color: #000000 !important;
+      border-top: 2px solid #ffffff !important;
+      border-left: 2px solid #ffffff !important;
+      border-right: 2px solid #000000 !important;
+      border-bottom: 2px solid #000000 !important;
+      box-shadow: inset 1px 1px 0 #dfdfdf, inset -1px -1px 0 #808080 !important;
+    }
+    html[data-theme="win98"] .btn-primary {
+      font-weight: 700 !important;
+      outline: 1px solid #000000;
+    }
+    html[data-theme="win98"] .btn-primary *,
+    html[data-theme="win98"] .btn-secondary * {
+      color: #000000 !important;
+    }
+    html[data-theme="win98"] .hero-tab.active,
+    html[data-theme="win98"] .demo-filter-btn.active,
+    html[data-theme="win98"] .issue-cat-btn.active,
+    html[data-theme="win98"] .issue-chip-btn.active,
+    html[data-theme="win98"] .nav-link.is-active {
+      background: #000080 !important;
+      color: #ffffff !important;
+      border-top: 2px solid #000000 !important;
+      border-left: 2px solid #000000 !important;
+      border-right: 2px solid #ffffff !important;
+      border-bottom: 2px solid #ffffff !important;
+      box-shadow: none !important;
+    }
+    html[data-theme="win98"] .hero-tab.active *,
+    html[data-theme="win98"] .demo-filter-btn.active *,
+    html[data-theme="win98"] .issue-cat-btn.active *,
+    html[data-theme="win98"] .issue-chip-btn.active *,
+    html[data-theme="win98"] .nav-link.is-active * {
+      color: #ffffff !important;
+    }
+
+    /* Authentic Win98 Desktop Icons & Modular Strip */
+    html[data-theme="win98"] .icon-shelf {
+      background: transparent !important;
+      border-top: 1px solid rgba(255, 255, 255, 0.35) !important;
+      border-bottom: 1px solid rgba(0, 0, 0, 0.35) !important;
+    }
+    html[data-theme="win98"] .modular-shelf {
+      background: transparent !important;
+      border-bottom: 1px solid rgba(0, 0, 0, 0.35) !important;
+    }
+    html[data-theme="win98"] .modular-shelf #modular-counter {
+      color: #ffff80 !important;
+      text-shadow: 1px 1px 0 #000000;
+    }
+    html[data-theme="win98"] .modular-toggle-btn {
+      background: transparent !important;
+      border: none !important;
+      box-shadow: none !important;
+    }
+    html[data-theme="win98"] .modular-toggle-btn .mod-label {
+      color: #ffffff !important;
+      text-shadow: 1px 1px 0 #000000;
+    }
+    html[data-theme="win98"] .modular-toggle-btn[data-modular-toggle="false"] .mod-label {
+      color: rgba(255, 255, 255, 0.72) !important;
+    }
+    html[data-theme="win98"] .modular-toggle-btn .mod-active-bar {
+      display: none !important;
+    }
+    html[data-theme="win98"] .app-icon-choice {
+      background: transparent !important;
+      border: none !important;
+      box-shadow: none !important;
+    }
+    html[data-theme="win98"] .app-icon-choice .icon-label,
+    html[data-theme="win98"] .app-icon-choice .icon-sub,
+    html[data-theme="win98"] #dock-live-label {
+      color: #ffffff !important;
+      text-shadow: 1px 1px 0 #000000;
+    }
+    html[data-theme="win98"] .app-icon-choice.active .icon-label {
+      background: #000080 !important;
+      color: #ffffff !important;
+      outline: 1px dotted #ffff00;
+      padding: 1px 5px;
+      text-shadow: none;
+    }
+    html[data-theme="win98"] .app-icon-choice .icon-active-bar {
+      display: none !important;
+    }
+
+    /* Win98 Vertical Install Guide (high contrast on teal desktop) */
+    html[data-theme="win98"] .install-step-title,
+    html[data-theme="win98"] .install-step-body,
+    html[data-theme="win98"] .install-sec-block h3,
+    html[data-theme="win98"] .install-sec-block p,
+    html[data-theme="win98"] .install-sec-block li,
+    html[data-theme="win98"] .install-sec-block summary {
+      color: #ffffff !important;
+      text-shadow: 1px 1px 0 #000000;
+    }
+    html[data-theme="win98"] .install-step-body strong,
+    html[data-theme="win98"] .install-sec-block strong,
+    html[data-theme="win98"] .install-step-tip {
+      color: #ffff80 !important;
+      text-shadow: 1px 1px 0 #000000;
+    }
+    html[data-theme="win98"] .install-stepper-line {
+      background: rgba(255, 255, 255, 0.45) !important;
+    }
+    html[data-theme="win98"] .install-step-num {
+      background: #000080 !important;
+      color: #ffffff !important;
+      border: 2px solid #ffffff !important;
+      box-shadow: 2px 2px 0 #000000 !important;
+    }
+    html[data-theme="win98"] .install-drag-cue {
+      background: #c0c0c0 !important;
+      color: #000000 !important;
+      border-top: 2px solid #808080 !important;
+      border-left: 2px solid #808080 !important;
+      border-right: 2px solid #ffffff !important;
+      border-bottom: 2px solid #ffffff !important;
+    }
+    html[data-theme="win98"] .install-drag-cue span {
+      color: #000080 !important;
+      text-shadow: none !important;
+    }
+
+    /* Classic Win98 Sunken Inputs & Textareas */
+    html[data-theme="win98"] input,
+    html[data-theme="win98"] textarea,
+    html[data-theme="win98"] .retro-sunken {
+      background: #ffffff !important;
+      color: #000000 !important;
+      border-top: 2px solid #808080 !important;
+      border-left: 2px solid #808080 !important;
+      border-right: 2px solid #ffffff !important;
+      border-bottom: 2px solid #ffffff !important;
+      box-shadow: inset 1px 1px 0 #000000, inset -1px -1px 0 #dfdfdf !important;
+    }
+    html[data-theme="win98"] pre {
+      background: #000000 !important;
+      color: #00ff00 !important;
+      border: 2px inset #808080 !important;
+    }
+    html[data-theme="win98"] pre code {
+      color: #00ff00 !important;
+    }
+    html[data-theme="win98"] .timeline-line {
+      background: #ffffff !important;
+    }
+    html[data-theme="win98"] .toggle-track {
+      border: 1px solid #000000 !important;
+    }
+    html[data-theme="win98"] #retro-banner-inner {
+      background: #ffffe1 !important;
+      color: #000000 !important;
+      border: 1px solid #000000 !important;
+      box-shadow: 3px 3px 0 rgba(0, 0, 0, 0.35) !important;
+    }
+
+    /* =====================================================================
+       EASTER EGG #2 — MAC OS 8 / 9 PLATINUM 1998 (100% PURE CSS)
+       Authentic Platinum lavender-weave desktop, pinstripe titlebars with
+       left close box & right collapse box, Charcoal/Geneva typography,
+       classic Mac OS 8/9 default double-outline buttons & Platinum bevels
+    ====================================================================== */
+    html[data-theme="macos98"] {
+      color-scheme: light;
+      --bg-page: #6b6ba8;
+      --bg-band: rgba(84, 84, 140, 0.45);
+      --bg-card: #dddddd;
+      --bg-card-solid: #dddddd;
+      --bg-card-hover: #e5e5e5;
+      --border-hairline: #000000;
+      --border-strong: #000000;
+      --glass-nav: #efefef;
+      --accent-primary: #333399;
+      --text-main: #111111;
+      --text-muted: #333333;
+    }
+
+    html[data-theme="macos98"] body {
+      background-color: #666699 !important;
+      /* Authentic 1998 Mac OS 8.5 Default Blue-Lavender Woven Desktop Pattern */
+      background-image:
+        repeating-linear-gradient(45deg, rgba(255, 255, 255, 0.08) 0px, rgba(255, 255, 255, 0.08) 2px, transparent 2px, transparent 6px),
+        repeating-linear-gradient(-45deg, rgba(0, 0, 30, 0.12) 0px, rgba(0, 0, 30, 0.12) 2px, transparent 2px, transparent 6px) !important;
+      color: #111111 !important;
+      font-family: "Geneva", "Charcoal", "Chicago", "Lucida Grande", "Helvetica Neue", sans-serif !important;
+    }
+
+    html[data-theme="macos98"] .sequoia-ambient,
+    html[data-theme="macos98"] #scroll-progress {
+      display: none !important;
+    }
+
+    html[data-theme="macos98"] * {
+      backdrop-filter: none !important;
+      -webkit-backdrop-filter: none !important;
+    }
+
+    /* Classic Mac OS 98 Top Menu Bar (Full width, white-platinum, 1px black border, rainbow accent line) */
+    html[data-theme="macos98"] header {
+      top: 0 !important;
+      padding: 0 !important;
+    }
+    html[data-theme="macos98"] .mac-nav {
+      max-width: 100% !important;
+      border-radius: 0 !important;
+      background: linear-gradient(180deg, #ffffff 0%, #e4e4e4 100%) !important;
+      border: none !important;
+      border-bottom: 1px solid #000000 !important;
+      box-shadow: 0 2px 0 rgba(0, 0, 0, 0.25) !important;
+      position: relative;
+    }
+    html[data-theme="macos98"] .mac-nav::after {
+      content: "";
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: -3px;
+      height: 2px;
+      background: linear-gradient(90deg, #61bb46 0% 16%, #fdb827 16% 33%, #f5821f 33% 50%, #e03a3e 50% 66%, #963d97 66% 83%, #009ddc 83% 100%);
+      pointer-events: none;
+    }
+
+    html[data-theme="macos98"] .section-band {
+      background: rgba(51, 51, 102, 0.35) !important;
+      border-top: 1px solid #000000 !important;
+      border-bottom: 1px solid #000000 !important;
+    }
+
+    /* Authentic Platinum Window Chrome */
+    html[data-theme="macos98"] .mac-glass,
+    html[data-theme="macos98"] #mobile-drawer,
+    html[data-theme="macos98"] .theme-menu,
+    html[data-theme="macos98"] .lightbox-panel {
+      background: #dddddd !important;
+      color: #111111 !important;
+      border-radius: 2px !important;
+      border: 1px solid #000000 !important;
+      box-shadow: inset 1px 1px 0 #ffffff, inset -1px -1px 0 #999999, 3px 3px 0 rgba(0, 0, 0, 0.34) !important;
+      transform: none !important;
+    }
+
+    /* Iconic Mac OS 8/9 Horizontal Pinstripe Titlebars */
+    html[data-theme="macos98"] .win98-window {
+      position: relative;
+      padding-top: 2.55rem !important;
+    }
+    html[data-theme="macos98"] .win98-window::before {
+      content: attr(data-mac-title);
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 24px;
+      line-height: 23px;
+      text-align: center;
+      font-size: 11px;
+      font-weight: 800;
+      color: #000000;
+      padding: 0 36px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      background:
+        linear-gradient(90deg, transparent 0%, transparent 18%, #dddddd 24%, #dddddd 76%, transparent 82%, transparent 100%),
+        repeating-linear-gradient(180deg, #ffffff 0px, #ffffff 1px, #b8b8b8 1px, #b8b8b8 2px);
+      border-bottom: 1px solid #000000;
+      box-shadow: inset 0 1px 0 #ffffff;
+      pointer-events: none;
+    }
+    /* Classic Left Platinum Close Box */
+    html[data-theme="macos98"] .win98-window::after {
+      content: "";
+      position: absolute;
+      top: 5px;
+      left: 7px;
+      width: 13px;
+      height: 13px;
+      background: linear-gradient(135deg, #b8b8b8 0%, #f2f2f2 100%);
+      border: 1px solid #000000;
+      box-shadow: inset 1px 1px 0 #ffffff, inset -1px -1px 0 #777777;
+      pointer-events: none;
+    }
+
+    /* Desktop Headline Contrast on Platinum Lavender Desktop */
+    html[data-theme="macos98"] .desktop-heading,
+    html[data-theme="macos98"] .desktop-heading span {
+      color: #ffffff !important;
+      background: none !important;
+      -webkit-text-fill-color: #ffffff !important;
+      text-shadow: 0 2px 0 #1f1f4d;
+    }
+    html[data-theme="macos98"] .desktop-subtext {
+      color: #ffffff !important;
+      text-shadow: 0 1px 2px rgba(15, 15, 50, 0.85);
+    }
+    html[data-theme="macos98"] .desktop-subtext strong {
+      color: #ffffff !important;
+      text-decoration: underline;
+    }
+    html[data-theme="macos98"] .eyebrow-label {
+      background: #eeeeee !important;
+      color: #111111 !important;
+      border: 1px solid #000000 !important;
+      box-shadow: inset 1px 1px 0 #ffffff, 2px 2px 0 rgba(0, 0, 0, 0.28) !important;
+      padding: 2px 10px !important;
+      border-radius: 2px !important;
+    }
+
+    html[data-theme="macos98"] .mac-glass h2,
+    html[data-theme="macos98"] .mac-glass h3,
+    html[data-theme="macos98"] .mac-glass h4,
+    html[data-theme="macos98"] .mac-glass p,
+    html[data-theme="macos98"] .mac-glass li,
+    html[data-theme="macos98"] .mac-glass span,
+    html[data-theme="macos98"] .mac-glass label,
+    html[data-theme="macos98"] .mac-nav a,
+    html[data-theme="macos98"] .mac-nav span,
+    html[data-theme="macos98"] .mac-nav button,
+    html[data-theme="macos98"] #mobile-drawer a,
+    html[data-theme="macos98"] #mobile-drawer button,
+    html[data-theme="macos98"] #mobile-drawer div,
+    html[data-theme="macos98"] footer,
+    html[data-theme="macos98"] footer p,
+    html[data-theme="macos98"] footer a {
+      color: #111111 !important;
+    }
+    html[data-theme="macos98"] .theme-menu {
+      transition: none !important;
+    }
+    html[data-theme="macos98"] .mac-nav .lang-btn.is-lang-active,
+    html[data-theme="macos98"] .mac-nav .nav-link.is-active {
+      background: linear-gradient(180deg, #5c5c99 0%, #333366 100%) !important;
+      color: #ffffff !important;
+      border: 1px solid #000000 !important;
+      transition: none !important;
+    }
+    html[data-theme="macos98"] footer {
+      background: #dddddd !important;
+      border-top: 1px solid #000000 !important;
+      box-shadow: inset 0 1px 0 #ffffff !important;
+    }
+
+    /* Classic Mac OS 8/9 Platinum Bevel Buttons + Signature Default Ring */
+    html[data-theme="macos98"] .btn-primary,
+    html[data-theme="macos98"] .btn-secondary,
+    html[data-theme="macos98"] .hero-tab,
+    html[data-theme="macos98"] .demo-filter-btn,
+    html[data-theme="macos98"] .issue-cat-btn,
+    html[data-theme="macos98"] .issue-chip-btn,
+    html[data-theme="macos98"] .copy-btn {
+      background: linear-gradient(180deg, #f6f6f6 0%, #cccccc 100%) !important;
+      color: #111111 !important;
+      border: 1px solid #000000 !important;
+      border-radius: 4px !important;
+      box-shadow: inset 1px 1px 0 #ffffff, inset -1px -1px 0 #888888 !important;
+    }
+    html[data-theme="macos98"] .btn-primary {
+      box-shadow: inset 1px 1px 0 #ffffff, inset -1px -1px 0 #888888, 0 0 0 2px #dddddd, 0 0 0 4px #000000 !important;
+      font-weight: 700 !important;
+    }
+    html[data-theme="macos98"] .btn-primary *,
+    html[data-theme="macos98"] .btn-secondary * {
+      color: #111111 !important;
+    }
+    html[data-theme="macos98"] .hero-tab.active,
+    html[data-theme="macos98"] .demo-filter-btn.active,
+    html[data-theme="macos98"] .issue-cat-btn.active,
+    html[data-theme="macos98"] .issue-chip-btn.active,
+    html[data-theme="macos98"] .nav-link.is-active {
+      background: linear-gradient(180deg, #666699 0%, #333366 100%) !important;
+      color: #ffffff !important;
+      border: 1px solid #000000 !important;
+      box-shadow: inset 1px 1px 0 #9999cc !important;
+    }
+    html[data-theme="macos98"] .hero-tab.active *,
+    html[data-theme="macos98"] .demo-filter-btn.active *,
+    html[data-theme="macos98"] .issue-cat-btn.active *,
+    html[data-theme="macos98"] .issue-chip-btn.active *,
+    html[data-theme="macos98"] .nav-link.is-active * {
+      color: #ffffff !important;
+    }
+
+    /* Authentic Mac OS 8/9 Desktop Icons & Modular Strip */
+    html[data-theme="macos98"] .icon-shelf {
+      background: transparent !important;
+      border-top: 1px solid rgba(255, 255, 255, 0.3) !important;
+      border-bottom: 1px solid rgba(0, 0, 0, 0.35) !important;
+    }
+    html[data-theme="macos98"] .modular-shelf {
+      background: transparent !important;
+      border-bottom: 1px solid rgba(0, 0, 0, 0.35) !important;
+    }
+    html[data-theme="macos98"] .modular-shelf #modular-counter {
+      color: #ffffff !important;
+      text-shadow: 0 1px 2px rgba(15, 15, 50, 0.85);
+    }
+    html[data-theme="macos98"] .modular-toggle-btn {
+      background: transparent !important;
+      border: none !important;
+      box-shadow: none !important;
+    }
+    html[data-theme="macos98"] .modular-toggle-btn .mod-label {
+      color: #ffffff !important;
+      text-shadow: 0 1px 2px rgba(15, 15, 50, 0.85);
+    }
+    html[data-theme="macos98"] .modular-toggle-btn[data-modular-toggle="false"] .mod-label {
+      color: rgba(255, 255, 255, 0.72) !important;
+    }
+    html[data-theme="macos98"] .modular-toggle-btn .mod-active-bar {
+      display: none !important;
+    }
+    html[data-theme="macos98"] .app-icon-choice {
+      background: transparent !important;
+      border: none !important;
+      box-shadow: none !important;
+    }
+    html[data-theme="macos98"] .app-icon-choice .icon-label,
+    html[data-theme="macos98"] .app-icon-choice .icon-sub,
+    html[data-theme="macos98"] #dock-live-label {
+      color: #ffffff !important;
+      text-shadow: 0 1px 2px rgba(15, 15, 50, 0.85);
+    }
+    html[data-theme="macos98"] .app-icon-choice.active .icon-label {
+      background: #333366 !important;
+      color: #ffffff !important;
+      border: 1px solid #ffffff;
+      padding: 1px 6px;
+      text-shadow: none;
+    }
+    html[data-theme="macos98"] .app-icon-choice .icon-active-bar {
+      display: none !important;
+    }
+
+    /* macOS 98 Vertical Install Guide (high contrast on lavender weave desktop) */
+    html[data-theme="macos98"] .install-step-title,
+    html[data-theme="macos98"] .install-step-body,
+    html[data-theme="macos98"] .install-sec-block h3,
+    html[data-theme="macos98"] .install-sec-block p,
+    html[data-theme="macos98"] .install-sec-block li,
+    html[data-theme="macos98"] .install-sec-block summary {
+      color: #ffffff !important;
+      text-shadow: 0 1px 2px rgba(15, 15, 50, 0.85);
+    }
+    html[data-theme="macos98"] .install-step-body strong,
+    html[data-theme="macos98"] .install-sec-block strong,
+    html[data-theme="macos98"] .install-step-tip {
+      color: #ffffff !important;
+      text-decoration: underline;
+    }
+    html[data-theme="macos98"] .install-stepper-line {
+      background: rgba(255, 255, 255, 0.45) !important;
+    }
+    html[data-theme="macos98"] .install-step-num {
+      background: linear-gradient(180deg, #f6f6f6 0%, #cccccc 100%) !important;
+      color: #111111 !important;
+      border: 1px solid #000000 !important;
+      box-shadow: inset 1px 1px 0 #ffffff, 2px 2px 0 rgba(0, 0, 0, 0.35) !important;
+    }
+    html[data-theme="macos98"] .install-drag-cue {
+      background: #dddddd !important;
+      color: #111111 !important;
+      border: 1px solid #000000 !important;
+      box-shadow: inset 1px 1px 0 #ffffff, 2px 2px 0 rgba(0, 0, 0, 0.25) !important;
+    }
+    html[data-theme="macos98"] .install-drag-cue span {
+      color: #111111 !important;
+      text-shadow: none !important;
+    }
+
+    /* Classic Platinum Recessed Text Inputs */
+    html[data-theme="macos98"] input,
+    html[data-theme="macos98"] textarea,
+    html[data-theme="macos98"] .retro-sunken {
+      background: #ffffff !important;
+      color: #111111 !important;
+      border-radius: 2px !important;
+      border: 1px solid #000000 !important;
+      box-shadow: inset 1px 1px 0 #888888, inset -1px -1px 0 #eeeeee !important;
+    }
+    html[data-theme="macos98"] pre {
+      background: #ffffff !important;
+      color: #111111 !important;
+      border: 1px solid #000000 !important;
+    }
+    html[data-theme="macos98"] pre code {
+      color: #111111 !important;
+    }
+    html[data-theme="macos98"] .timeline-line {
+      background: #000000 !important;
+    }
+    html[data-theme="macos98"] #retro-banner-inner {
+      background: #eeeeee !important;
+      color: #111111 !important;
+      border: 1px solid #000000 !important;
+      border-radius: 3px !important;
+      box-shadow: inset 1px 1px 0 #ffffff, 3px 3px 0 rgba(0, 0, 0, 0.3) !important;
+    }

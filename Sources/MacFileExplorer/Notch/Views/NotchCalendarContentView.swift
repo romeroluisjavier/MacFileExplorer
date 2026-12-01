@@ -143,7 +143,7 @@ public struct NotchImminentMeetBannerView: View {
             }
 
             HStack(spacing: 8) {
-                if showDirectJoinButton && event.hasMeetingLink {
+                if showDirectJoinButton {
                     Button(action: onJoin) {
                         HStack(spacing: 5.5) {
                             Image(systemName: "video.fill")
@@ -160,7 +160,11 @@ public struct NotchImminentMeetBannerView: View {
                         )
                     }
                     .buttonStyle(NotchSpringPressButtonStyle(pressedScale: 0.95, enableAnimations: enableAnimations))
-                    .help(loc.text(es: "Unirse a la Meet en Google Chrome", en: "Join Meet in Google Chrome"))
+                    .help(
+                        event.hasMeetingLink
+                            ? loc.text(es: "Unirse directo a la Meet en Google Chrome", en: "Join Meet directly in Google Chrome")
+                            : loc.text(es: "Abrir Google Meet en Chrome", en: "Open Google Meet in Chrome")
+                    )
                 }
 
                 Button(action: onOpenCalendar) {

@@ -656,6 +656,96 @@ public enum TaskbarActiveIndicatorStyle: String, CaseIterable, Identifiable, Cod
     }
 }
 
+/// Posición del indicador de monitor en cada botón de la barra de tareas.
+public enum TaskbarMonitorBadgePosition: String, CaseIterable, Identifiable, Codable, Sendable {
+    case topTrailing
+    case topLeading
+    case bottomTrailing
+    case inlineAfterTitle
+
+    public var id: String { rawValue }
+
+    @MainActor
+    public func localizedTitle(using loc: LocalizationManager = .shared) -> String {
+        switch self {
+        case .topTrailing:
+            return loc.text(es: "Arriba a la derecha (junto al pin)", en: "Top Right (Next to Pin)")
+        case .topLeading:
+            return loc.text(es: "Arriba a la izquierda", en: "Top Left")
+        case .bottomTrailing:
+            return loc.text(es: "Abajo a la derecha", en: "Bottom Right")
+        case .inlineAfterTitle:
+            return loc.text(es: "Al lado del nombre", en: "Inline Beside Title")
+        }
+    }
+}
+
+/// Estilo de ícono usado para diferenciar la pantalla de la Mac del monitor extendido.
+public enum TaskbarMonitorBadgeStyle: String, CaseIterable, Identifiable, Codable, Sendable {
+    case macLaptopAndDisplay
+    case macBookAndDualDisplay
+    case badgeLetter
+    case dotMarker
+
+    public var id: String { rawValue }
+
+    @MainActor
+    public func localizedTitle(using loc: LocalizationManager = .shared) -> String {
+        switch self {
+        case .macLaptopAndDisplay:
+            return loc.text(es: "Laptop y Monitor (Predeterminado)", en: "Laptop & Display (Default)")
+        case .macBookAndDualDisplay:
+            return loc.text(es: "MacBook Pro y Pantalla doble", en: "MacBook & Dual Display")
+        case .badgeLetter:
+            return loc.text(es: "Etiqueta M / E", en: "Badge M / E")
+        case .dotMarker:
+            return loc.text(es: "Puntos minimalistas", en: "Minimalist Dots")
+        }
+    }
+}
+
+/// Paleta de color del indicador de monitor en la barra de tareas.
+public enum TaskbarMonitorBadgeColorMode: String, CaseIterable, Identifiable, Codable, Sendable {
+    case subtleMonochrome
+    case blueAndEmerald
+    case amberAndCyan
+    case indigoAndOrange
+
+    public var id: String { rawValue }
+
+    @MainActor
+    public func localizedTitle(using loc: LocalizationManager = .shared) -> String {
+        switch self {
+        case .subtleMonochrome:
+            return loc.text(es: "Sutil como el pin (Predeterminado)", en: "Subtle Monochrome (Default)")
+        case .blueAndEmerald:
+            return loc.text(es: "Azul (Mac) y Verde (Extendido)", en: "Blue (Mac) & Green (Extended)")
+        case .amberAndCyan:
+            return loc.text(es: "Ámbar (Mac) y Cian (Extendido)", en: "Amber (Mac) & Cyan (Extended)")
+        case .indigoAndOrange:
+            return loc.text(es: "Índigo (Mac) y Naranja (Extendido)", en: "Indigo (Mac) & Orange (Extended)")
+        }
+    }
+
+    public func resolvedColor(isBuiltIn: Bool, effectiveDark: Bool, emphasized: Bool) -> Color {
+        switch self {
+        case .subtleMonochrome:
+            return effectiveDark
+                ? Color.white.opacity(emphasized ? 0.62 : 0.36)
+                : Color.black.opacity(emphasized ? 0.52 : 0.28)
+        case .blueAndEmerald:
+            let base = isBuiltIn ? Color(red: 0.30, green: 0.62, blue: 1.0) : Color(red: 0.22, green: 0.84, blue: 0.52)
+            return base.opacity(emphasized ? 0.96 : 0.80)
+        case .amberAndCyan:
+            let base = isBuiltIn ? Color(red: 0.98, green: 0.72, blue: 0.22) : Color(red: 0.24, green: 0.84, blue: 0.96)
+            return base.opacity(emphasized ? 0.96 : 0.80)
+        case .indigoAndOrange:
+            let base = isBuiltIn ? Color(red: 0.54, green: 0.52, blue: 0.98) : Color(red: 0.98, green: 0.54, blue: 0.24)
+            return base.opacity(emphasized ? 0.96 : 0.80)
+        }
+    }
+}
+
 /// Color de acento para el indicador de ventana activa en la barra de tareas.
 public enum TaskbarActiveIndicatorColor: String, CaseIterable, Identifiable, Codable, Sendable {
     case systemAccent
@@ -953,6 +1043,8 @@ public struct TaskbarScreenDescriptor: Identifiable, Equatable, Sendable {
     /// Rectángulo del monitor en coordenadas AX/CG (origen arriba-izquierda de la pantalla principal).
     public let frameAX: CGRect
     public let isMain: Bool
+    /// `true` si corresponde a la pantalla integrada del MacBook/iMac (`CGDisplayIsBuiltin`), `false` si es un monitor externo/extendido.
+    public let isBuiltIn: Bool
 
     public init(
         id: String,
@@ -960,7 +1052,8 @@ public struct TaskbarScreenDescriptor: Identifiable, Equatable, Sendable {
         localizedName: String,
         frameCocoa: CGRect,
         frameAX: CGRect,
-        isMain: Bool
+        isMain: Bool,
+        isBuiltIn: Bool = false
     ) {
         self.id = id
         self.displayID = displayID
@@ -968,6 +1061,7 @@ public struct TaskbarScreenDescriptor: Identifiable, Equatable, Sendable {
         self.frameCocoa = frameCocoa
         self.frameAX = frameAX
         self.isMain = isMain
+        self.isBuiltIn = isBuiltIn
     }
 }
 
