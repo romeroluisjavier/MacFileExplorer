@@ -595,6 +595,39 @@ public enum NotchPillSize: String, CaseIterable, Identifiable, Codable, Sendable
     }
 }
 
+/// Formato visual de los botones de reproducción (Play, Pausa, Anterior, Siguiente, ±15 s) en el Notch expandido.
+public enum NotchTransportControlsStyle: String, CaseIterable, Identifiable, Codable, Sendable {
+    case classicCentered
+    case fullWidthPill
+    case withSeek15Buttons
+    case compactCapsule
+
+    public var id: String { rawValue }
+
+    public var symbolName: String {
+        switch self {
+        case .classicCentered: return "play.circle"
+        case .fullWidthPill: return "rectangle.fill"
+        case .withSeek15Buttons: return "gobackward.15"
+        case .compactCapsule: return "capsule"
+        }
+    }
+
+    @MainActor
+    public func localizedTitle(using loc: LocalizationManager = .shared) -> String {
+        switch self {
+        case .classicCentered:
+            return loc.text(es: "Clásico centrado (⏪ ⏸ ⏩)", en: "Classic Centered (⏪ ⏸ ⏩)")
+        case .fullWidthPill:
+            return loc.text(es: "Ancho completo con Play/Pausa grande", en: "Full-Width Wide Play/Pause Bar")
+        case .withSeek15Buttons:
+            return loc.text(es: "Completo con ±15 s (↺15 ⏪ ⏸ ⏩ ↻15)", en: "Full Row with ±15s (↺15 ⏪ ⏸ ⏩ ↻15)")
+        case .compactCapsule:
+            return loc.text(es: "Cápsula de vidrio + ±15 s", en: "Glass Capsule + ±15s")
+        }
+    }
+}
+
 /// Modo de color de acento del reproductor Notch.
 public enum NotchAccentColorMode: String, CaseIterable, Identifiable, Codable, Sendable {
     case dynamicArtwork

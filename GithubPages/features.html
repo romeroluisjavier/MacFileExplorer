@@ -234,7 +234,7 @@
           <img id="nav-app-icon" src="assets/app-icon-mono-dark.png" alt="MacFileExplorer" class="w-8 h-8 rounded-lg shadow-sm group-hover:scale-105 transition-transform shrink-0" />
           <div class="flex items-center gap-2 min-w-0">
             <span class="font-bold tracking-tight text-[15px] text-slate-900 dark:text-white truncate">MacFileExplorer</span>
-            <span id="nav-version-pill" class="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-brand-500/12 text-brand-600 dark:text-brand-400 border border-brand-500/20">v2.8.2</span>
+            <span id="nav-version-pill" class="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-brand-500/12 text-brand-600 dark:text-brand-400 border border-brand-500/20">v2.8.3</span>
           </div>
         </a>
 
@@ -302,8 +302,8 @@
             <span>Support me</span>
           </a>
 
-          <a id="nav-download-cta" href="https://github.com/romeroluisjavier/MacFileExplorer/releases/download/v2.8.2/MacFileExplorer-2.8.2.dmg"
-            data-umami-event="download-dmg" data-umami-event-location="features-nav" data-umami-event-version="v2.8.2"
+          <a id="nav-download-cta" href="https://github.com/romeroluisjavier/MacFileExplorer/releases/download/v2.8.3/MacFileExplorer-2.8.3.dmg"
+            data-umami-event="download-dmg" data-umami-event-location="features-nav" data-umami-event-version="v2.8.3"
             class="btn-primary hidden sm:inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-[12.5px] font-semibold text-white bg-gradient-to-b from-[#1A90FF] to-[#0071E3] hover:brightness-110 shadow-md shadow-brand-600/25 transition-all whitespace-nowrap">
             <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2.3" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v11m0 0-4-4m4 4 4-4M4 19h16"/>
@@ -335,8 +335,8 @@
             <a href="index.html#support" class="mobile-nav-link px-3 py-2.5 rounded-xl bg-rose-500/10 text-rose-600 dark:text-rose-300" data-i18n="nav.support">Tip (Ko-fi)</a>
           </div>
 
-          <a id="mobile-download-cta" href="https://github.com/romeroluisjavier/MacFileExplorer/releases/download/v2.8.2/MacFileExplorer-2.8.2.dmg"
-            data-umami-event="download-dmg" data-umami-event-location="features-mobile" data-umami-event-version="v2.8.2"
+          <a id="mobile-download-cta" href="https://github.com/romeroluisjavier/MacFileExplorer/releases/download/v2.8.3/MacFileExplorer-2.8.3.dmg"
+            data-umami-event="download-dmg" data-umami-event-location="features-mobile" data-umami-event-version="v2.8.3"
             class="btn-primary w-full inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl text-sm font-semibold text-white bg-gradient-to-b from-[#1A90FF] to-[#0071E3] shadow-md">
             <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.3" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v11m0 0-4-4m4 4 4-4M4 19h16"/>
@@ -827,8 +827,8 @@
           </div>
           <div class="flex flex-wrap items-center gap-3 shrink-0">
             <a href="index.html#demo" class="btn-secondary px-5 py-3 rounded-xl text-sm font-semibold mac-glass text-slate-800 dark:text-white hover:bg-white dark:hover:bg-white/15 transition-colors" data-i18n="nav.demo">See it in action</a>
-            <a id="bottom-download-cta" href="https://github.com/romeroluisjavier/MacFileExplorer/releases/download/v2.8.2/MacFileExplorer-2.8.2.dmg"
-              data-umami-event="download-dmg" data-umami-event-location="features-bottom" data-umami-event-version="v2.8.2"
+            <a id="bottom-download-cta" href="https://github.com/romeroluisjavier/MacFileExplorer/releases/download/v2.8.3/MacFileExplorer-2.8.3.dmg"
+              data-umami-event="download-dmg" data-umami-event-location="features-bottom" data-umami-event-version="v2.8.3"
               class="btn-primary inline-flex items-center gap-2 px-5 py-3 rounded-xl text-sm font-semibold text-white bg-gradient-to-b from-[#1A90FF] to-[#0071E3] hover:brightness-110 shadow-lg shadow-brand-600/25 transition-all">
               <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2.3" viewBox="0 0 24 24">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v11m0 0-4-4m4 4 4-4M4 19h16"/>
@@ -882,8 +882,8 @@
   <script>
     const REPO_OWNER = 'romeroluisjavier';
     const REPO_NAME = 'MacFileExplorer';
-    let currentVersionTag = 'v2.8.2';
-    let currentDmgUrl = `https://github.com/${REPO_OWNER}/${REPO_NAME}/releases/download/v2.8.2/MacFileExplorer-2.8.2.dmg`;
+    let currentVersionTag = 'v2.8.3';
+    let currentDmgUrl = `https://github.com/${REPO_OWNER}/${REPO_NAME}/releases/download/v2.8.3/MacFileExplorer-2.8.3.dmg`;
     let currentLang = localStorage.getItem('mfe-lang') === 'es' ? 'es' : 'en';
     let currentTheme = ['light', 'dark', 'win98', 'macos98'].includes(localStorage.getItem('mfe-theme-v2'))
       ? localStorage.getItem('mfe-theme-v2')

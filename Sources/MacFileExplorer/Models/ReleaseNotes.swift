@@ -95,6 +95,24 @@ public enum ReleaseNotesCatalog {
 
     public static let sections: [ReleaseNoteSection] = [
         ReleaseNoteSection(
+            id: "v2.8.3-notch-playback-styles-meet-alert-stability-and-sizing",
+            semanticVersion: "2.8.3",
+            versionLabelES: "Versión 2.8.3 — Estilos de botones de reproducción en el «Notch», avisos de Meet estables y ajuste multi-resolución",
+            versionLabelEN: "Version 2.8.3 — Customizable Playback Controls in «Notch», Stable Meet Alerts & Multi-Resolution Sizing",
+            dateLabelES: "1 dic 2026",
+            dateLabelEN: "Dec 1, 2026",
+            items: [
+                ReleaseNoteItem(
+                    id: "notch-transport-styles-alert-hold-and-join-meet-fallback",
+                    icon: "play.rectangle.on.rectangle.fill",
+                    titleES: "Estilos de botones de reproducción en el «Notch», avisos de Meet estables y apertura garantizada",
+                    titleEN: "Customizable Playback Control Styles in «Notch», Stable Meet Alerts & Reliable Join Meet",
+                    summaryES: "Ahora los avisos de Meet en el Notch se mantienen visibles 10 segundos sin cerrarse al mover el mouse, el botón «Join Meet» incorpora respaldo automático si Chrome rechaza la apertura directa, se ajustaron los límites de tamaño para cualquier resolución de pantalla y en Configuración del Notch → Apariencia podés elegir entre 4 formatos de botones de Play/Pausa/Siguiente (Clásico, Ancho completo con Play/Pausa grande, Completo con ±15 s o Cápsula de vidrio).",
+                    summaryEN: "Meet alerts in the Notch now stay open for a full 10 seconds without collapsing on mouse movement, \"Join Meet\" falls back cleanly if Chrome rejects direct launch, expanded sizes clamp safely on any screen resolution, and Notch Settings → Appearance adds 4 playback button layouts (Classic, Full-Width Play/Pause bar, Full Row with ±15s, or Glass Capsule)."
+                )
+            ]
+        ),
+        ReleaseNoteSection(
             id: "v2.8.2-notch-external-taskbar-badges-mailto-and-permissions",
             semanticVersion: "2.8.2",
             versionLabelES: "Versión 2.8.2 — Notch en monitores externos, indicador de monitor en Barra de tareas, «mailto:» a Gmail y guía de permisos",

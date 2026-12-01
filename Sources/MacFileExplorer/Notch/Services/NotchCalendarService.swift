@@ -443,7 +443,13 @@ public final class NotchCalendarService: NSObject {
             if let chromeURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.google.Chrome") {
                 let cfg = NSWorkspace.OpenConfiguration()
                 cfg.activates = true
-                NSWorkspace.shared.open([url], withApplicationAt: chromeURL, configuration: cfg, completionHandler: nil)
+                NSWorkspace.shared.open([url], withApplicationAt: chromeURL, configuration: cfg) { _, error in
+                    if error != nil {
+                        Task { @MainActor in
+                            NSWorkspace.shared.open(url)
+                        }
+                    }
+                }
             } else {
                 NSWorkspace.shared.open(url)
             }

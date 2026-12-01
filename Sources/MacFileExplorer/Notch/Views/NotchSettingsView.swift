@@ -900,6 +900,26 @@ public struct NotchSettingsView: View {
                     .pickerStyle(.segmented)
                     .frame(width: 240)
                 }
+
+                Divider()
+
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(loc.text(es: "Formato de botones de reproducción", en: "Playback Controls Style"))
+                            .font(.system(size: 13, weight: .medium))
+                        Text(loc.text(es: "Elegí cómo se muestran Play, Pausa, Anterior/Siguiente y ±15 s para aprovechar el ancho del panel.", en: "Choose how Play, Pause, Previous/Next, and ±15s controls fill the expanded Notch."))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Picker("", selection: $prefs.transportControlsStyle) {
+                        ForEach(NotchTransportControlsStyle.allCases) { style in
+                            Text(style.localizedTitle(using: loc)).tag(style)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 240)
+                }
             }
 
             // Tarjeta 4: Texto y Letras Sincronizadas (#10 Tamaño de texto en letras)

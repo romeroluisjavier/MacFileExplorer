@@ -45,6 +45,7 @@ public final class NotchPreferences {
         static let startEnabledByDefault = "com.macfileexplorer.notch.startEnabledByDefault"
         static let artworkStyle = "com.macfileexplorer.notch.artworkStyle"
         static let pillSize = "com.macfileexplorer.notch.pillSize"
+        static let transportControlsStyle = "com.macfileexplorer.notch.transportControlsStyle"
         static let displayMode = "com.macfileexplorer.notch.displayMode"
         static let externalDisplayStyle = "com.macfileexplorer.notch.externalDisplayStyle"
         static let expandTrigger = "com.macfileexplorer.notch.expandTrigger"
@@ -150,6 +151,14 @@ public final class NotchPreferences {
         didSet {
             guard !isBootstrapping, pillSize != oldValue else { return }
             defaults.set(pillSize.rawValue, forKey: Keys.pillSize)
+            onAppearanceOrLayoutChanged?()
+        }
+    }
+
+    public var transportControlsStyle: NotchTransportControlsStyle {
+        didSet {
+            guard !isBootstrapping, transportControlsStyle != oldValue else { return }
+            defaults.set(transportControlsStyle.rawValue, forKey: Keys.transportControlsStyle)
             onAppearanceOrLayoutChanged?()
         }
     }
@@ -831,6 +840,7 @@ public final class NotchPreferences {
 
         self.artworkStyle = (defaults.string(forKey: Keys.artworkStyle).flatMap(NotchArtworkStyle.init(rawValue:))) ?? .circleWithRing
         self.pillSize = (defaults.string(forKey: Keys.pillSize).flatMap(NotchPillSize.init(rawValue:))) ?? .normal
+        self.transportControlsStyle = (defaults.string(forKey: Keys.transportControlsStyle).flatMap(NotchTransportControlsStyle.init(rawValue:))) ?? .classicCentered
         self.displayMode = (defaults.string(forKey: Keys.displayMode).flatMap(NotchDisplayMode.init(rawValue:))) ?? .notchDisplayOnly
         self.externalDisplayStyle = (defaults.string(forKey: Keys.externalDisplayStyle).flatMap(NotchExternalDisplayStyle.init(rawValue:))) ?? .simulatedNotch
         self.expandTrigger = (defaults.string(forKey: Keys.expandTrigger).flatMap(NotchExpandTrigger.init(rawValue:))) ?? .hoverAndClick
@@ -920,6 +930,7 @@ public final class NotchPreferences {
     public func resetDefaults() {
         artworkStyle = .circleWithRing
         pillSize = .normal
+        transportControlsStyle = .classicCentered
         displayMode = .notchDisplayOnly
         externalDisplayStyle = .simulatedNotch
         expandTrigger = .hoverAndClick

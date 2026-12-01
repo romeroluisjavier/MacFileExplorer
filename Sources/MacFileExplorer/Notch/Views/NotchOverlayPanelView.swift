@@ -291,10 +291,12 @@ public struct NotchSilhouetteMetrics: Equatable, Sendable {
 
         case .expandedCompact:
             let base = pillSize.expandedCompactSize
+            let maxW = max(320, geometry.screenFrame.width - 24)
+            let maxH = max(170, geometry.screenFrame.height - 80)
             if isFloating {
                 return NotchSilhouetteMetrics(
-                    width: base.width,
-                    height: base.height - 16,
+                    width: min(base.width, maxW),
+                    height: min(base.height - 8, maxH),
                     topFlareRadius: 0,
                     bottomCornerRadius: 26,
                     topSafeInset: 10
@@ -303,8 +305,8 @@ public struct NotchSilhouetteMetrics: Equatable, Sendable {
                 let flare: CGFloat = 18
                 let topSafe = max(geometry.physicalNotchHeight + 6, 38)
                 return NotchSilhouetteMetrics(
-                    width: base.width + flare * 2,
-                    height: base.height + max(0, topSafe - 24),
+                    width: min(base.width + flare * 2, maxW),
+                    height: min(base.height + max(0, topSafe - 24) + 4, maxH),
                     topFlareRadius: flare,
                     bottomCornerRadius: 24,
                     topSafeInset: topSafe
@@ -313,8 +315,8 @@ public struct NotchSilhouetteMetrics: Equatable, Sendable {
                 let flare: CGFloat = 18
                 let topSafe: CGFloat = 14
                 return NotchSilhouetteMetrics(
-                    width: base.width + flare * 2,
-                    height: base.height - 10,
+                    width: min(base.width + flare * 2, maxW),
+                    height: min(base.height + 6, maxH),
                     topFlareRadius: flare,
                     bottomCornerRadius: 24,
                     topSafeInset: topSafe
@@ -323,10 +325,12 @@ public struct NotchSilhouetteMetrics: Equatable, Sendable {
 
         case .expandedLyrics:
             let base = pillSize.expandedLyricsSize
+            let maxW = max(360, geometry.screenFrame.width - 24)
+            let maxH = max(200, geometry.screenFrame.height - 80)
             if isFloating {
                 return NotchSilhouetteMetrics(
-                    width: base.width,
-                    height: base.height - 16,
+                    width: min(base.width, maxW),
+                    height: min(base.height - 8, maxH),
                     topFlareRadius: 0,
                     bottomCornerRadius: 26,
                     topSafeInset: 10
@@ -335,8 +339,8 @@ public struct NotchSilhouetteMetrics: Equatable, Sendable {
                 let flare: CGFloat = 18
                 let topSafe = max(geometry.physicalNotchHeight + 6, 38)
                 return NotchSilhouetteMetrics(
-                    width: base.width + flare * 2,
-                    height: base.height + max(0, topSafe - 24),
+                    width: min(base.width + flare * 2, maxW),
+                    height: min(base.height + max(0, topSafe - 24) + 4, maxH),
                     topFlareRadius: flare,
                     bottomCornerRadius: 26,
                     topSafeInset: topSafe
@@ -345,8 +349,8 @@ public struct NotchSilhouetteMetrics: Equatable, Sendable {
                 let flare: CGFloat = 18
                 let topSafe: CGFloat = 14
                 return NotchSilhouetteMetrics(
-                    width: base.width + flare * 2,
-                    height: base.height - 10,
+                    width: min(base.width + flare * 2, maxW),
+                    height: min(base.height + 6, maxH),
                     topFlareRadius: flare,
                     bottomCornerRadius: 26,
                     topSafeInset: topSafe

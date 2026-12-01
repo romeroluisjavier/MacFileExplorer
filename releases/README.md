@@ -2,7 +2,24 @@
 
 > ☕ **MacFileExplorer es 100% gratis y sin anuncios.** Si te resulta útil y querés colaborar con una **propina opcional** para apoyar el desarrollo, podés invitar un café en [**ko-fi.com/luisjavierromero**](https://ko-fi.com/luisjavierromero) *(o escanear el código QR desde *Acerca de MacFileExplorer* o *Ayuda → Historial de releases* dentro de la app)*.
 
-## Versión 2.8.2 (Versión Actual)
+## Versión 2.8.3 (Versión Actual)
+
+- **Instalador (GitHub Releases):** [`MacFileExplorer-2.8.3.dmg`](https://github.com/romeroluisjavier/MacFileExplorer/releases/download/v2.8.3/MacFileExplorer-2.8.3.dmg) *(copia local: [`./MacFileExplorer-2.8.3.dmg`](./MacFileExplorer-2.8.3.dmg))*
+- **Tamaño:** ~33 MB
+- **Arquitectura:** Binario Universal (`arm64` Apple Silicon + `x86_64` Intel)
+- **Requisitos del sistema:** macOS 14.0 (Sonoma) o posterior
+
+### Novedades principales en la v2.8.3:
+1. **Estilos configurables de botones de reproducción en el «Notch»**:
+   - En *Configuración del Notch → Apariencia* podés elegir entre 4 formatos (Clásico, Ancho completo con botón Play/Pausa grande, Completo con ±15 s o Cápsula de vidrio).
+2. **Avisos de Meet estables y «Join Meet» garantizado**:
+   - Las alertas de Meet se mantienen abiertas 10 segundos sin colapsarse al mover el mouse y «Join Meet» incorpora respaldo automático si Chrome rechaza la apertura directa.
+3. **Ajuste de tamaños en cualquier resolución y GIFs corregidos**:
+   - El Notch expandido ajusta sus límites automáticamente a cada resolución sin recortar el botón de pausa, y se corrigieron los 3 GIFs con texto invertido en la web.
+
+---
+
+## Versión 2.8.2
 
 - **Instalador (GitHub Releases):** [`MacFileExplorer-2.8.2.dmg`](https://github.com/romeroluisjavier/MacFileExplorer/releases/download/v2.8.2/MacFileExplorer-2.8.2.dmg) *(copia local: [`./MacFileExplorer-2.8.2.dmg`](./MacFileExplorer-2.8.2.dmg))*
 - **Tamaño:** ~33 MB

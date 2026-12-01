@@ -961,8 +961,46 @@ public struct NotchExpandedContentView: View {
         let playSize: CGFloat = compact ? 31 : 36
         let skipSize: CGFloat = compact ? 26 : 30
         let skipIconSize: CGFloat = compact ? 13 : 15
+        let style = prefs.transportControlsStyle
+        let showSeek15 = !compact && (style == .withSeek15Buttons || style == .compactCapsule || style == .fullWidthPill)
 
-        return HStack(spacing: compact ? 10 : 12) {
+        let seekBackButton = Button {
+            let current = media.liveProgress() * track.duration
+            media.seek(to: max(0, current - 15))
+        } label: {
+            ZStack {
+                Circle()
+                    .fill(Color.white.opacity(hoveredControlID == "seekBack15" ? 0.14 : 0.0))
+                Image(systemName: "gobackward.15")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(Color.white.opacity(hoveredControlID == "seekBack15" ? 1.0 : 0.72))
+            }
+            .frame(width: skipSize - 2, height: skipSize - 2)
+            .contentShape(Circle())
+        }
+        .buttonStyle(NotchSpringPressButtonStyle(pressedScale: 0.84, enableAnimations: prefs.enableAnimations))
+        .onHover { hoveredControlID = $0 ? "seekBack15" : (hoveredControlID == "seekBack15" ? nil : hoveredControlID) }
+        .help(loc.text(es: "Retroceder 15 s", en: "Rewind 15s"))
+
+        let seekForwardButton = Button {
+            let current = media.liveProgress() * track.duration
+            media.seek(to: min(track.duration, current + 15))
+        } label: {
+            ZStack {
+                Circle()
+                    .fill(Color.white.opacity(hoveredControlID == "seekFwd15" ? 0.14 : 0.0))
+                Image(systemName: "goforward.15")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(Color.white.opacity(hoveredControlID == "seekFwd15" ? 1.0 : 0.72))
+            }
+            .frame(width: skipSize - 2, height: skipSize - 2)
+            .contentShape(Circle())
+        }
+        .buttonStyle(NotchSpringPressButtonStyle(pressedScale: 0.84, enableAnimations: prefs.enableAnimations))
+        .onHover { hoveredControlID = $0 ? "seekFwd15" : (hoveredControlID == "seekFwd15" ? nil : hoveredControlID) }
+        .help(loc.text(es: "Adelantar 15 s", en: "Forward 15s"))
+
+        return HStack(spacing: style == .fullWidthPill ? 8 : (compact ? 10 : 12)) {
             if !compact && track.supportsShuffleRepeat {
                 secondaryTransportButton(
                     id: "shuffle",
@@ -975,88 +1013,144 @@ public struct NotchExpandedContentView: View {
                 }
             }
 
-            Spacer(minLength: 0)
-
-            // Canción anterior
-            Button {
-                media.previousTrack()
-            } label: {
-                ZStack {
-                    Circle()
-                        .fill(Color.white.opacity(hoveredControlID == "prev" ? 0.14 : 0.0))
-                    Image(systemName: "backward.fill")
-                        .font(.system(size: skipIconSize, weight: .semibold))
-                        .foregroundStyle(Color.white.opacity(hoveredControlID == "prev" ? 1.0 : 0.88))
-                }
-                .frame(width: skipSize, height: skipSize)
-                .contentShape(Circle())
+            if showSeek15 {
+                seekBackButton
             }
-            .buttonStyle(NotchSpringPressButtonStyle(pressedScale: 0.84, enableAnimations: prefs.enableAnimations))
-            .onHover { hoveredControlID = $0 ? "prev" : (hoveredControlID == "prev" ? nil : hoveredControlID) }
-            .help(loc.text(es: "Canción anterior", en: "Previous Track"))
 
-            // Botón principal circular frosted Reproducir / Pausar
-            Button {
-                media.togglePlayPause()
-            } label: {
-                ZStack {
-                    Circle()
-                        .fill(
-                            LinearGradient(
-                                colors: [
-                                    Color.white.opacity(hoveredControlID == "play" ? 0.28 : 0.20),
-                                    Color.white.opacity(hoveredControlID == "play" ? 0.16 : 0.10)
-                                ],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
+            if style != .fullWidthPill {
+                Spacer(minLength: 0)
+            }
+
+            HStack(spacing: style == .compactCapsule ? 10 : (compact ? 10 : 12)) {
+                // Canción anterior
+                Button {
+                    media.previousTrack()
+                } label: {
+                    ZStack {
+                        Circle()
+                            .fill(Color.white.opacity(hoveredControlID == "prev" ? 0.14 : (style == .fullWidthPill ? 0.08 : 0.0)))
+                        Image(systemName: "backward.fill")
+                            .font(.system(size: skipIconSize, weight: .semibold))
+                            .foregroundStyle(Color.white.opacity(hoveredControlID == "prev" ? 1.0 : 0.88))
+                    }
+                    .frame(width: skipSize, height: skipSize)
+                    .contentShape(Circle())
+                }
+                .buttonStyle(NotchSpringPressButtonStyle(pressedScale: 0.84, enableAnimations: prefs.enableAnimations))
+                .onHover { hoveredControlID = $0 ? "prev" : (hoveredControlID == "prev" ? nil : hoveredControlID) }
+                .help(loc.text(es: "Canción anterior", en: "Previous Track"))
+
+                // Botón principal Reproducir / Pausar (circular o píldora ancha según estilo)
+                Button {
+                    media.togglePlayPause()
+                } label: {
+                    Group {
+                        if style == .fullWidthPill && !compact {
+                            HStack(spacing: 7) {
+                                Image(systemName: track.isPlaying ? "pause.fill" : "play.fill")
+                                    .font(.system(size: 13.5, weight: .bold))
+                                    .contentTransition(.symbolEffect(.replace))
+                                Text(track.isPlaying ? loc.text(es: "Pausar", en: "Pause") : loc.text(es: "Reproducir", en: "Play"))
+                                    .font(.system(size: 12, weight: .semibold))
+                            }
+                            .foregroundStyle(Color.white)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: playSize - 2)
+                            .background(
+                                Capsule()
+                                    .fill(
+                                        LinearGradient(
+                                            colors: [
+                                                Color.white.opacity(hoveredControlID == "play" ? 0.28 : 0.20),
+                                                Color.white.opacity(hoveredControlID == "play" ? 0.16 : 0.10)
+                                            ],
+                                            startPoint: .topLeading,
+                                            endPoint: .bottomTrailing
+                                        )
+                                    )
+                                    .overlay(
+                                        Capsule()
+                                            .stroke(Color.white.opacity(hoveredControlID == "play" ? 0.36 : 0.22), lineWidth: 0.9)
+                                    )
                             )
-                        )
-                    Circle()
-                        .stroke(
-                            Color.white.opacity(hoveredControlID == "play" ? 0.36 : 0.22),
-                            lineWidth: 0.9
-                        )
-                    Image(systemName: track.isPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: compact ? 13.5 : 15.5, weight: .bold))
-                        .foregroundStyle(Color.white)
-                        .offset(x: track.isPlaying ? 0 : 1.0)
-                        .contentTransition(.symbolEffect(.replace))
+                            .contentShape(Capsule())
+                        } else {
+                            ZStack {
+                                Circle()
+                                    .fill(
+                                        LinearGradient(
+                                            colors: [
+                                                Color.white.opacity(hoveredControlID == "play" ? 0.28 : 0.20),
+                                                Color.white.opacity(hoveredControlID == "play" ? 0.16 : 0.10)
+                                            ],
+                                            startPoint: .topLeading,
+                                            endPoint: .bottomTrailing
+                                        )
+                                    )
+                                Circle()
+                                    .stroke(
+                                        Color.white.opacity(hoveredControlID == "play" ? 0.36 : 0.22),
+                                        lineWidth: 0.9
+                                    )
+                                Image(systemName: track.isPlaying ? "pause.fill" : "play.fill")
+                                    .font(.system(size: compact ? 13.5 : 15.5, weight: .bold))
+                                    .foregroundStyle(Color.white)
+                                    .offset(x: track.isPlaying ? 0 : 1.0)
+                                    .contentTransition(.symbolEffect(.replace))
+                            }
+                            .frame(width: playSize, height: playSize)
+                            .contentShape(Circle())
+                        }
+                    }
+                    .shadow(
+                        color: prefs.showAmbientArtworkGlow ? accentColor.opacity(0.32) : Color.black.opacity(0.35),
+                        radius: 8,
+                        y: 2
+                    )
                 }
-                .frame(width: playSize, height: playSize)
-                .shadow(
-                    color: prefs.showAmbientArtworkGlow ? accentColor.opacity(0.32) : Color.black.opacity(0.35),
-                    radius: 8,
-                    y: 2
+                .buttonStyle(NotchSpringPressButtonStyle(pressedScale: 0.86, enableAnimations: prefs.enableAnimations))
+                .onHover { hoveredControlID = $0 ? "play" : (hoveredControlID == "play" ? nil : hoveredControlID) }
+                .help(
+                    track.isPlaying
+                        ? loc.text(es: "Pausar", en: "Pause")
+                        : loc.text(es: "Reproducir", en: "Play")
                 )
-                .contentShape(Circle())
-            }
-            .buttonStyle(NotchSpringPressButtonStyle(pressedScale: 0.86, enableAnimations: prefs.enableAnimations))
-            .onHover { hoveredControlID = $0 ? "play" : (hoveredControlID == "play" ? nil : hoveredControlID) }
-            .help(
-                track.isPlaying
-                    ? loc.text(es: "Pausar", en: "Pause")
-                    : loc.text(es: "Reproducir", en: "Play")
-            )
 
-            // Siguiente canción
-            Button {
-                media.nextTrack()
-            } label: {
-                ZStack {
-                    Circle()
-                        .fill(Color.white.opacity(hoveredControlID == "next" ? 0.14 : 0.0))
-                    Image(systemName: "forward.fill")
-                        .font(.system(size: skipIconSize, weight: .semibold))
-                        .foregroundStyle(Color.white.opacity(hoveredControlID == "next" ? 1.0 : 0.88))
+                // Siguiente canción
+                Button {
+                    media.nextTrack()
+                } label: {
+                    ZStack {
+                        Circle()
+                            .fill(Color.white.opacity(hoveredControlID == "next" ? 0.14 : (style == .fullWidthPill ? 0.08 : 0.0)))
+                        Image(systemName: "forward.fill")
+                            .font(.system(size: skipIconSize, weight: .semibold))
+                            .foregroundStyle(Color.white.opacity(hoveredControlID == "next" ? 1.0 : 0.88))
+                    }
+                    .frame(width: skipSize, height: skipSize)
+                    .contentShape(Circle())
                 }
-                .frame(width: skipSize, height: skipSize)
-                .contentShape(Circle())
+                .buttonStyle(NotchSpringPressButtonStyle(pressedScale: 0.84, enableAnimations: prefs.enableAnimations))
+                .onHover { hoveredControlID = $0 ? "next" : (hoveredControlID == "next" ? nil : hoveredControlID) }
+                .help(loc.text(es: "Siguiente canción", en: "Next Track"))
             }
-            .buttonStyle(NotchSpringPressButtonStyle(pressedScale: 0.84, enableAnimations: prefs.enableAnimations))
-            .onHover { hoveredControlID = $0 ? "next" : (hoveredControlID == "next" ? nil : hoveredControlID) }
-            .help(loc.text(es: "Siguiente canción", en: "Next Track"))
+            .padding(.horizontal, style == .compactCapsule ? 10 : 0)
+            .padding(.vertical, style == .compactCapsule ? 2 : 0)
+            .background {
+                if style == .compactCapsule {
+                    Capsule()
+                        .fill(Color.white.opacity(0.08))
+                        .overlay(Capsule().stroke(Color.white.opacity(0.14), lineWidth: 0.7))
+                }
+            }
 
-            Spacer(minLength: 0)
+            if style != .fullWidthPill {
+                Spacer(minLength: 0)
+            }
+
+            if showSeek15 {
+                seekForwardButton
+            }
 
             if !compact {
                 HStack(spacing: 4) {

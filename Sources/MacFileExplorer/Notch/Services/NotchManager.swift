@@ -69,6 +69,8 @@ public final class NotchManager {
     private var accumulatedSwipeX: CGFloat = 0
     private var lastSwipeTriggeredAt: Date = .distantPast
     private var lastHoveredDisplayID: String?
+    /// Mantiene abierto el aviso de Meet durante la alerta sin que el movimiento del mouse lo colapse en <1 s.
+    private var calendarAlertHoldUntil: Date = .distantPast
 
     private init() {}
 
@@ -262,12 +264,23 @@ public final class NotchManager {
 
         switch prefs.calendarAlertAnimationStyle {
         case .dropDownBanner, .liquidCascade, .cyberScanDrop, .warpPortalDrop, .auroraCurtainDrop:
+            calendarAlertHoldUntil = Date().addingTimeInterval(10.0)
             if !isAnyPanelExpanded {
                 expand(displayID: nil, showLyrics: false)
-                peekDismissTask?.cancel()
-                peekDismissTask = Task { @MainActor [weak self] in
-                    try? await Task.sleep(for: .seconds(7.5))
-                    guard !Task.isCancelled, let self, !self.isPinnedOpen else { return }
+            }
+            for id in panelsByDisplayID.keys {
+                cancelCollapseTask(for: id)
+            }
+            peekDismissTask?.cancel()
+            peekDismissTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(10.0))
+                guard !Task.isCancelled, let self, !self.isPinnedOpen else { return }
+                self.calendarAlertHoldUntil = .distantPast
+                let mouseLoc = NSEvent.mouseLocation
+                let hoveringAny = self.panelsByDisplayID.keys.contains { id in
+                    self.activeScreenRect(for: id, extraPadding: 10)?.contains(mouseLoc) == true
+                }
+                if !hoveringAny {
                     self.collapse(forceUnpin: false)
                 }
             }
@@ -806,7 +819,7 @@ public final class NotchManager {
             } else {
                 cancelExpandTask(for: id)
 
-                if currentPhase.isExpanded && !isPinnedOpen {
+                if currentPhase.isExpanded && !isPinnedOpen && Date() >= calendarAlertHoldUntil {
                     scheduleHoverCollapse(for: id)
                 }
             }
@@ -896,7 +909,7 @@ public final class NotchManager {
             try? await Task.sleep(nanoseconds: 240_000_000)
             guard !Task.isCancelled, let self else { return }
             self.hoverCollapseTaskByDisplayID[displayID] = nil
-            guard !self.isPinnedOpen else { return }
+            guard !self.isPinnedOpen, Date() >= self.calendarAlertHoldUntil else { return }
             let mouseLoc = NSEvent.mouseLocation
             if self.activeScreenRect(for: displayID, extraPadding: 10)?.contains(mouseLoc) != true {
                 self.collapse(displayID: displayID, forceUnpin: false)

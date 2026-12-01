@@ -5,7 +5,7 @@
 - Official Website: https://romeroluisjavier.github.io/MacFileExplorer/
 - Features & macOS Permissions Guide: https://romeroluisjavier.github.io/MacFileExplorer/features.html
 - Source Repository: https://github.com/romeroluisjavier/MacFileExplorer
-- Latest DMG Installer (v2.8.2): https://github.com/romeroluisjavier/MacFileExplorer/releases/download/v2.8.2/MacFileExplorer-2.8.2.dmg
+- Latest DMG Installer (v2.8.3): https://github.com/romeroluisjavier/MacFileExplorer/releases/download/v2.8.3/MacFileExplorer-2.8.3.dmg
 - Price: 100% Free, ad-free, no account or subscription required
 - Author: Luis Javier Romero
 
