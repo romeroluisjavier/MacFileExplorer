@@ -2,7 +2,22 @@
 
 > ☕ **MacFileExplorer es 100% gratis y sin anuncios.** Si te resulta útil y querés colaborar con una **propina opcional** para apoyar el desarrollo, podés invitar un café en [**ko-fi.com/luisjavierromero**](https://ko-fi.com/luisjavierromero) *(o escanear el código QR desde *Acerca de MacFileExplorer* o *Ayuda → Historial de releases* dentro de la app)*.
 
-## Versión 3.0.0 (Versión Actual)
+## Versión 3.0.1 (Versión Actual)
+
+- **Instalador (GitHub Releases):** [`MacFileExplorer-3.0.1.dmg`](https://github.com/romeroluisjavier/MacFileExplorer/releases/download/v3.0.1/MacFileExplorer-3.0.1.dmg) *(copia local: [`./MacFileExplorer-3.0.1.dmg`](./MacFileExplorer-3.0.1.dmg))*
+- **Tamaño:** ~34 MB
+- **Arquitectura:** Binario Universal (`arm64` Apple Silicon + `x86_64` Intel)
+- **Requisitos del sistema:** macOS 14.0 (Sonoma) o posterior
+
+### Novedades principales en la v3.0.1:
+1. **Estabilidad al despertar tras quedarse sin batería**:
+   - Se corrigió un cierre inesperado poco frecuente al volver de hibernación cuando macOS restauraba ventanas duplicadas en la Barra de tareas.
+2. **Reportes de diagnóstico más claros hacia GitHub**:
+   - Ahora los reportes incluyen siempre la fecha y hora exacta de errores fatales, contexto al despertar el Mac y la traza completa para diagnosticar cualquier bloqueo al instante.
+
+---
+
+## Versión 3.0.0
 
 - **Instalador (GitHub Releases):** [`MacFileExplorer-3.0.0.dmg`](https://github.com/romeroluisjavier/MacFileExplorer/releases/download/v3.0.0/MacFileExplorer-3.0.0.dmg) *(copia local: [`./MacFileExplorer-3.0.0.dmg`](./MacFileExplorer-3.0.0.dmg))*
 - **Tamaño:** ~34 MB

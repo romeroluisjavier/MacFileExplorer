@@ -441,7 +441,7 @@ public final class TaskbarOverlapResizer {
 
         let selfPID = ProcessInfo.processInfo.processIdentifier
         let primaryHeight = NSScreen.screens.first?.frame.height ?? 900
-        let screenByID = Dictionary(uniqueKeysWithValues: screens.map { ($0.id, $0) })
+        let screenByID = Dictionary(screens.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let now = Date()
 
         // Limpiar registros antiguos de ventanas cerradas

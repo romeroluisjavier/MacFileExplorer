@@ -2284,7 +2284,7 @@ public final class NotchMediaService {
         // D) Respaldo vía CGWindowListCopyWindowInfo (sin diálogos).
         if detected == nil,
            let windowList = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] {
-            let pidLookup = Dictionary(uniqueKeysWithValues: orderedApps.map { ($0.pid, $0) })
+            let pidLookup = Dictionary(orderedApps.map { ($0.pid, $0) }, uniquingKeysWith: { first, _ in first })
             for win in windowList {
                 guard let layer = win[kCGWindowLayer as String] as? Int, layer == 0,
                       let ownerPID = (win[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,

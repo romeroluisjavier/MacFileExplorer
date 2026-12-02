@@ -217,28 +217,38 @@ public final class BugReportService {
     // MARK: - Construcción de Texto Sanitizado y URLs de GitHub Issues
 
     /// Genera la vista previa exacta (sanitizada y segura para GitHub) de los errores internos a adjuntar.
+    /// Prioriza siempre crashes fatales (`FATAL_SIGNAL_*`, `UNCAUGHT_NSEXCEPTION`) y adjunta el stack trace de hasta 3 categorías únicas.
     public func formattedSanitizedLogMarkdown(for scan: InternalErrorScanReport?) -> String {
         guard let scan, !scan.isEmpty else { return "" }
         var lines: [String] = []
         lines.append("### Internal Error Summary (Sanitized · \(scan.totalOccurrences) events / \(scan.uniqueCount) unique)")
-        lines.append("| Category | Count | Last Seen | Sanitized Message |")
+        lines.append("| Category | Count | Last Seen | Context / Message |")
         lines.append("| --- | ---: | --- | --- |")
         for g in scan.groups.prefix(6) {
-            let safeMsg = g.sampleMessage
+            let ctxPart = g.sanitizedContext.isEmpty ? "" : " (`\(g.sanitizedContext.prefix(80))`)"
+            let safeMsg = (g.sampleMessage + ctxPart)
                 .replacingOccurrences(of: "|", with: "/")
                 .replacingOccurrences(of: "\n", with: " ")
             let shortDate = String(g.lastSeen.prefix(19))
-            lines.append("| `\(g.category)` | \(g.count) | `\(shortDate)` | \(String(safeMsg.prefix(120))) |")
+            lines.append("| `\(g.category)` | \(g.count) | `\(shortDate)` | \(String(safeMsg.prefix(160))) |")
         }
-        if let topWithStack = scan.groups.first(where: { !$0.sampleStack.isEmpty }) {
+
+        // Adjuntar hasta 3 stack traces distintos (siempre comenzando por FATAL_SIGNAL_* / UNCAUGHT_NSEXCEPTION / MAIN_THREAD_*)
+        let groupsWithStacks = scan.groups.filter { !$0.sampleStack.isEmpty }.prefix(3)
+        for group in groupsWithStacks {
             lines.append("")
-            lines.append("<details><summary>Top stack sample (\(topWithStack.category))</summary>")
+            lines.append("<details><summary>Stack trace: \(group.category) (count: \(group.count), last: \(String(group.lastSeen.prefix(19))))</summary>")
             lines.append("")
+            if !group.sanitizedContext.isEmpty {
+                lines.append("Context: `\(String(group.sanitizedContext.prefix(240)))`")
+                lines.append("")
+            }
             lines.append("```text")
-            lines.append(String(topWithStack.sampleStack.prefix(650)))
+            lines.append(String(group.sampleStack.prefix(1800)))
             lines.append("```")
             lines.append("</details>")
         }
+
         lines.append("")
         lines.append("<!-- auto-bug-fp:\(scan.combinedFingerprint) -->")
         return lines.joined(separator: "\n")

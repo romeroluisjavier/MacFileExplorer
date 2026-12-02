@@ -95,6 +95,24 @@ public enum ReleaseNotesCatalog {
 
     public static let sections: [ReleaseNoteSection] = [
         ReleaseNoteSection(
+            id: "v3.0.1-wake-stability-and-github-diagnostics",
+            semanticVersion: "3.0.1",
+            versionLabelES: "Versión 3.0.1 — Estabilidad al despertar sin batería y reportes de diagnóstico completos",
+            versionLabelEN: "Version 3.0.1 — Wake-From-Hibernate Stability & Complete GitHub Diagnostics",
+            dateLabelES: "2 dic 2026",
+            dateLabelEN: "Dec 2, 2026",
+            items: [
+                ReleaseNoteItem(
+                    id: "taskbar-duplicate-id-crash-and-github-diagnostics",
+                    icon: "ladybug.fill",
+                    titleES: "Mayor estabilidad al despertar sin batería y reportes de diagnóstico más completos",
+                    titleEN: "Wake-From-Hibernate Stability Fix & Richer GitHub Diagnostic Reports",
+                    summaryES: "Se corrigió un cierre inesperado poco frecuente al despertar la Mac tras quedarse sin batería cuando macOS restauraba ventanas duplicadas en la Barra de tareas. Además, los reportes hacia GitHub ahora incluyen siempre la hora exacta y el detalle técnico completo de cualquier error fatal.",
+                    summaryEN: "Fixed a rare crash when waking your Mac from low-battery hibernation while macOS restored duplicate windows in the Taskbar. GitHub diagnostic reports now also always include exact timestamps and full stack traces for any fatal crash."
+                )
+            ]
+        ),
+        ReleaseNoteSection(
             id: "v3.0.0-tap-precision-lid-stability-and-silent-unassigned",
             semanticVersion: "3.0.0",
             versionLabelES: "Versión 3.0.0 — Tap sin avisos vacíos, protección al mover la pantalla y Wizard validado",

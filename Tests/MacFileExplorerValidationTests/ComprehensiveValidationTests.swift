@@ -1419,4 +1419,111 @@ struct ComprehensiveValidationTests {
         let elapsedMs = Date().timeIntervalSince(start) * 1000.0
         #expect(elapsedMs < 200.0, "4000 SPU samples took \(elapsedMs)ms (expected < 200ms)")
     }
+
+    @Test("31. Issue #4: TaskbarWindowOrderEngine deduplicates repeated window IDs without FATAL_SIGNAL_5 crash")
+    func test31_TaskbarWindowOrderEngineHandlesDuplicateWindowIDsSafely() {
+        var engine = TaskbarWindowOrderEngine()
+        let win1 = TaskbarWindowItem(
+            id: "dup-win-100",
+            windowID: 100,
+            pid: 4242,
+            bundleIdentifier: "com.apple.finder",
+            appName: "Finder",
+            appBundleURL: nil,
+            title: "Desktop",
+            frameAX: CGRect(x: 0, y: 0, width: 800, height: 600),
+            screenID: "main",
+            isFocused: true,
+            isMinimized: false,
+            isAppHidden: false,
+            isFullScreen: false,
+            badgeLabel: nil
+        )
+        let win1Duplicate = TaskbarWindowItem(
+            id: "dup-win-100",
+            windowID: 100,
+            pid: 4242,
+            bundleIdentifier: "com.apple.finder",
+            appName: "Finder",
+            appBundleURL: nil,
+            title: "Desktop Duplicate",
+            frameAX: CGRect(x: 0, y: 0, width: 800, height: 600),
+            screenID: "main",
+            isFocused: false,
+            isMinimized: false,
+            isAppHidden: false,
+            isFullScreen: false,
+            badgeLabel: nil
+        )
+        let win2 = TaskbarWindowItem(
+            id: "win-200",
+            windowID: 200,
+            pid: 4243,
+            bundleIdentifier: "com.apple.Safari",
+            appName: "Safari",
+            appBundleURL: nil,
+            title: "Start",
+            frameAX: CGRect(x: 100, y: 100, width: 900, height: 700),
+            screenID: "main",
+            isFocused: false,
+            isMinimized: false,
+            isAppHidden: false,
+            isFullScreen: false,
+            badgeLabel: nil
+        )
+
+        // Antes esto provocaba FATAL_SIGNAL_5 (SIGTRAP) en Dictionary(uniqueKeysWithValues:)
+        let ordered = engine.orderedWindows(
+            from: [win1, win1Duplicate, win2],
+            groupByApp: true
+        )
+        #expect(ordered.count == 2)
+        #expect(ordered.map(\.id) == ["dup-win-100", "win-200"])
+
+        engine.moveWindow(
+            sourceID: "win-200",
+            toTargetID: "dup-win-100",
+            visibleWindows: [win1, win1Duplicate, win2],
+            groupByApp: true
+        )
+        #expect(engine.orderedWindowIDs == ["win-200", "dup-win-100"])
+    }
+
+    @Test("32. Issue #4: InternalErrorLogger & BugReportService prioritize fatal crash stacks, timestamps, and wake context")
+    @MainActor
+    func test32_GitHubBugReportIncludesFatalCrashStacksAndTimestamps() {
+        let fatalGroup = InternalErrorSummaryGroup(
+            id: "fp-fatal-5",
+            category: "FATAL_SIGNAL_5",
+            sampleMessage: "FATAL_SIGNAL_5",
+            count: 1,
+            firstSeen: "2026-12-02T10:09:10Z",
+            lastSeen: "2026-12-02T10:09:10Z",
+            sanitizedContext: "postWakeSec=3.2",
+            sampleStack: "0 MacFileExplorer 0x105 TaskbarWindowOrderEngine.orderedWindows\n1 libswiftCore _assertionFailure"
+        )
+        let hangGroup = InternalErrorSummaryGroup(
+            id: "fp-hang-main",
+            category: "MAIN_THREAD_HANG",
+            sampleMessage: "El hilo principal tardó más de 3.05s",
+            count: 9,
+            firstSeen: "2026-12-01T19:13:00Z",
+            lastSeen: "2026-12-01T19:13:32Z",
+            sanitizedContext: "durationMs=3050, postWakeSec=2.1",
+            sampleStack: "0 MacFileExplorer InternalErrorLogger watchdog"
+        )
+        let scan = InternalErrorScanReport(
+            groups: [fatalGroup, hangGroup],
+            totalOccurrences: 10,
+            logByteSize: 4096,
+            scannedAt: Date()
+        )
+        let md = BugReportService.shared.formattedSanitizedLogMarkdown(for: scan)
+        #expect(md.contains("FATAL_SIGNAL_5"))
+        #expect(md.contains("2026-12-02T10:09:10"))
+        #expect(md.contains("Stack trace: FATAL_SIGNAL_5"))
+        #expect(md.contains("TaskbarWindowOrderEngine.orderedWindows"))
+        #expect(md.contains("Stack trace: MAIN_THREAD_HANG"))
+        #expect(md.contains("postWakeSec=3.2"))
+    }
 }

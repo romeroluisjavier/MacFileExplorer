@@ -1221,11 +1221,14 @@ public struct TaskbarWindowOrderEngine: Sendable {
         runningPIDs: Set<pid_t>? = nil,
         now: TimeInterval = Date().timeIntervalSinceReferenceDate
     ) -> [TaskbarWindowItem] {
-        let byID = Dictionary(uniqueKeysWithValues: currentWindows.map { ($0.id, $0) })
-        let liveSet = liveWindowIDsAcrossAllSpaces ?? Set(currentWindows.map(\.id))
+        // Deduplicar IDs defensivamente para evitar SIGTRAP en Dictionary(uniqueKeysWithValues:) si macOS reporta IDs repetidos
+        var seenIDs = Set<String>(minimumCapacity: currentWindows.count)
+        let uniqueWindows = currentWindows.filter { seenIDs.insert($0.id).inserted }
+        let byID = Dictionary(uniqueWindows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let liveSet = liveWindowIDsAcrossAllSpaces ?? Set(uniqueWindows.map(\.id))
 
         // Actualizar metadatos de las ventanas visibles actualmente
-        for item in currentWindows {
+        for item in uniqueWindows {
             let normalizedPath = item.appBundleURL?.standardizedFileURL.path(percentEncoded: false).lowercased() ?? ""
             metadataByID[item.id] = SlotMetadata(
                 pid: item.pid,
@@ -1250,7 +1253,7 @@ public struct TaskbarWindowOrderEngine: Sendable {
         var knownSet = Set(orderedWindowIDs)
 
         // Incorporar ventanas nuevas intentando heredar una ranura ausente de la misma app
-        let newWindows = currentWindows.filter { !knownSet.contains($0.id) }
+        let newWindows = uniqueWindows.filter { !knownSet.contains($0.id) }
         for newWin in newWindows {
             if let inheritedIndex = findInheritableSlotIndex(
                 for: newWin,
@@ -1423,7 +1426,7 @@ public struct TaskbarWindowOrderEngine: Sendable {
         groupByApp: Bool
     ) {
         guard sourceID != targetID else { return }
-        let byID = Dictionary(uniqueKeysWithValues: visibleWindows.map { ($0.id, $0) })
+        let byID = Dictionary(visibleWindows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
 
         if groupByApp,
            let sourceWin = byID[sourceID],

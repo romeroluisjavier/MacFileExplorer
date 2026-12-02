@@ -1490,7 +1490,7 @@ public final class TaskbarWindowTracker {
             reapplyWindowOrderingImmediately()
             return .moved
         }
-        let byID = Dictionary(uniqueKeysWithValues: windows.map { ($0.id, $0) })
+        let byID = Dictionary(windows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let reordered = orderEngine.orderedWindowIDs.compactMap { byID[$0] }
         if reordered.count == windows.count {
             windows = reordered

@@ -96,6 +96,8 @@ public final class InternalErrorLogger: @unchecked Sendable {
     private let lock = NSLock()
     private var lastMainThreadHeartbeat = Date()
     private var lastSlowMainThreadStack: String?
+    private var lastSystemWakeUptime: TimeInterval = -1000
+    private var wakeObserver: NSObjectProtocol?
 
     public static let logFileURL: URL = {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
@@ -124,6 +126,23 @@ public final class InternalErrorLogger: @unchecked Sendable {
         ensureLogFileAndSymlink()
         queue.async {
             Self.rotateLogIfNeeded()
+        }
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            let obs = NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.didWakeNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                guard let self else { return }
+                let now = ProcessInfo.processInfo.systemUptime
+                self.lock.lock()
+                self.lastSystemWakeUptime = now
+                self.lock.unlock()
+            }
+            self.lock.lock()
+            self.wakeObserver = obs
+            self.lock.unlock()
         }
         installUncaughtExceptionHandler()
         installSignalHandlers()
@@ -432,7 +451,8 @@ public final class InternalErrorLogger: @unchecked Sendable {
 
             let sanitizedMsg = sanitizeForPublicReport(message.isEmpty ? category : message)
             let sanitizedCtx = sanitizeForPublicReport(context)
-            let sanitizedStack = sanitizeForPublicReport(stackLines.prefix(6).joined(separator: "\n"))
+            // Conservar hasta 18 frames del stack para diagnósticos precisos en GitHub Issues
+            let sanitizedStack = sanitizeForPublicReport(stackLines.prefix(18).joined(separator: "\n"))
             blocks.append(ParsedBlock(
                 timestamp: timestamp,
                 category: category,
@@ -460,7 +480,12 @@ public final class InternalErrorLogger: @unchecked Sendable {
             let fp = deterministicFingerprint("\(block.category)::\(normalizedMsg.prefix(140))")
             if var existing = buckets[fp] {
                 existing.count += 1
-                existing.lastSeen = block.timestamp
+                if block.timestamp != "unknown" || existing.lastSeen == "unknown" {
+                    existing.lastSeen = block.timestamp
+                }
+                if !block.context.isEmpty {
+                    existing.context = block.context
+                }
                 if existing.stack.isEmpty && !block.stack.isEmpty {
                     existing.stack = block.stack
                 }
@@ -473,14 +498,24 @@ public final class InternalErrorLogger: @unchecked Sendable {
                     count: 1,
                     firstSeen: block.timestamp,
                     lastSeen: block.timestamp,
-                    context: String(block.context.prefix(180)),
+                    context: String(block.context.prefix(220)),
                     stack: block.stack
                 )
             }
         }
 
+        func severityRank(for category: String) -> Int {
+            if category.hasPrefix("FATAL_SIGNAL") || category == "UNCAUGHT_NSEXCEPTION" { return 3 }
+            if category == "MAIN_THREAD_HANG" { return 2 }
+            if category == "MAIN_THREAD_SLOW" { return 1 }
+            return 0
+        }
+
         let sorted = buckets.values
             .sorted { lhs, rhs in
+                let lSev = severityRank(for: lhs.category)
+                let rSev = severityRank(for: rhs.category)
+                if lSev != rSev { return lSev > rSev }
                 if lhs.count != rhs.count { return lhs.count > rhs.count }
                 return lhs.lastSeen > rhs.lastSeen
             }
@@ -597,10 +632,18 @@ public final class InternalErrorLogger: @unchecked Sendable {
 
                 // Si el hilo principal tardó entre 1.2s y 3.0s (lento pero sin timeout), registrarlo con stack trace
                 if recoveryAwake >= 1.2, recoveryAwake < 3.0, abs(recoveryWall - recoveryAwake) < 2.0 {
+                    let nowUptime = ProcessInfo.processInfo.systemUptime
+                    self.lock.lock()
+                    let sinceWake = nowUptime - self.lastSystemWakeUptime
+                    self.lock.unlock()
+                    var ctx = ["durationMs": String(Int((recoveryAwake * 1000).rounded()))]
+                    if sinceWake >= 0 && sinceWake < 120 {
+                        ctx["postWakeSec"] = String(format: "%.1f", sinceWake)
+                    }
                     self.logError(
                         category: "MAIN_THREAD_SLOW",
                         message: String(format: "El hilo principal tardó %.2fs en responder (bloqueo parcial de UI).", recoveryAwake),
-                        context: ["durationMs": String(Int((recoveryAwake * 1000).rounded()))],
+                        context: ctx,
                         includeStackTrace: true
                     )
                 }
@@ -613,14 +656,19 @@ public final class InternalErrorLogger: @unchecked Sendable {
                 guard awakeElapsed >= 2.8, abs(wallElapsed - awakeElapsed) < 2.0 else {
                     return
                 }
+                let nowUptime = ProcessInfo.processInfo.systemUptime
                 self.lock.lock()
                 let recoveredStack = self.lastSlowMainThreadStack
+                let sinceWake = nowUptime - self.lastSystemWakeUptime
                 self.lock.unlock()
 
                 var ctx: [String: String] = [
                     "durationMs": String(Int((awakeElapsed * 1000).rounded())),
                     "thread": "main-hung"
                 ]
+                if sinceWake >= 0 && sinceWake < 120 {
+                    ctx["postWakeSec"] = String(format: "%.1f", sinceWake)
+                }
                 if let recoveredStack, !recoveredStack.isEmpty {
                     ctx["recoveredMainStack"] = recoveredStack
                 }
@@ -661,7 +709,17 @@ public final class InternalErrorLogger: @unchecked Sendable {
                 let path = InternalErrorLogger.logFileURL.path(percentEncoded: false)
                 let fd = open(path, O_WRONLY | O_CREAT | O_APPEND, 0o644)
                 if fd >= 0 {
-                    let header = "\n\(InternalErrorLogger.entrySeparator)\n[INTERNAL_ERROR] [FATAL_SIGNAL_\(receivedSignal)]\n"
+                    // Formato async-signal-safe: incluir fecha ISO-8601 UTC (via gmtime_r) para que Last Seen nunca sea unknown
+                    var rawTime = time(nil)
+                    var utcTime = tm()
+                    gmtime_r(&rawTime, &utcTime)
+                    var tsBuf = [CChar](repeating: 0, count: 32)
+                    let tsLen = strftime(&tsBuf, tsBuf.count, "%Y-%m-%dT%H:%M:%SZ", &utcTime)
+                    let tsStr = tsBuf.withUnsafeBytes { rawBuf in
+                        String(decoding: rawBuf.prefix(tsLen), as: UTF8.self)
+                    }
+
+                    let header = "\n\(InternalErrorLogger.entrySeparator)\n[INTERNAL_ERROR] [\(tsStr)] [FATAL_SIGNAL_\(receivedSignal)]\n"
                     _ = header.withCString { ptr in
                         write(fd, ptr, strlen(ptr))
                     }

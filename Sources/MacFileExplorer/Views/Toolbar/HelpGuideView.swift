@@ -1330,8 +1330,8 @@ extension HelpGuideView {
             icon: "hand.tap.fill",
             titleES: "Tap: Golpes en el chasis, precisión, animaciones en el Notch y tapa del Mac (Menú Tap)",
             titleEN: "Tap: Chassis Knocks, Precision, Notch Animations & Mac Lid FX (Tap Menu)",
-            bodyES: "Arranca desactivado por defecto. Desde «Tap → Configuración de Tap…» elegís 1, 2 o 3 golpes (Izquierda/Derecha o Cualquier lado), más de 45 acciones, 6 presets rápidos, calibración en vivo (sensibilidad, precisión SNR, ventana de agrupación, enfriamiento, sesgo lateral e ignorar al escribir), 7 animaciones transparentes en el Notch y efectos al abrir/cerrar la tapa (5 sonidos graciosos de puerta + 5 estilos de bienvenida animada).",
-            bodyEN: "Starts disabled by default. Under «Tap → Tap Settings…» configure 1, 2, or 3 knocks (Left/Right or Any Side), 45+ actions, 6 quick presets, live calibration (sensitivity, SNR strictness, grouping window, cooldown, side bias, and typing protection), 7 transparent Notch animations, and lid open/close FX (5 funny door sounds + 5 animated welcome styles)."
+            bodyES: "Arranca desactivado por defecto. Desde «Tap → Configuración de Tap…» elegís 1, 2 o 3 golpes (Izquierda/Derecha o Cualquier lado), más de 45 acciones, 6 presets rápidos, calibración en vivo (sensibilidad, precisión SNR, ventana de agrupación, enfriamiento, sesgo lateral e ignorar al escribir), 7 animaciones transparentes en el Notch y efectos al abrir/cerrar la tapa (5 sonidos graciosos de puerta + 5 estilos de bienvenida animada). Si un gesto queda en «Sin acción» es totalmente silencioso, y al mover la pantalla exige movimiento sostenido (≥ 10°) bloqueando falsos Taps.",
+            bodyEN: "Starts disabled by default. Under «Tap → Tap Settings…» configure 1, 2, or 3 knocks (Left/Right or Any Side), 45+ actions, 6 quick presets, live calibration (sensitivity, SNR strictness, grouping window, cooldown, side bias, and typing protection), 7 transparent Notch animations, and lid open/close FX (5 funny door sounds + 5 animated welcome styles). Unassigned gestures stay completely silent, and lid effects require sustained motion (≥ 10°) while suppressing false Taps."
         ),
         HelpTopicCard(
             id: "cfg-notch-calendar-eq-decoy",
@@ -1354,8 +1354,8 @@ extension HelpGuideView {
             icon: "ladybug.fill",
             titleES: "Reportar errores o ideas y diagnóstico mensual automático (Acerca de / Ayuda)",
             titleEN: "Report Bugs or Ideas & Monthly Automatic Diagnostics (About / Help)",
-            bodyES: "Desde Acerca de MacFileExplorer → Reportar error / Idea (o Ayuda → Reportar un error o sugerencia…) podés enviar errores, ideas o consultas directo a GitHub sin tecnicismos, previsualizar qué datos técnicos se adjuntan (siempre ocultando tu nombre, archivos y correos) y activar o desactivar el aviso mensual automático de errores internos.",
-            bodyEN: "Under About MacFileExplorer → Report Bug / Idea (or Help → Report a Bug or Suggestion…) you can submit issues, ideas, or questions to GitHub in plain words, preview the exact sanitized technical diagnostics before sending (always hiding your name, filenames, and emails), and toggle the monthly internal error check-in."
+            bodyES: "Desde Acerca de MacFileExplorer → Reportar error / Idea (o Ayuda → Reportar un error o sugerencia…) podés enviar errores, ideas o consultas directo a GitHub sin tecnicismos, previsualizar qué datos técnicos se adjuntan (siempre ocultando tu nombre, archivos y correos, pero conservando hora exacta, contexto tras despertar el Mac y trazas completas de errores fatales) y activar o desactivar el aviso mensual automático de errores internos.",
+            bodyEN: "Under About MacFileExplorer → Report Bug / Idea (or Help → Report a Bug or Suggestion…) you can submit issues, ideas, or questions to GitHub in plain words, preview the exact sanitized technical diagnostics before sending (always hiding your name, filenames, and emails while preserving exact timestamps, post-wake context, and full fatal crash traces), and toggle the monthly internal error check-in."
         ),
         HelpTopicCard(
             id: "cfg-shortcuts-and-tools",
