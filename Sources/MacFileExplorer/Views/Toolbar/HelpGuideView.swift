@@ -1326,6 +1326,14 @@ extension HelpGuideView {
             bodyEN: "Reopen the setup assistant anytime via Help → Setup Wizard… (pre-filled with your current settings) or launch the guided callout bubbles via Help → Start Interactive Tour… and stop them anytime with «Stop Tour» or Esc. Whenever you update from an older version, MacFileExplorer automatically detects the upgrade and opens Release Notes highlighting only what's new since your previous version, with a «View all without highlights» button whenever you want the classic view."
         ),
         HelpTopicCard(
+            id: "cfg-unified-office-previews",
+            icon: "doc.richtext",
+            titleES: "Vista Rápida unificada estilo Office y 20+ herramientas por formato (Espacio)",
+            titleEN: "Unified Office-Style Quick Look Ribbon & 20+ Tools per Format (Space)",
+            bodyES: "Al presionar Espacio sobre PDF, Imágenes, Word (.docx), Excel (.xlsx), PowerPoint (.pptx), Markdown (.md), JSON o CSV, todos comparten exactamente la misma barra superior con Guardar (⌘S), Guardar como… (⇧⌘S), Deshacer/Rehacer, Copiar, Zoom (50%–250%), Fuente, Tamaño (A-/A+) y menú de Herramientas con el mismo color identificador, además de hoja blanca al editar incluso en Modo Oscuro. Word y Excel conservan fuentes, colores de tema, márgenes, bordes, fechas y permiten editar celdas vacías.",
+            bodyEN: "Pressing Space on PDF, Images, Word (.docx), Excel (.xlsx), PowerPoint (.pptx), Markdown (.md), JSON, or CSV opens a unified Office-style ribbon with Save (⌘S), Save As… (⇧⌘S), Undo/Redo, Copy, Zoom (50%–250%), Font Family, Font Size (A-/A+), and a categorized Tools menu with one consistent accent color, plus crisp white paper in Dark Mode. Word and Excel preserve theme fonts, colors, page margins, borders, and dates, and allow editing empty cells."
+        ),
+        HelpTopicCard(
             id: "cfg-tap-chassis-and-lid",
             icon: "hand.tap.fill",
             titleES: "Tap: Golpes en el chasis, precisión, animaciones en el Notch y tapa del Mac (Menú Tap)",

@@ -1738,7 +1738,7 @@ public struct NotchSettingsView: View {
                         .foregroundStyle(.secondary)
                         Spacer()
                         Button {
-                            calService.refreshNow()
+                            calService.refreshNow(force: true)
                         } label: {
                             Label(loc.text(es: "Sincronizar ahora", en: "Sync Now"), systemImage: "arrow.clockwise")
                         }

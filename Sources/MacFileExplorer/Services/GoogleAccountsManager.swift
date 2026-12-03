@@ -1893,6 +1893,10 @@ public final class GoogleAccountsManager: NSObject {
                 if !wasAuthenticated {
                     self.expandedAccountIDs.insert(accountID)
                 }
+                if NotchPreferences.shared.calendarEnabled &&
+                    (!wasAuthenticated || NotchCalendarService.shared.lastSyncNeedsAuth || (currentURL?.host?.lowercased().contains("calendar.google.com") == true && NotchCalendarService.shared.events.isEmpty)) {
+                    NotchCalendarService.shared.refreshNow(force: true)
+                }
             }
         }
     }

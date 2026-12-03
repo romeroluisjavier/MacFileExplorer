@@ -501,7 +501,7 @@ public struct QuickLookPreviewModalView: View {
     public var body: some View {
         let activeItem = viewModel.quickLookItem
         let activeURL = viewModel.isQuickLookPresented ? activeItem?.url : nil
-        let isImage = activeURL.map { !(activeItem?.isNavigableFolder ?? true) && QuickActionsService.isImageURL($0) } ?? false
+        let isNativeImage = activeURL.map { !(activeItem?.isNavigableFolder ?? true) && ImagePreviewSupport.supportsNativeImagePreview(for: $0) } ?? false
         let isVideo = activeURL.map { !(activeItem?.isNavigableFolder ?? true) && QuickActionsService.isVideoURL($0) } ?? false
         let shouldSuspendBackgroundVideo = isVideo && activeQuickActionSheet != nil
 
@@ -510,8 +510,8 @@ public struct QuickLookPreviewModalView: View {
                 quickLookHeaderBar(for: item)
                 Divider()
 
-                if isImage || isVideo {
-                    mediaQuickActionsBar(for: item, isImage: isImage, isVideo: isVideo)
+                if isVideo {
+                    videoQuickActionsBar(for: item)
                     Divider()
                 }
 
@@ -549,6 +549,22 @@ public struct QuickLookPreviewModalView: View {
                     } else if let activeURL, QuickActionsService.isPDFURL(activeURL) {
                         PDFPreviewView(fileURL: activeURL)
                             .id(item.id)
+                    } else if let activeURL, isNativeImage {
+                        ImagePreviewEditorView(
+                            fileURL: activeURL,
+                            onRequestConvertSheet: { url in
+                                activeQuickActionSheet = .imageConvert(url)
+                            },
+                            onFileSaved: { savedURL in
+                                Task { @MainActor in
+                                    await viewModel.reloadDirectoryAndSelect([savedURL], startRenameOn: nil)
+                                }
+                            },
+                            onCopyOriginalFileWithMode: { url, mode in
+                                viewModel.copyQuickLookMedia(url, isImage: true, mode: mode)
+                            }
+                        )
+                        .id(item.id)
                     } else {
                         Color(nsColor: .underPageBackgroundColor)
                         NativeQLPreviewRepresentable(
@@ -877,152 +893,87 @@ public struct QuickLookPreviewModalView: View {
         ))
     }
 
-    // MARK: - Barra de Acciones Rápidas (Quick Actions) y Copiar para Imágenes y Videos
+    // MARK: - Barra de Acciones Rápidas (Quick Actions) y Copiar para Videos
 
-    private func mediaQuickActionsBar(for item: FileItem, isImage: Bool, isVideo: Bool) -> some View {
+    private func videoQuickActionsBar(for item: FileItem) -> some View {
         let loc = LocalizationManager.shared
         let supportsPrivacy = QuickActionsService.supportsPrivacyStripper(item.url)
 
         return HStack(spacing: 10) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
-                    // 1. Botón Copiar (con selector de modo en imágenes: imagen+archivo, solo imagen o solo archivo)
-                    if isImage {
-                        imageCopySplitControl(for: item)
-                    } else {
-                        Button {
-                            viewModel.copyQuickLookMedia(item.url, isImage: false, mode: .fileOnly)
-                        } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: showCopiedBadge ? "checkmark" : "doc.on.doc")
-                                    .font(.system(size: PreviewToolbarMetrics.iconSize, weight: .medium))
-                                Text(
-                                    showCopiedBadge
-                                        ? loc.text(es: "Copiado", en: "Copied")
-                                        : loc.text(es: "Copiar", en: "Copy")
-                                )
-                                .font(.system(size: PreviewToolbarMetrics.labelFontSize, weight: .medium))
-                            }
-                            .padding(.horizontal, 9)
+                    // 1. Botón Copiar archivo de video
+                    Button {
+                        viewModel.copyQuickLookMedia(item.url, isImage: false, mode: .fileOnly)
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: showCopiedBadge ? "checkmark" : "doc.on.doc")
+                                .font(.system(size: PreviewToolbarMetrics.iconSize, weight: .medium))
+                            Text(
+                                showCopiedBadge
+                                    ? loc.text(es: "Copiado", en: "Copied")
+                                    : loc.text(es: "Copiar", en: "Copy")
+                            )
+                            .font(.system(size: PreviewToolbarMetrics.labelFontSize, weight: .medium))
                         }
-                        .buttonStyle(PreviewToolbarButtonStyle(variant: showCopiedBadge ? .active : .standard))
-                        .fixedSize()
-                        .help(loc.text(
-                            es: "Copiar archivo de video al portapapeles (⌘C)",
-                            en: "Copy video file to clipboard (⌘C)"
-                        ))
+                        .padding(.horizontal, 9)
                     }
+                    .buttonStyle(PreviewToolbarButtonStyle(variant: showCopiedBadge ? .active : .standard))
+                    .fixedSize()
+                    .help(loc.text(
+                        es: "Copiar archivo de video al portapapeles (⌘C)",
+                        en: "Copy video file to clipboard (⌘C)"
+                    ))
 
                     Divider()
                         .frame(height: 16)
                         .padding(.horizontal, 2)
 
-                    // 2. Acciones rápidas para IMÁGENES (idénticas al menú contextual -> Acciones rápidas)
-                    if isImage {
-                        mediaToolbarButton(
-                            icon: "person.and.background.dotted",
-                            title: loc.text(es: "Eliminar fondo", en: "Remove Background"),
-                            help: loc.text(
-                                es: "Eliminar fondo y guardar un PNG transparente nuevo",
-                                en: "Remove background and save a new transparent PNG"
-                            ),
-                            disabled: isRunningQuickAction
+                    // 2. Acciones rápidas para VIDEOS (idénticas al menú contextual -> Acciones rápidas)
+                    mediaToolbarButton(
+                        icon: "film.stack",
+                        title: loc.text(es: "Convertir a MP4…", en: "Convert to MP4…"),
+                        help: loc.text(
+                            es: "Convertir video a MP4 eligiendo calidad y peso máximo",
+                            en: "Convert video to MP4 with custom quality and max file size"
+                        ),
+                        disabled: isRunningQuickAction
+                    ) {
+                        activeQuickActionSheet = .videoConvert(item.url)
+                    }
+
+                    mediaToolbarButton(
+                        icon: "scissors",
+                        title: loc.text(es: "Recortar (Trim)…", en: "Trim…"),
+                        help: loc.text(
+                            es: "Recortar inicio y fin del video con vista previa y Fade In/Out",
+                            en: "Trim video start and end with live preview and Fade In/Out"
+                        ),
+                        disabled: isRunningQuickAction
+                    ) {
+                        activeQuickActionSheet = .videoTrim(item.url)
+                    }
+
+                    mediaToolbarButton(
+                        icon: "speaker.slash",
+                        title: loc.text(es: "Silenciar", en: "Mute"),
+                        help: loc.text(
+                            es: "Eliminar pista de audio y guardar copia silenciosa",
+                            en: "Remove audio track and save a muted copy"
+                        ),
+                        disabled: isRunningQuickAction
+                    ) {
+                        let targetURL = item.url
+                        runMediaQuickAction(
+                            statusText: loc.text(es: "Eliminando audio…", en: "Removing audio…"),
+                            successText: loc.text(es: "Video sin audio guardado", en: "Muted video saved")
                         ) {
-                            let targetURL = item.url
-                            runMediaQuickAction(
-                                statusText: loc.text(es: "Eliminando fondo…", en: "Removing background…"),
-                                successText: loc.text(es: "PNG transparente guardado", en: "Transparent PNG saved")
-                            ) {
-                                await viewModel.removeBackgroundFromImages([targetURL])
-                            }
-                        }
-
-                        mediaToolbarButton(
-                            icon: "photo.badge.arrow.down",
-                            title: loc.text(es: "Convertir…", en: "Convert…"),
-                            help: loc.text(
-                                es: "Convertir a JPG / PNG con calidad, resolución (DPI) y peso máximo",
-                                en: "Convert to JPG / PNG with quality, DPI, and max file size"
-                            ),
-                            disabled: isRunningQuickAction
-                        ) {
-                            activeQuickActionSheet = .imageConvert(item.url)
-                        }
-
-                        HStack(spacing: 4) {
-                            PreviewToolbarIconButton(
-                                "rotate.left",
-                                help: loc.text(es: "Rotar 90° a la izquierda", en: "Rotate 90° Left"),
-                                disabled: isRunningQuickAction
-                            ) {
-                                rotateCurrentImage(item.url, rotation: .left90)
-                            }
-
-                            PreviewToolbarIconButton(
-                                "rotate.right",
-                                help: loc.text(es: "Rotar 90° a la derecha", en: "Rotate 90° Right"),
-                                disabled: isRunningQuickAction
-                            ) {
-                                rotateCurrentImage(item.url, rotation: .right90)
-                            }
-
-                            PreviewToolbarIconButton(
-                                "arrow.triangle.2.circlepath",
-                                help: loc.text(es: "Rotar 180°", en: "Rotate 180°"),
-                                disabled: isRunningQuickAction
-                            ) {
-                                rotateCurrentImage(item.url, rotation: .rotate180)
-                            }
+                            let muted = try await QuickActionsService.removeAudioFromVideos([targetURL])
+                            await viewModel.reloadDirectoryAndSelect(muted, startRenameOn: nil)
                         }
                     }
 
-                    // 3. Acciones rápidas para VIDEOS (idénticas al menú contextual -> Acciones rápidas)
-                    if isVideo {
-                        mediaToolbarButton(
-                            icon: "film.stack",
-                            title: loc.text(es: "Convertir a MP4…", en: "Convert to MP4…"),
-                            help: loc.text(
-                                es: "Convertir video a MP4 eligiendo calidad y peso máximo",
-                                en: "Convert video to MP4 with custom quality and max file size"
-                            ),
-                            disabled: isRunningQuickAction
-                        ) {
-                            activeQuickActionSheet = .videoConvert(item.url)
-                        }
-
-                        mediaToolbarButton(
-                            icon: "scissors",
-                            title: loc.text(es: "Recortar (Trim)…", en: "Trim…"),
-                            help: loc.text(
-                                es: "Recortar inicio y fin del video con vista previa y Fade In/Out",
-                                en: "Trim video start and end with live preview and Fade In/Out"
-                            ),
-                            disabled: isRunningQuickAction
-                        ) {
-                            activeQuickActionSheet = .videoTrim(item.url)
-                        }
-
-                        mediaToolbarButton(
-                            icon: "speaker.slash",
-                            title: loc.text(es: "Silenciar", en: "Mute"),
-                            help: loc.text(
-                                es: "Eliminar pista de audio y guardar copia silenciosa",
-                                en: "Remove audio track and save a muted copy"
-                            ),
-                            disabled: isRunningQuickAction
-                        ) {
-                            let targetURL = item.url
-                            runMediaQuickAction(
-                                statusText: loc.text(es: "Eliminando audio…", en: "Removing audio…"),
-                                successText: loc.text(es: "Video sin audio guardado", en: "Muted video saved")
-                            ) {
-                                let muted = try await QuickActionsService.removeAudioFromVideos([targetURL])
-                                await viewModel.reloadDirectoryAndSelect(muted, startRenameOn: nil)
-                            }
-                        }
-                    }
-
-                    // 4. Privacy Stripper (imágenes y videos)
+                    // 3. Privacy Stripper (videos)
                     if supportsPrivacy {
                         mediaToolbarButton(
                             icon: "shield.lefthalf.filled",
@@ -1082,101 +1033,6 @@ public struct QuickLookPreviewModalView: View {
         .background(Color(nsColor: .controlBackgroundColor).opacity(0.65))
     }
 
-    private func imageCopySplitControl(for item: FileItem) -> some View {
-        let loc = LocalizationManager.shared
-        let fill: Color = showCopiedBadge ? Color.accentColor.opacity(0.18) : Color.primary.opacity(0.085)
-        let stroke: Color = showCopiedBadge ? Color.accentColor.opacity(0.45) : Color.primary.opacity(0.11)
-        let fg: Color = showCopiedBadge ? .accentColor : .primary
-
-        return HStack(spacing: 0) {
-            Button {
-                viewModel.copyQuickLookMedia(item.url, isImage: true, mode: .imageAndFile)
-            } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: showCopiedBadge ? "checkmark" : "doc.on.doc")
-                        .font(.system(size: PreviewToolbarMetrics.iconSize, weight: .medium))
-                    Text(
-                        showCopiedBadge
-                            ? loc.text(es: "Copiado", en: "Copied")
-                            : loc.text(es: "Copiar", en: "Copy")
-                    )
-                    .font(.system(size: PreviewToolbarMetrics.labelFontSize, weight: .medium))
-                }
-                .foregroundStyle(fg)
-                .padding(.leading, 9)
-                .padding(.trailing, 7)
-                .frame(height: PreviewToolbarMetrics.controlHeight)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-
-            Rectangle()
-                .fill(showCopiedBadge ? Color.accentColor.opacity(0.35) : Color.primary.opacity(0.14))
-                .frame(width: 0.8, height: 15)
-
-            Menu {
-                Button {
-                    viewModel.copyQuickLookMedia(item.url, isImage: true, mode: .imageAndFile)
-                } label: {
-                    Label(
-                        loc.text(
-                            es: "Copiar imagen y archivo (Recomendado)",
-                            en: "Copy Image & File (Recommended)"
-                        ),
-                        systemImage: "doc.on.doc"
-                    )
-                }
-
-                Button {
-                    viewModel.copyQuickLookMedia(item.url, isImage: true, mode: .imageOnly)
-                } label: {
-                    Label(
-                        loc.text(
-                            es: "Copiar solo imagen (chats, Docs, Preview)",
-                            en: "Copy Image Only (chats, Docs, Preview)"
-                        ),
-                        systemImage: "photo"
-                    )
-                }
-
-                Button {
-                    viewModel.copyQuickLookMedia(item.url, isImage: true, mode: .fileOnly)
-                } label: {
-                    Label(
-                        loc.text(
-                            es: "Copiar solo archivo (carpetas / Finder)",
-                            en: "Copy File Only (folders / Finder)"
-                        ),
-                        systemImage: "doc"
-                    )
-                }
-            } label: {
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundStyle(showCopiedBadge ? Color.accentColor : .secondary)
-                    .frame(width: 22, height: PreviewToolbarMetrics.controlHeight)
-                    .contentShape(Rectangle())
-            }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .frame(width: 22, height: PreviewToolbarMetrics.controlHeight)
-        }
-        .frame(height: PreviewToolbarMetrics.controlHeight)
-        .background(
-            RoundedRectangle(cornerRadius: PreviewToolbarMetrics.cornerRadius, style: .continuous)
-                .fill(fill)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: PreviewToolbarMetrics.cornerRadius, style: .continuous)
-                .strokeBorder(stroke, lineWidth: 0.75)
-        )
-        .fixedSize()
-        .help(loc.text(
-            es: "Copiar imagen y archivo al portapapeles (⌘C). Usá la flecha para copiar solo imagen o solo archivo.",
-            en: "Copy image & file to clipboard (⌘C). Use the arrow to copy image only or file only."
-        ))
-    }
-
     private func mediaToolbarButton(
         icon: String,
         title: String,
@@ -1198,26 +1054,6 @@ public struct QuickLookPreviewModalView: View {
         .opacity(disabled ? 0.45 : 1.0)
         .fixedSize()
         .help(help)
-    }
-
-    private func rotateCurrentImage(_ url: URL, rotation: QuickActionImageRotation) {
-        let loc = LocalizationManager.shared
-        let successLabel: String = {
-            switch rotation {
-            case .left90: return loc.text(es: "Rotada 90° izq.", en: "Rotated 90° Left")
-            case .right90: return loc.text(es: "Rotada 90° der.", en: "Rotated 90° Right")
-            case .rotate180: return loc.text(es: "Rotada 180°", en: "Rotated 180°")
-            }
-        }()
-
-        runMediaQuickAction(
-            statusText: loc.text(es: "Rotando imagen…", en: "Rotating image…"),
-            successText: successLabel
-        ) {
-            let rotated = try await QuickActionsService.rotateImages([url], rotation: rotation)
-            await viewModel.reloadDirectoryAndSelect(rotated, startRenameOn: nil)
-            mediaPreviewReloadToken &+= 1
-        }
     }
 
     private func runMediaQuickAction(

@@ -226,6 +226,10 @@ public struct ExplorerKeyEventMonitorModifier: ViewModifier {
             && (viewModel.quickLookItem.map { OfficePreviewSupport.supportsOfficePreview(for: $0.url) } ?? false)
         let isInteractivePDFQuickLook = viewModel.isQuickLookPresented
             && (viewModel.quickLookItem.map { QuickActionsService.isPDFURL($0.url) } ?? false)
+        let isInteractiveRichCodeQuickLook = viewModel.isQuickLookPresented
+            && (viewModel.quickLookItem.map { !$0.isNavigableFolder && RichCodePreviewSupport.supportsRichPreview(for: $0.url) } ?? false)
+        let isInteractiveImageQuickLook = viewModel.isQuickLookPresented
+            && (viewModel.quickLookItem.map { !$0.isNavigableFolder && ImagePreviewSupport.supportsNativeImagePreview(for: $0.url) } ?? false)
         let isEditingText: Bool = {
             guard let firstResponder = keyOrActiveWindow.firstResponder else { return false }
             return firstResponder is NSTextView || firstResponder is NSText
@@ -301,9 +305,13 @@ public struct ExplorerKeyEventMonitorModifier: ViewModifier {
             }
         }
 
-        // Si el foco está dentro de un editor/visor interactivo de Quick Look (CSV, Excel, Word, PowerPoint o PDF),
+        // Si el foco está dentro de un editor/visor interactivo de Quick Look (Office, PDF, Markdown/JSON/Código o Imagen nativa),
         // NO interceptar flechas, Delete, Enter, Cmd+C/V/A/F/S/Z ni atajos de edición del explorador de fondo.
-        if isQuickLookKey && (isInteractiveOfficeQuickLook || isInteractivePDFQuickLook) {
+        if isQuickLookKey
+            && (isInteractiveOfficeQuickLook
+                || isInteractivePDFQuickLook
+                || isInteractiveRichCodeQuickLook
+                || isInteractiveImageQuickLook) {
             return false
         }
 

@@ -148,7 +148,7 @@ public struct XLSXWorkbookModel: Sendable, Equatable {
 
 public enum XLSXDocumentEngine {
 
-    /// Carga todas las hojas, fórmulas, valores y estilos básicos de un libro `.xlsx`.
+    /// Carga todas las hojas, fórmulas, valores, colores de tema, anchos/alturas y estilos de un libro `.xlsx`.
     public static func load(from url: URL) throws -> XLSXWorkbookModel {
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("mfe_xlsx_read_\(UUID().uuidString)", isDirectory: true)
@@ -156,8 +156,10 @@ public enum XLSXDocumentEngine {
 
         try OOXMLArchiveUtility.unzip(archiveURL: url, to: tempDir)
 
+        let use1904DateSystem = parseWorkbookDateSystem(in: tempDir)
+        let themeColors = parseThemeColors(in: tempDir)
         let sharedStrings = parseSharedStrings(in: tempDir)
-        let cellStyleMap = parseCellStyles(in: tempDir)
+        let cellStyleMap = parseCellStyles(in: tempDir, themeColors: themeColors)
         let sheetSpecs = parseSheetDirectory(in: tempDir)
 
         var sheets: [XLSXSheetModel] = []
@@ -168,7 +170,8 @@ public enum XLSXDocumentEngine {
                 at: sheetURL,
                 sheetName: spec.name,
                 sharedStrings: sharedStrings,
-                cellStyleMap: cellStyleMap
+                cellStyleMap: cellStyleMap,
+                use1904DateSystem: use1904DateSystem
             )
             sheets.append(XLSXSheetModel(
                 id: spec.archivePath,
@@ -190,7 +193,8 @@ public enum XLSXDocumentEngine {
         return XLSXWorkbookModel(sourceURL: url, sheets: sheets)
     }
 
-    /// Guarda los cambios de las hojas editadas dentro del paquete `.xlsx` preservando el resto del libro.
+    /// Guarda los cambios de las hojas editadas dentro del paquete `.xlsx` preservando el resto del libro
+    /// y anexando únicamente estilos modificados/nuevos en `xl/styles.xml` sin sobrescribir los originales.
     public static func save(workbook: XLSXWorkbookModel, to destinationURL: URL) throws {
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("mfe_xlsx_write_\(UUID().uuidString)", isDirectory: true)
@@ -198,17 +202,22 @@ public enum XLSXDocumentEngine {
 
         try OOXMLArchiveUtility.unzip(archiveURL: workbook.sourceURL, to: tempDir)
 
+        let styleRegistry = XLSXStyleRegistry.load(from: tempDir)
+
         for sheet in workbook.sheets where sheet.isModified {
             let sheetURL = tempDir.appendingPathComponent(sheet.archivePath)
             if FileManager.default.fileExists(atPath: sheetURL.path(percentEncoded: false)) {
-                try rewriteWorksheetXML(at: sheetURL, with: sheet.table)
+                let trimmedTable = sheet.table.trimmedForExport()
+                try rewriteWorksheetXML(at: sheetURL, with: trimmedTable, styleRegistry: styleRegistry)
             }
         }
+
+        try styleRegistry.writeIfNeeded(to: tempDir)
 
         try OOXMLArchiveUtility.zip(directory: tempDir, to: destinationURL)
     }
 
-    /// Genera desde cero un libro `.xlsx` OOXML completo (útil para exportar/convertir libros `.xls` a `.xlsx`).
+    /// Genera desde cero un libro `.xlsx` OOXML completo con `xl/styles.xml` (útil para exportar/convertir libros `.xls` a `.xlsx`).
     public static func createNew(workbook: XLSXWorkbookModel, to destinationURL: URL) throws {
         let fm = FileManager.default
         let tempDir = fm.temporaryDirectory
@@ -225,6 +234,8 @@ public enum XLSXDocumentEngine {
             try Data(xml.utf8).write(to: fileURL, options: .atomic)
         }
 
+        let styleRegistry = XLSXStyleRegistry.createEmpty()
+
         // [Content_Types].xml
         var sheetOverrides = ""
         for idx in sheets.indices {
@@ -236,6 +247,7 @@ public enum XLSXDocumentEngine {
           <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
           <Default Extension="xml" ContentType="application/xml"/>
           <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+          <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
         \(sheetOverrides)</Types>
         """, relativePath: "[Content_Types].xml")
 
@@ -261,6 +273,7 @@ public enum XLSXDocumentEngine {
             workbookSheetsXML += "    <sheet name=\"\(safeName)\" sheetId=\"\(n)\" r:id=\"rId\(n)\"/>\n"
             workbookRelsXML += "  <Relationship Id=\"rId\(n)\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet\(n).xml\"/>\n"
         }
+        workbookRelsXML += "  <Relationship Id=\"rId\(sheets.count + 1)\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/>\n"
 
         try writeXML("""
         <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -278,7 +291,7 @@ public enum XLSXDocumentEngine {
 
         // xl/worksheets/sheetN.xml
         for (idx, sheet) in sheets.enumerated() {
-            let table = sheet.table
+            let table = sheet.table.trimmedForExport()
             let lastCol = SpreadsheetTableData.excelColumnName(for: max(0, table.columnCount - 1))
             let lastRow = max(1, table.rows.count)
             var sheetDataXML = ""
@@ -288,26 +301,20 @@ public enum XLSXDocumentEngine {
                 for (cIdx, val) in row.enumerated() {
                     let coord = SpreadsheetCellCoord(row: rIdx, col: cIdx)
                     let formula = table.formulas[coord]
-                    if val.isEmpty && formula == nil { continue }
+                    let cellStyle = table.styles[coord]
+                    let styleIdx = cellStyle.flatMap { styleRegistry.styleIndex(for: $0, existingIndex: nil) }
+                    if val.isEmpty && formula == nil && styleIdx == nil { continue }
                     let ref = "\(SpreadsheetTableData.excelColumnName(for: cIdx))\(excelRow)"
-                    if let formula, !formula.isEmpty {
-                        let cleanF = formula.hasPrefix("=") ? String(formula.dropFirst()) : formula
-                        let escF = OOXMLArchiveUtility.xmlEscape(cleanF)
-                        if let numVal = Double(val), numVal.isFinite {
-                            cellsXML += "<c r=\"\(ref)\"><f>\(escF)</f><v>\(val)</v></c>"
-                        } else {
-                            cellsXML += "<c r=\"\(ref)\"><f>\(escF)</f></c>"
-                        }
-                    } else if val == "TRUE" || val == "FALSE" {
-                        cellsXML += "<c r=\"\(ref)\" t=\"b\"><v>\(val == "TRUE" ? "1" : "0")</v></c>"
-                    } else if let numVal = Double(val.trimmingCharacters(in: .whitespaces)),
-                              numVal.isFinite,
-                              !val.hasPrefix("0") || val == "0" || val.hasPrefix("0.") || val.hasPrefix("-0.") {
-                        cellsXML += "<c r=\"\(ref)\"><v>\(val.trimmingCharacters(in: .whitespaces))</v></c>"
-                    } else {
-                        let esc = OOXMLArchiveUtility.xmlEscape(val)
-                        cellsXML += "<c r=\"\(ref)\" t=\"inlineStr\"><is><t xml:space=\"preserve\">\(esc)</t></is></c>"
-                    }
+                    let styleFragment = styleIdx.map { " s=\"\($0)\"" } ?? ""
+                    cellsXML += serializeCellXML(
+                        ref: ref,
+                        value: val,
+                        formula: formula,
+                        style: cellStyle,
+                        styleFragment: styleFragment,
+                        originalRawValue: table.originalRawValues[coord],
+                        use1904DateSystem: table.use1904DateSystem
+                    )
                 }
                 if !cellsXML.isEmpty {
                     sheetDataXML += "    <row r=\"\(excelRow)\">\(cellsXML)</row>\n"
@@ -323,6 +330,9 @@ public enum XLSXDocumentEngine {
             </worksheet>
             """, relativePath: "xl/worksheets/sheet\(idx + 1).xml")
         }
+
+        // xl/styles.xml (persistiendo todos los estilos registrados)
+        try styleRegistry.write(to: tempDir)
 
         try OOXMLArchiveUtility.zip(directory: tempDir, to: destinationURL)
     }
@@ -395,82 +405,399 @@ public enum XLSXDocumentEngine {
     private struct FontStyleInfo {
         var isBold = false
         var isItalic = false
+        var isUnderline = false
         var colorHex: String? = nil
+        var fontFamily: String? = nil
+        var fontSize: Double? = nil
     }
 
-    private static func parseCellStyles(in rootDir: URL) -> [Int: SpreadsheetCellStyle] {
-        let stylesURL = rootDir.appendingPathComponent("xl/styles.xml")
-        guard let doc = try? XMLDocument(contentsOf: stylesURL, options: []),
-              let root = doc.rootElement() else {
-            return [:]
+    private struct OriginalXFMetadata {
+        let numFmtId: Int
+        let borderId: Int
+        let fontId: Int
+        let fillId: Int
+        let wrapText: Bool
+    }
+
+    /// Paleta estándar de 12 colores de tema OOXML Office 2013+ (en el orden de índices `theme="0..11"` de Excel).
+    private static let defaultOfficeThemeColors: [String] = [
+        "FFFFFF", // 0: lt1
+        "000000", // 1: dk1
+        "E7E6E6", // 2: lt2
+        "44546A", // 3: dk2
+        "4472C4", // 4: accent1
+        "ED7D31", // 5: accent2
+        "A5A5A5", // 6: accent3
+        "FFC000", // 7: accent4
+        "5B9BD5", // 8: accent5
+        "70AD47", // 9: accent6
+        "0563C1", // 10: hlink
+        "954F72"  // 11: folHlink
+    ]
+
+    /// Tabla estándar OOXML de 64 colores indexados (`indexed="0..63"`).
+    private static let standardIndexedColors: [String] = [
+        "000000", "FFFFFF", "FF0000", "00FF00", "0000FF", "FFFF00", "FF00FF", "00FFFF",
+        "000000", "FFFFFF", "FF0000", "00FF00", "0000FF", "FFFF00", "FF00FF", "00FFFF",
+        "800000", "008000", "000080", "808000", "800080", "008080", "C0C0C0", "808080",
+        "9999FF", "993366", "FFFFCC", "CCFFFF", "660066", "FF8080", "0066CC", "CCCCFF",
+        "000080", "FF00FF", "FFFF00", "00FFFF", "800080", "800000", "008080", "0000FF",
+        "00CCFF", "CCFFFF", "CCFFCC", "FFFF99", "99CCFF", "FF99CC", "CC99FF", "FFCC99",
+        "3366FF", "33CCCC", "99CC00", "FFCC00", "FF9900", "FF6600", "666699", "969696",
+        "003366", "339966", "003300", "333300", "993300", "993366", "333399", "333333"
+    ]
+
+    private static func parseWorkbookDateSystem(in rootDir: URL) -> Bool {
+        let workbookURL = rootDir.appendingPathComponent("xl/workbook.xml")
+        guard let doc = try? XMLDocument(contentsOf: workbookURL, options: []),
+              let root = doc.rootElement(),
+              let wbPr = OOXMLArchiveUtility.firstChild(of: root, localName: "workbookPr"),
+              let val = OOXMLArchiveUtility.attributeValue(of: wbPr, localName: "date1904")?.lowercased() else {
+            return false
+        }
+        return val == "1" || val == "true"
+    }
+
+    private static func parseThemeColors(in rootDir: URL) -> [String] {
+        var palette = defaultOfficeThemeColors
+        let themeURL = rootDir.appendingPathComponent("xl/theme/theme1.xml")
+        guard let doc = try? XMLDocument(contentsOf: themeURL, options: []),
+              let root = doc.rootElement(),
+              let themeElements = OOXMLArchiveUtility.firstChild(of: root, localName: "themeElements"),
+              let clrScheme = OOXMLArchiveUtility.firstChild(of: themeElements, localName: "clrScheme") else {
+            return palette
         }
 
+        // Orden exacto de índices `theme="0..11"` en Excel OOXML (lt1/dk1 y lt2/dk2 invertidos respecto a DrawingML)
+        let slotNames = [
+            "lt1", "dk1", "lt2", "dk2",
+            "accent1", "accent2", "accent3", "accent4", "accent5", "accent6",
+            "hlink", "folHlink"
+        ]
+        for (idx, name) in slotNames.enumerated() {
+            guard let slotEl = OOXMLArchiveUtility.firstChild(of: clrScheme, localName: name) else { continue }
+            if let srgb = OOXMLArchiveUtility.firstChild(of: slotEl, localName: "srgbClr"),
+               let val = OOXMLArchiveUtility.attributeValue(of: srgb, localName: "val"),
+               let hex = normalizeHexRGB(val) {
+                palette[idx] = hex
+            } else if let sysClr = OOXMLArchiveUtility.firstChild(of: slotEl, localName: "sysClr"),
+                      let lastClr = OOXMLArchiveUtility.attributeValue(of: sysClr, localName: "lastClr"),
+                      let hex = normalizeHexRGB(lastClr) {
+                palette[idx] = hex
+            }
+        }
+        return palette
+    }
+
+    /// Aplica matemática oficial de tinte HSL OOXML (`tint` en `-1.0...1.0`) a un color hexadecimal RGB de 6 dígitos.
+    private static func applyOOXMLTint(hex: String, tint: Double) -> String {
+        guard abs(tint) > 0.0001, hex.count == 6, let val = UInt32(hex, radix: 16) else { return hex }
+        let r = Double((val >> 16) & 0xFF) / 255.0
+        let g = Double((val >> 8) & 0xFF) / 255.0
+        let b = Double(val & 0xFF) / 255.0
+
+        let maxC = max(r, g, b)
+        let minC = min(r, g, b)
+        let delta = maxC - minC
+        var l = (maxC + minC) / 2.0
+        var h = 0.0
+        var s = 0.0
+
+        if delta > 0.00001 {
+            s = l < 0.5 ? delta / (maxC + minC) : delta / (2.0 - maxC - minC)
+            if maxC == r {
+                h = ((g - b) / delta) + (g < b ? 6.0 : 0.0)
+            } else if maxC == g {
+                h = ((b - r) / delta) + 2.0
+            } else {
+                h = ((r - g) / delta) + 4.0
+            }
+            h /= 6.0
+        }
+
+        if tint < 0 {
+            l = l * (1.0 + tint)
+        } else {
+            l = l * (1.0 - tint) + tint
+        }
+        l = max(0.0, min(1.0, l))
+
+        func hueToRGB(_ p: Double, _ q: Double, _ tRaw: Double) -> Double {
+            var t = tRaw
+            if t < 0 { t += 1 }
+            if t > 1 { t -= 1 }
+            if t < 1.0 / 6.0 { return p + (q - p) * 6.0 * t }
+            if t < 0.5 { return q }
+            if t < 2.0 / 3.0 { return p + (q - p) * (2.0 / 3.0 - t) * 6.0 }
+            return p
+        }
+
+        let nr: Double
+        let ng: Double
+        let nb: Double
+        if s < 0.00001 {
+            nr = l; ng = l; nb = l
+        } else {
+            let q = l < 0.5 ? l * (1.0 + s) : l + s - l * s
+            let p = 2.0 * l - q
+            nr = hueToRGB(p, q, h + 1.0 / 3.0)
+            ng = hueToRGB(p, q, h)
+            nb = hueToRGB(p, q, h - 1.0 / 3.0)
+        }
+
+        let ri = max(0, min(255, Int((nr * 255.0).rounded())))
+        let gi = max(0, min(255, Int((ng * 255.0).rounded())))
+        let bi = max(0, min(255, Int((nb * 255.0).rounded())))
+        return String(format: "%02X%02X%02X", ri, gi, bi)
+    }
+
+    private static func resolveOOXMLColor(
+        _ colorEl: XMLElement?,
+        themeColors: [String],
+        indexedColors: [String]
+    ) -> String? {
+        guard let colorEl else { return nil }
+        if OOXMLArchiveUtility.attributeValue(of: colorEl, localName: "auto") == "1" {
+            return nil
+        }
+
+        var baseHex: String? = nil
+        if let rgb = OOXMLArchiveUtility.attributeValue(of: colorEl, localName: "rgb") {
+            baseHex = normalizeHexRGB(rgb)
+        } else if let themeStr = OOXMLArchiveUtility.attributeValue(of: colorEl, localName: "theme"),
+                  let themeIdx = Int(themeStr),
+                  themeIdx >= 0, themeIdx < themeColors.count {
+            baseHex = themeColors[themeIdx]
+        } else if let indexedStr = OOXMLArchiveUtility.attributeValue(of: colorEl, localName: "indexed"),
+                  let idx = Int(indexedStr),
+                  idx >= 0, idx < indexedColors.count {
+            baseHex = indexedColors[idx]
+        }
+
+        guard let hex = baseHex else { return nil }
+        if let tintStr = OOXMLArchiveUtility.attributeValue(of: colorEl, localName: "tint"),
+           let tint = Double(tintStr), tint.isFinite {
+            return applyOOXMLTint(hex: hex, tint: tint)
+        }
+        return hex
+    }
+
+    private static func normalizeHexRGB(_ raw: String?) -> String? {
+        guard var hex = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !hex.isEmpty else {
+            return nil
+        }
+        if hex.hasPrefix("#") { hex.removeFirst() }
+        hex = hex.uppercased()
+        if hex == "00000000" { return nil }
+        if hex.count == 8 {
+            hex = String(hex.suffix(6))
+        }
+        guard hex.count == 6, UInt32(hex, radix: 16) != nil else { return nil }
+        return hex
+    }
+
+    private static func isTruthyStyleTag(_ el: XMLElement?) -> Bool {
+        guard let el else { return false }
+        if let val = OOXMLArchiveUtility.attributeValue(of: el, localName: "val")?.lowercased() {
+            return val != "0" && val != "false" && val != "none"
+        }
+        return true
+    }
+
+    private static func parseCellStylesAndMetadata(
+        from doc: XMLDocument,
+        themeColors: [String]
+    ) -> (styles: [Int: SpreadsheetCellStyle], xfMeta: [Int: OriginalXFMetadata]) {
+        guard let root = doc.rootElement() else { return ([:], [:]) }
+
+        // 1. Paleta indexada personalizada si existe en `<colors><indexedColors>`
+        var indexedColors = standardIndexedColors
+        if let colorsEl = OOXMLArchiveUtility.firstChild(of: root, localName: "colors"),
+           let indexedEl = OOXMLArchiveUtility.firstChild(of: colorsEl, localName: "indexedColors") {
+            let rgbNodes = OOXMLArchiveUtility.childElements(of: indexedEl, localName: "rgbColor")
+            if !rgbNodes.isEmpty {
+                var custom: [String] = []
+                custom.reserveCapacity(rgbNodes.count)
+                for node in rgbNodes {
+                    let hex = normalizeHexRGB(OOXMLArchiveUtility.attributeValue(of: node, localName: "rgb")) ?? "000000"
+                    custom.append(hex)
+                }
+                indexedColors = custom
+            }
+        }
+
+        // 2. Formatos numéricos personalizados (`<numFmts>`)
+        var customNumFmtCodes: [Int: String] = [:]
+        if let numFmtsEl = OOXMLArchiveUtility.firstChild(of: root, localName: "numFmts") {
+            for nf in OOXMLArchiveUtility.childElements(of: numFmtsEl, localName: "numFmt") {
+                if let idStr = OOXMLArchiveUtility.attributeValue(of: nf, localName: "numFmtId"),
+                   let id = Int(idStr),
+                   let code = OOXMLArchiveUtility.attributeValue(of: nf, localName: "formatCode") {
+                    customNumFmtCodes[id] = code
+                }
+            }
+        }
+
+        // 3. Fuentes (`<fonts>`) con soporte completo para `rgb`, `theme`+`tint` e `indexed`
         var fonts: [FontStyleInfo] = []
         if let fontsEl = OOXMLArchiveUtility.firstChild(of: root, localName: "fonts") {
             for f in OOXMLArchiveUtility.childElements(of: fontsEl, localName: "font") {
                 var info = FontStyleInfo()
-                info.isBold = OOXMLArchiveUtility.firstChild(of: f, localName: "b") != nil
-                info.isItalic = OOXMLArchiveUtility.firstChild(of: f, localName: "i") != nil
-                if let colorEl = OOXMLArchiveUtility.firstChild(of: f, localName: "color"),
-                   let rgb = OOXMLArchiveUtility.attributeValue(of: colorEl, localName: "rgb") {
-                    info.colorHex = rgb
+                info.isBold = isTruthyStyleTag(OOXMLArchiveUtility.firstChild(of: f, localName: "b"))
+                info.isItalic = isTruthyStyleTag(OOXMLArchiveUtility.firstChild(of: f, localName: "i"))
+                info.isUnderline = isTruthyStyleTag(OOXMLArchiveUtility.firstChild(of: f, localName: "u"))
+                info.colorHex = resolveOOXMLColor(
+                    OOXMLArchiveUtility.firstChild(of: f, localName: "color"),
+                    themeColors: themeColors,
+                    indexedColors: indexedColors
+                )
+                if let nameEl = OOXMLArchiveUtility.firstChild(of: f, localName: "name"),
+                   let nameVal = OOXMLArchiveUtility.attributeValue(of: nameEl, localName: "val"),
+                   !nameVal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    info.fontFamily = nameVal
+                }
+                if let szEl = OOXMLArchiveUtility.firstChild(of: f, localName: "sz"),
+                   let szStr = OOXMLArchiveUtility.attributeValue(of: szEl, localName: "val"),
+                   let szVal = Double(szStr), szVal > 0 {
+                    info.fontSize = szVal
                 }
                 fonts.append(info)
             }
         }
 
+        let defaultFont = fonts.first
+
+        // 4. Rellenos (`<fills>`) con soporte completo para `rgb`, `theme`+`tint` e `indexed`
         var fills: [String?] = []
         if let fillsEl = OOXMLArchiveUtility.firstChild(of: root, localName: "fills") {
             for fill in OOXMLArchiveUtility.childElements(of: fillsEl, localName: "fill") {
                 var hex: String? = nil
-                if let pattern = OOXMLArchiveUtility.firstChild(of: fill, localName: "patternFill"),
-                   OOXMLArchiveUtility.attributeValue(of: pattern, localName: "patternType") == "solid",
-                   let fg = OOXMLArchiveUtility.firstChild(of: pattern, localName: "fgColor"),
-                   let rgb = OOXMLArchiveUtility.attributeValue(of: fg, localName: "rgb"),
-                   rgb.uppercased() != "00000000" {
-                    hex = rgb
+                if let pattern = OOXMLArchiveUtility.firstChild(of: fill, localName: "patternFill") {
+                    let patternType = (OOXMLArchiveUtility.attributeValue(of: pattern, localName: "patternType") ?? "").lowercased()
+                    if patternType == "solid" {
+                        hex = resolveOOXMLColor(
+                            OOXMLArchiveUtility.firstChild(of: pattern, localName: "fgColor"),
+                            themeColors: themeColors,
+                            indexedColors: indexedColors
+                        ) ?? resolveOOXMLColor(
+                            OOXMLArchiveUtility.firstChild(of: pattern, localName: "bgColor"),
+                            themeColors: themeColors,
+                            indexedColors: indexedColors
+                        )
+                    }
                 }
                 fills.append(hex)
             }
         }
 
+        // 5. Bordes (`<borders>`)
+        var bordersHasVisibleLine: [Bool] = []
+        if let bordersEl = OOXMLArchiveUtility.firstChild(of: root, localName: "borders") {
+            for border in OOXMLArchiveUtility.childElements(of: bordersEl, localName: "border") {
+                var visible = false
+                for side in ["left", "right", "top", "bottom"] {
+                    if let sideEl = OOXMLArchiveUtility.firstChild(of: border, localName: side),
+                       let styleAttr = OOXMLArchiveUtility.attributeValue(of: sideEl, localName: "style"),
+                       !styleAttr.isEmpty, styleAttr.lowercased() != "none" {
+                        visible = true
+                        break
+                    }
+                }
+                bordersHasVisibleLine.append(visible)
+            }
+        }
+
+        // 6. Cell XFs (`<cellXfs>`)
         var styleMap: [Int: SpreadsheetCellStyle] = [:]
+        var xfMetaMap: [Int: OriginalXFMetadata] = [:]
         if let xfsEl = OOXMLArchiveUtility.firstChild(of: root, localName: "cellXfs") {
             let xfs = OOXMLArchiveUtility.childElements(of: xfsEl, localName: "xf")
             for (idx, xf) in xfs.enumerated() {
                 var style = SpreadsheetCellStyle()
-                if let fontIdStr = OOXMLArchiveUtility.attributeValue(of: xf, localName: "fontId"),
-                   let fontId = Int(fontIdStr), fontId >= 0, fontId < fonts.count {
-                    style.isBold = fonts[fontId].isBold
-                    style.isItalic = fonts[fontId].isItalic
-                    style.textColorHex = fonts[fontId].colorHex
-                }
-                if let fillIdStr = OOXMLArchiveUtility.attributeValue(of: xf, localName: "fillId"),
-                   let fillId = Int(fillIdStr), fillId >= 0, fillId < fills.count {
-                    style.fillColorHex = fills[fillId]
-                }
-                if let alignEl = OOXMLArchiveUtility.firstChild(of: xf, localName: "alignment"),
-                   let horiz = OOXMLArchiveUtility.attributeValue(of: alignEl, localName: "horizontal") {
-                    switch horiz.lowercased() {
-                    case "center": style.alignment = .center
-                    case "right": style.alignment = .trailing
-                    default: style.alignment = .leading
+                let fontId = OOXMLArchiveUtility.attributeValue(of: xf, localName: "fontId").flatMap(Int.init) ?? 0
+                let fillId = OOXMLArchiveUtility.attributeValue(of: xf, localName: "fillId").flatMap(Int.init) ?? 0
+                let borderId = OOXMLArchiveUtility.attributeValue(of: xf, localName: "borderId").flatMap(Int.init) ?? 0
+                let numFmtId = OOXMLArchiveUtility.attributeValue(of: xf, localName: "numFmtId").flatMap(Int.init) ?? 0
+
+                if fontId >= 0, fontId < fonts.count {
+                    let f = fonts[fontId]
+                    style.isBold = f.isBold
+                    style.isItalic = f.isItalic
+                    style.isUnderline = f.isUnderline
+                    // Evitar marcar negro puro de fuente por defecto como color forzado salvo si es otro color
+                    if let col = f.colorHex, !(fontId == 0 && col == "000000") {
+                        style.textColorHex = col
+                    }
+                    if fontId > 0 {
+                        if let fam = f.fontFamily, fam != defaultFont?.fontFamily {
+                            style.fontFamily = fam
+                        }
+                        if let sz = f.fontSize, sz != defaultFont?.fontSize {
+                            style.fontSize = sz
+                        }
                     }
                 }
+                if fillId >= 0, fillId < fills.count {
+                    style.fillColorHex = fills[fillId]
+                }
+                if borderId > 0, borderId < bordersHasVisibleLine.count {
+                    style.hasBorders = bordersHasVisibleLine[borderId]
+                }
+
+                var isWrapped = false
+                if let alignEl = OOXMLArchiveUtility.firstChild(of: xf, localName: "alignment") {
+                    if let horiz = OOXMLArchiveUtility.attributeValue(of: alignEl, localName: "horizontal") {
+                        switch horiz.lowercased() {
+                        case "center", "centercontinuous": style.alignment = .center
+                        case "right": style.alignment = .trailing
+                        default: style.alignment = .leading
+                        }
+                    }
+                    if let wrapAttr = OOXMLArchiveUtility.attributeValue(of: alignEl, localName: "wrapText")?.lowercased(),
+                       wrapAttr == "1" || wrapAttr == "true" {
+                        isWrapped = true
+                        style.wrapText = true
+                    }
+                }
+
+                if let mappedFmt = SpreadsheetNumberFormat.fromOOXMLNumFmtId(numFmtId) {
+                    style.numberFormat = mappedFmt
+                } else if let customCode = customNumFmtCodes[numFmtId],
+                          let parsedFmt = SpreadsheetNumberFormat.fromOOXMLFormatCode(customCode) {
+                    style.numberFormat = parsedFmt
+                }
+
+                xfMetaMap[idx] = OriginalXFMetadata(
+                    numFmtId: numFmtId,
+                    borderId: borderId,
+                    fontId: fontId,
+                    fillId: fillId,
+                    wrapText: isWrapped
+                )
+
                 if !style.isDefault {
                     styleMap[idx] = style
                 }
             }
         }
 
-        return styleMap
+        return (styleMap, xfMetaMap)
+    }
+
+    private static func parseCellStyles(in rootDir: URL, themeColors: [String]) -> [Int: SpreadsheetCellStyle] {
+        let stylesURL = rootDir.appendingPathComponent("xl/styles.xml")
+        guard let doc = try? XMLDocument(contentsOf: stylesURL, options: []) else {
+            return [:]
+        }
+        return parseCellStylesAndMetadata(from: doc, themeColors: themeColors).styles
     }
 
     private static func parseWorksheet(
         at url: URL,
         sheetName: String,
         sharedStrings: [String],
-        cellStyleMap: [Int: SpreadsheetCellStyle]
+        cellStyleMap: [Int: SpreadsheetCellStyle],
+        use1904DateSystem: Bool
     ) -> SpreadsheetTableData {
         guard let doc = try? XMLDocument(contentsOf: url, options: []),
               let root = doc.rootElement(),
@@ -478,14 +805,36 @@ public enum XLSXDocumentEngine {
             return SpreadsheetTableData(sheetName: sheetName, rows: [[""]])
         }
 
+        // 1. Anchos de columna originales (`<cols><col min="..." max="..." width="..."/>`)
+        var columnWidths: [Int: Double] = [:]
+        if let colsEl = OOXMLArchiveUtility.firstChild(of: root, localName: "cols") {
+            for colEl in OOXMLArchiveUtility.childElements(of: colsEl, localName: "col") {
+                guard let minStr = OOXMLArchiveUtility.attributeValue(of: colEl, localName: "min"),
+                      let maxStr = OOXMLArchiveUtility.attributeValue(of: colEl, localName: "max"),
+                      let widthStr = OOXMLArchiveUtility.attributeValue(of: colEl, localName: "width"),
+                      let minCol = Int(minStr), let maxCol = Int(maxStr),
+                      let excelWidth = Double(widthStr), excelWidth > 0 else { continue }
+                let clampedMin = max(1, minCol)
+                let clampedMax = min(256, maxCol)
+                guard clampedMin <= clampedMax else { continue }
+                let pts = max(48.0, min(600.0, excelWidth * 7.2 + 12.0))
+                for c in clampedMin...clampedMax {
+                    columnWidths[c - 1] = pts
+                }
+            }
+        }
+
         var cellsByCoord: [SpreadsheetCellCoord: String] = [:]
         var formulas: [SpreadsheetCellCoord: String] = [:]
         var styles: [SpreadsheetCellCoord: SpreadsheetCellStyle] = [:]
+        var originalStyleIndices: [SpreadsheetCellCoord: Int] = [:]
+        var originalStylesSnapshot: [SpreadsheetCellCoord: SpreadsheetCellStyle] = [:]
+        var originalRawValues: [SpreadsheetCellCoord: String] = [:]
+        var rowHeights: [Int: Double] = [:]
         var maxRow = 0
         var maxCol = 0
 
         let rowEls = OOXMLArchiveUtility.childElements(of: sheetData, localName: "row")
-        // Límite seguro para hojas con 1 millón de filas fantasma vacías
         let maxParsedRows = 15_000
 
         for (seqRowIdx, rowEl) in rowEls.enumerated() {
@@ -493,6 +842,12 @@ public enum XLSXDocumentEngine {
             let explicitRowNum = OOXMLArchiveUtility.attributeValue(of: rowEl, localName: "r").flatMap(Int.init)
             let rowIdx = max(0, (explicitRowNum ?? (seqRowIdx + 1)) - 1)
             if rowIdx >= maxParsedRows { continue }
+
+            // Altura de fila original (`<row ht="..."/>`)
+            if let htStr = OOXMLArchiveUtility.attributeValue(of: rowEl, localName: "ht"),
+               let htVal = Double(htStr), htVal > 0 {
+                rowHeights[rowIdx] = max(18.0, min(240.0, htVal * 1.35))
+            }
 
             let cellEls = OOXMLArchiveUtility.childElements(of: rowEl, localName: "c")
             for (seqColIdx, cEl) in cellEls.enumerated() {
@@ -503,12 +858,21 @@ public enum XLSXDocumentEngine {
                 let typeAttr = OOXMLArchiveUtility.attributeValue(of: cEl, localName: "t") ?? ""
                 let styleAttr = OOXMLArchiveUtility.attributeValue(of: cEl, localName: "s").flatMap(Int.init)
 
+                if let styleIdx = styleAttr {
+                    originalStyleIndices[coord] = styleIdx
+                    if let style = cellStyleMap[styleIdx] {
+                        styles[coord] = style
+                        originalStylesSnapshot[coord] = style
+                    }
+                }
+
                 if let fEl = OOXMLArchiveUtility.firstChild(of: cEl, localName: "f"),
                    let formulaBody = fEl.stringValue, !formulaBody.isEmpty {
                     formulas[coord] = formulaBody.hasPrefix("=") ? formulaBody : "=\(formulaBody)"
                 }
 
                 var valueText = ""
+                var isNumericCell = false
                 if typeAttr == "s" {
                     if let vStr = OOXMLArchiveUtility.firstChild(of: cEl, localName: "v")?.stringValue,
                        let idx = Int(vStr), idx >= 0, idx < sharedStrings.count {
@@ -526,8 +890,21 @@ public enum XLSXDocumentEngine {
                 } else if typeAttr == "b" {
                     let vStr = OOXMLArchiveUtility.firstChild(of: cEl, localName: "v")?.stringValue ?? "0"
                     valueText = (vStr == "1") ? "TRUE" : "FALSE"
+                } else if typeAttr == "str" || typeAttr == "e" {
+                    valueText = OOXMLArchiveUtility.firstChild(of: cEl, localName: "v")?.stringValue ?? ""
                 } else {
                     valueText = OOXMLArchiveUtility.firstChild(of: cEl, localName: "v")?.stringValue ?? ""
+                    isNumericCell = !valueText.isEmpty
+                }
+
+                // Formatear fechas seriales de Excel (ej. `46213` -> `2026-07-10`) preservando el serial original para round-trip
+                if isNumericCell,
+                   formulas[coord] == nil,
+                   styles[coord]?.numberFormat == .date,
+                   let serial = Double(valueText),
+                   let formattedDate = SpreadsheetNumberFormat.dateString(fromExcelSerial: serial, use1904DateSystem: use1904DateSystem) {
+                    originalRawValues[coord] = valueText
+                    valueText = formattedDate
                 }
 
                 if valueText.isEmpty, let formula = formulas[coord] {
@@ -538,10 +915,10 @@ public enum XLSXDocumentEngine {
                     cellsByCoord[coord] = valueText
                     maxRow = max(maxRow, coord.row)
                     maxCol = max(maxCol, coord.col)
-                }
-
-                if let styleIdx = styleAttr, let style = cellStyleMap[styleIdx] {
-                    styles[coord] = style
+                } else if let st = styles[coord], st.fillColorHex != nil, coord.row < 500, coord.col < 100 {
+                    // Preservar bandas de color / celdas vacías con relleno dentro de rangos razonables
+                    maxRow = max(maxRow, coord.row)
+                    maxCol = max(maxCol, coord.col)
                 }
             }
         }
@@ -557,7 +934,13 @@ public enum XLSXDocumentEngine {
             sheetName: sheetName,
             rows: matrix,
             formulas: formulas,
-            styles: styles
+            styles: styles,
+            columnWidths: columnWidths,
+            rowHeights: rowHeights,
+            originalStyleIndices: originalStyleIndices,
+            originalStylesSnapshot: originalStylesSnapshot,
+            originalRawValues: originalRawValues,
+            use1904DateSystem: use1904DateSystem
         )
     }
 
@@ -579,26 +962,89 @@ public enum XLSXDocumentEngine {
         return SpreadsheetCellCoord(row: rowOneBased - 1, col: col)
     }
 
-    // MARK: - Re-escritura Segura de Hoja XML al Guardar (.xlsx)
+    private static func serializeCellXML(
+        ref: String,
+        value: String,
+        formula: String?,
+        style: SpreadsheetCellStyle?,
+        styleFragment: String,
+        originalRawValue: String?,
+        use1904DateSystem: Bool
+    ) -> String {
+        if let formula, !formula.isEmpty {
+            let cleanFormula = formula.hasPrefix("=") ? String(formula.dropFirst()) : formula
+            let escapedFormula = OOXMLArchiveUtility.xmlEscape(cleanFormula)
+            if let numVal = Double(value), numVal.isFinite {
+                return "<c r=\"\(ref)\"\(styleFragment)><f>\(escapedFormula)</f><v>\(value)</v></c>"
+            } else {
+                return "<c r=\"\(ref)\"\(styleFragment)><f>\(escapedFormula)</f></c>"
+            }
+        }
+        if value.isEmpty {
+            return "<c r=\"\(ref)\"\(styleFragment)/>"
+        }
+        // Round-trip de fechas seriales de Excel
+        if style?.numberFormat == .date {
+            if let origRaw = originalRawValue,
+               let origNum = Double(origRaw),
+               SpreadsheetNumberFormat.dateString(fromExcelSerial: origNum, use1904DateSystem: use1904DateSystem) == value {
+                return "<c r=\"\(ref)\"\(styleFragment)><v>\(origRaw)</v></c>"
+            }
+            if let serial = SpreadsheetNumberFormat.excelSerial(fromDateString: value, use1904DateSystem: use1904DateSystem) {
+                let serialText = (serial.rounded() == serial) ? String(Int(serial.rounded())) : String(serial)
+                return "<c r=\"\(ref)\"\(styleFragment)><v>\(serialText)</v></c>"
+            }
+        }
+        if value == "TRUE" || value == "FALSE" {
+            return "<c r=\"\(ref)\"\(styleFragment) t=\"b\"><v>\(value == "TRUE" ? "1" : "0")</v></c>"
+        }
+        let trimmed = value.trimmingCharacters(in: .whitespaces)
+        if let numVal = Double(trimmed),
+           numVal.isFinite,
+           !trimmed.hasPrefix("0") || trimmed == "0" || trimmed.hasPrefix("0.") || trimmed.hasPrefix("-0.") {
+            return "<c r=\"\(ref)\"\(styleFragment)><v>\(trimmed)</v></c>"
+        }
+        let escaped = OOXMLArchiveUtility.xmlEscape(value)
+        return "<c r=\"\(ref)\"\(styleFragment) t=\"inlineStr\"><is><t xml:space=\"preserve\">\(escaped)</t></is></c>"
+    }
 
-    private static func rewriteWorksheetXML(at sheetURL: URL, with table: SpreadsheetTableData) throws {
+    // MARK: - Re-escritura Segura y No Destructiva de Hoja XML al Guardar (.xlsx)
+
+    private static func rewriteWorksheetXML(
+        at sheetURL: URL,
+        with table: SpreadsheetTableData,
+        styleRegistry: XLSXStyleRegistry
+    ) throws {
         let doc = try XMLDocument(contentsOf: sheetURL, options: [.nodePreserveAll])
         guard let root = doc.rootElement() else { return }
 
-        // Preservar mapa de atributos `s="..."` (estilo original de cada celda) antes de regenerar `<sheetData>`
-        var existingStyleAttrByRef: [String: String] = [:]
+        // Preservar mapa de atributos `s="..."` y atributos `<row>` originales (como `ht`, `customHeight`)
+        var existingStyleIndexByRef: [String: Int] = [:]
+        var existingRowAttrsByNum: [Int: String] = [:]
         if let oldSheetData = OOXMLArchiveUtility.firstChild(of: root, localName: "sheetData") {
             for rowEl in OOXMLArchiveUtility.childElements(of: oldSheetData, localName: "row") {
+                if let rStr = OOXMLArchiveUtility.attributeValue(of: rowEl, localName: "r"),
+                   let rNum = Int(rStr) {
+                    var extraAttrs = ""
+                    for attr in rowEl.attributes ?? [] {
+                        guard let name = attr.name, name != "r", let val = attr.stringValue else { continue }
+                        extraAttrs += " \(name)=\"\(OOXMLArchiveUtility.xmlEscape(val))\""
+                    }
+                    if !extraAttrs.isEmpty {
+                        existingRowAttrsByNum[rNum] = extraAttrs
+                    }
+                }
                 for cEl in OOXMLArchiveUtility.childElements(of: rowEl, localName: "c") {
                     if let ref = OOXMLArchiveUtility.attributeValue(of: cEl, localName: "r"),
-                       let s = OOXMLArchiveUtility.attributeValue(of: cEl, localName: "s") {
-                        existingStyleAttrByRef[ref] = s
+                       let sStr = OOXMLArchiveUtility.attributeValue(of: cEl, localName: "s"),
+                       let sIdx = Int(sStr) {
+                        existingStyleIndexByRef[ref] = sIdx
                     }
                 }
             }
         }
 
-        // Construir nuevo `<sheetData>` limpio con inlineStr / numérico / fórmulas
+        // Construir nuevo `<sheetData>` preservando XFs intactos y anexando solo estilos modificados en `xl/styles.xml`
         var xmlRows = "<sheetData>"
         for (rIdx, row) in table.rows.enumerated() {
             var cellsXML = ""
@@ -606,32 +1052,44 @@ public enum XLSXDocumentEngine {
             for (cIdx, val) in row.enumerated() {
                 let coord = SpreadsheetCellCoord(row: rIdx, col: cIdx)
                 let formula = table.formulas[coord]
-                if val.isEmpty && formula == nil { continue }
-
                 let ref = "\(SpreadsheetTableData.excelColumnName(for: cIdx))\(excelRow)"
-                let styleFragment = existingStyleAttrByRef[ref].map { " s=\"\($0)\"" } ?? ""
 
-                if let formula, !formula.isEmpty {
-                    let cleanFormula = formula.hasPrefix("=") ? String(formula.dropFirst()) : formula
-                    let escapedFormula = OOXMLArchiveUtility.xmlEscape(cleanFormula)
-                    if let numVal = Double(val), numVal.isFinite {
-                        cellsXML += "<c r=\"\(ref)\"\(styleFragment)><f>\(escapedFormula)</f><v>\(val)</v></c>"
+                let origIdx = table.originalStyleIndices[coord] ?? existingStyleIndexByRef[ref]
+                let cellStyle = table.styles[coord]
+
+                let resolvedStyleIdx: Int?
+                if let cellStyle, !cellStyle.isDefault {
+                    if let origIdx, table.originalStylesSnapshot[coord] == cellStyle {
+                        // Celda con estilo 100% intacto desde el archivo original: reutilizar exacto `s="origIdx"`
+                        resolvedStyleIdx = origIdx
                     } else {
-                        cellsXML += "<c r=\"\(ref)\"\(styleFragment)><f>\(escapedFormula)</f></c>"
+                        resolvedStyleIdx = styleRegistry.styleIndex(for: cellStyle, existingIndex: origIdx)
                     }
-                } else if val == "TRUE" || val == "FALSE" {
-                    cellsXML += "<c r=\"\(ref)\"\(styleFragment) t=\"b\"><v>\(val == "TRUE" ? "1" : "0")</v></c>"
-                } else if let numVal = Double(val.trimmingCharacters(in: .whitespaces)),
-                          numVal.isFinite,
-                          !val.hasPrefix("0") || val == "0" || val.hasPrefix("0.") {
-                    cellsXML += "<c r=\"\(ref)\"\(styleFragment)><v>\(val.trimmingCharacters(in: .whitespaces))</v></c>"
+                } else if let origIdx,
+                          table.originalStylesSnapshot[coord] == nil,
+                          styleRegistry.isUnmodeledOriginalStyle(index: origIdx) {
+                    // Estilo original puro no modelado ni borrado por el usuario (ej. formato especial)
+                    resolvedStyleIdx = origIdx
                 } else {
-                    let escaped = OOXMLArchiveUtility.xmlEscape(val)
-                    cellsXML += "<c r=\"\(ref)\"\(styleFragment) t=\"inlineStr\"><is><t xml:space=\"preserve\">\(escaped)</t></is></c>"
+                    resolvedStyleIdx = nil
                 }
+
+                if val.isEmpty && formula == nil && resolvedStyleIdx == nil { continue }
+
+                let styleFragment = resolvedStyleIdx.map { " s=\"\($0)\"" } ?? ""
+                cellsXML += serializeCellXML(
+                    ref: ref,
+                    value: val,
+                    formula: formula,
+                    style: cellStyle,
+                    styleFragment: styleFragment,
+                    originalRawValue: table.originalRawValues[coord],
+                    use1904DateSystem: table.use1904DateSystem
+                )
             }
             if !cellsXML.isEmpty {
-                xmlRows += "<row r=\"\(excelRow)\">\(cellsXML)</row>"
+                let rowExtra = existingRowAttrsByNum[excelRow] ?? ""
+                xmlRows += "<row r=\"\(excelRow)\"\(rowExtra)>\(cellsXML)</row>"
             }
         }
         xmlRows += "</sheetData>"
@@ -646,7 +1104,7 @@ public enum XLSXDocumentEngine {
             root.addChild(newSheetDataEl)
         }
 
-        // Actualizar `<dimension ref="A1:..."/>` si existe
+        // Actualizar `<dimension ref="A1:..."/>` si existe (sin tocar `<cols>`, `<mergeCells>`, `<autoFilter>`, etc.)
         if let dimEl = OOXMLArchiveUtility.firstChild(of: root, localName: "dimension") {
             let lastCol = SpreadsheetTableData.excelColumnName(for: max(0, table.columnCount - 1))
             let lastRow = max(1, table.rows.count)
@@ -658,5 +1116,375 @@ public enum XLSXDocumentEngine {
 
         let xmlData = doc.xmlData(options: [.nodePreserveAll])
         try xmlData.write(to: sheetURL, options: .atomic)
+    }
+
+    // MARK: - Registro y Persistencia No Destructiva de Estilos (`xl/styles.xml`)
+
+    private final class XLSXStyleRegistry {
+        private struct FontKey: Hashable {
+            let isBold: Bool
+            let isItalic: Bool
+            let isUnderline: Bool
+            let colorHex: String?
+            let fontFamily: String?
+            let fontSizeTenths: Int?
+        }
+
+        private struct XFKey: Hashable {
+            let style: SpreadsheetCellStyle
+            let inheritedBorderId: Int
+            let inheritedNumFmtId: Int
+        }
+
+        private let doc: XMLDocument
+        private let root: XMLElement
+        private let fontsEl: XMLElement
+        private let fillsEl: XMLElement
+        private let cellXfsEl: XMLElement
+
+        private var fontCount: Int
+        private var fillCount: Int
+        private var xfCount: Int
+
+        private let defaultFontFamily: String
+        private let defaultFontSize: Double
+
+        private let originalStylesByIndex: [Int: SpreadsheetCellStyle]
+        private let originalXFMetaByIndex: [Int: OriginalXFMetadata]
+        private var fontIndexByKey: [FontKey: Int] = [:]
+        private var fillIndexByHex: [String: Int] = [:]
+        private var xfIndexByKey: [XFKey: Int] = [:]
+        private var didMutate: Bool = false
+        private let existedOnDisk: Bool
+
+        private init(
+            doc: XMLDocument,
+            root: XMLElement,
+            fontsEl: XMLElement,
+            fillsEl: XMLElement,
+            cellXfsEl: XMLElement,
+            originalStylesByIndex: [Int: SpreadsheetCellStyle],
+            originalXFMetaByIndex: [Int: OriginalXFMetadata],
+            existedOnDisk: Bool
+        ) {
+            self.doc = doc
+            self.root = root
+            self.fontsEl = fontsEl
+            self.fillsEl = fillsEl
+            self.cellXfsEl = cellXfsEl
+            self.originalStylesByIndex = originalStylesByIndex
+            self.originalXFMetaByIndex = originalXFMetaByIndex
+            self.existedOnDisk = existedOnDisk
+
+            let fontChildren = OOXMLArchiveUtility.childElements(of: fontsEl, localName: "font")
+            self.fontCount = fontChildren.count
+            if let firstFont = fontChildren.first {
+                self.defaultFontFamily = OOXMLArchiveUtility.firstChild(of: firstFont, localName: "name")
+                    .flatMap { OOXMLArchiveUtility.attributeValue(of: $0, localName: "val") } ?? "Calibri"
+                self.defaultFontSize = OOXMLArchiveUtility.firstChild(of: firstFont, localName: "sz")
+                    .flatMap { OOXMLArchiveUtility.attributeValue(of: $0, localName: "val") }
+                    .flatMap(Double.init) ?? 11.0
+            } else {
+                self.defaultFontFamily = "Calibri"
+                self.defaultFontSize = 11.0
+            }
+
+            self.fillCount = OOXMLArchiveUtility.childElements(of: fillsEl, localName: "fill").count
+            self.xfCount = OOXMLArchiveUtility.childElements(of: cellXfsEl, localName: "xf").count
+        }
+
+        static func createEmpty() -> XLSXStyleRegistry {
+            let xml = """
+            <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+            <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+              <fonts count="1">
+                <font><sz val="11"/><name val="Calibri"/></font>
+              </fonts>
+              <fills count="2">
+                <fill><patternFill patternType="none"/></fill>
+                <fill><patternFill patternType="gray125"/></fill>
+              </fills>
+              <borders count="1">
+                <border><left/><right/><top/><bottom/><diagonal/></border>
+              </borders>
+              <cellStyleXfs count="1">
+                <xf numFmtId="0" fontId="0" fillId="0" borderId="0"/>
+              </cellStyleXfs>
+              <cellXfs count="1">
+                <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
+              </cellXfs>
+            </styleSheet>
+            """
+            let doc = (try? XMLDocument(xmlString: xml, options: [.nodePreserveAll])) ?? XMLDocument()
+            return buildRegistry(from: doc, themeColors: XLSXDocumentEngine.defaultOfficeThemeColors, existedOnDisk: false)
+        }
+
+        static func load(from rootDir: URL) -> XLSXStyleRegistry {
+            let themeColors = XLSXDocumentEngine.parseThemeColors(in: rootDir)
+            let stylesURL = rootDir.appendingPathComponent("xl/styles.xml")
+            if let doc = try? XMLDocument(contentsOf: stylesURL, options: [.nodePreserveAll]),
+               doc.rootElement() != nil {
+                return buildRegistry(from: doc, themeColors: themeColors, existedOnDisk: true)
+            }
+            return createEmpty()
+        }
+
+        private static func buildRegistry(
+            from doc: XMLDocument,
+            themeColors: [String],
+            existedOnDisk: Bool
+        ) -> XLSXStyleRegistry {
+            let root: XMLElement
+            if let existingRoot = doc.rootElement() {
+                root = existingRoot
+            } else {
+                root = XMLElement(name: "styleSheet")
+                if let ns = XMLNode.namespace(withName: "", stringValue: "http://schemas.openxmlformats.org/spreadsheetml/2006/main") as? XMLNode {
+                    root.addNamespace(ns)
+                }
+                doc.setRootElement(root)
+            }
+
+            let parsed = XLSXDocumentEngine.parseCellStylesAndMetadata(from: doc, themeColors: themeColors)
+
+            let fontsEl = ensureChild(in: root, name: "fonts", defaultXML: "<fonts count=\"1\"><font><sz val=\"11\"/><name val=\"Calibri\"/></font></fonts>")
+            let fillsEl = ensureChild(in: root, name: "fills", defaultXML: "<fills count=\"2\"><fill><patternFill patternType=\"none\"/></fill><fill><patternFill patternType=\"gray125\"/></fill></fills>")
+            _ = ensureChild(in: root, name: "borders", defaultXML: "<borders count=\"1\"><border><left/><right/><top/><bottom/><diagonal/></border></borders>")
+            _ = ensureChild(in: root, name: "cellStyleXfs", defaultXML: "<cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs>")
+            let cellXfsEl = ensureChild(in: root, name: "cellXfs", defaultXML: "<cellXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/></cellXfs>")
+
+            return XLSXStyleRegistry(
+                doc: doc,
+                root: root,
+                fontsEl: fontsEl,
+                fillsEl: fillsEl,
+                cellXfsEl: cellXfsEl,
+                originalStylesByIndex: parsed.styles,
+                originalXFMetaByIndex: parsed.xfMeta,
+                existedOnDisk: existedOnDisk
+            )
+        }
+
+        private static func ensureChild(in root: XMLElement, name: String, defaultXML: String) -> XMLElement {
+            if let existing = OOXMLArchiveUtility.firstChild(of: root, localName: name) {
+                return existing
+            }
+            if let parsed = try? XMLDocument(xmlString: defaultXML, options: []),
+               let el = parsed.rootElement()?.copy() as? XMLElement {
+                root.addChild(el)
+                return el
+            }
+            let fallback = XMLElement(name: name)
+            root.addChild(fallback)
+            return fallback
+        }
+
+        /// Devuelve `true` si el índice `s` original de la hoja representaba un estilo no modelado por `SpreadsheetCellStyle`.
+        func isUnmodeledOriginalStyle(index: Int) -> Bool {
+            index > 0 && originalStylesByIndex[index] == nil
+        }
+
+        func styleIndex(for rawStyle: SpreadsheetCellStyle, existingIndex: Int?) -> Int? {
+            var style = rawStyle
+            style.textColorHex = XLSXDocumentEngine.normalizeHexRGB(style.textColorHex)
+            style.fillColorHex = XLSXDocumentEngine.normalizeHexRGB(style.fillColorHex)
+            if style.numberFormat == .general {
+                style.numberFormat = nil
+            }
+            guard !style.isDefault else { return nil }
+
+            // Si la celda conservó exactamente su estilo original, reutilizamos su índice XF sin duplicar nodos
+            if let existingIndex, originalStylesByIndex[existingIndex] == style {
+                return existingIndex
+            }
+
+            // Heredar `borderId` y `numFmtId` del XF original si el usuario modificó otra propiedad (ej. negrita/color)
+            let origMeta = existingIndex.flatMap { originalXFMetaByIndex[$0] }
+            let inheritedBorderId = origMeta?.borderId ?? 0
+            let resolvedNumFmtId: Int = {
+                if let explicitFmt = style.numberFormat {
+                    if let origStyle = existingIndex.flatMap({ originalStylesByIndex[$0] }),
+                       origStyle.numberFormat == explicitFmt,
+                       let origNumFmt = origMeta?.numFmtId, origNumFmt != 0 {
+                        return origNumFmt
+                    }
+                    return explicitFmt.ooxmlNumFmtId
+                }
+                return 0
+            }()
+
+            let key = XFKey(style: style, inheritedBorderId: inheritedBorderId, inheritedNumFmtId: resolvedNumFmtId)
+            if let cached = xfIndexByKey[key] {
+                return cached
+            }
+
+            let fontId = resolveFontId(for: style)
+            let fillId = resolveFillId(for: style)
+            let hasAlignment = (style.alignment != .leading) || style.wrapText
+
+            var attrs = "numFmtId=\"\(resolvedNumFmtId)\" fontId=\"\(fontId)\" fillId=\"\(fillId)\" borderId=\"\(inheritedBorderId)\" xfId=\"0\""
+            if resolvedNumFmtId != 0 { attrs += " applyNumberFormat=\"1\"" }
+            if fontId != 0 { attrs += " applyFont=\"1\"" }
+            if fillId != 0 { attrs += " applyFill=\"1\"" }
+            if inheritedBorderId != 0 { attrs += " applyBorder=\"1\"" }
+            if hasAlignment { attrs += " applyAlignment=\"1\"" }
+
+            let xfXML: String
+            if hasAlignment {
+                var alignAttrs = ""
+                if style.alignment != .leading {
+                    let horiz = (style.alignment == .center) ? "center" : "right"
+                    alignAttrs += " horizontal=\"\(horiz)\""
+                }
+                if style.wrapText {
+                    alignAttrs += " wrapText=\"1\""
+                }
+                xfXML = "<xf \(attrs)><alignment\(alignAttrs)/></xf>"
+            } else {
+                xfXML = "<xf \(attrs)/>"
+            }
+
+            if let parsed = try? XMLDocument(xmlString: xfXML, options: []),
+               let xfEl = parsed.rootElement()?.copy() as? XMLElement {
+                let newIndex = xfCount
+                cellXfsEl.addChild(xfEl)
+                xfCount += 1
+                setCountAttribute(on: cellXfsEl, count: xfCount)
+                xfIndexByKey[key] = newIndex
+                didMutate = true
+                return newIndex
+            }
+            return nil
+        }
+
+        private func resolveFontId(for style: SpreadsheetCellStyle) -> Int {
+            let needsCustomFont = style.isBold
+                || style.isItalic
+                || style.isUnderline
+                || style.textColorHex != nil
+                || style.fontFamily != nil
+                || style.fontSize != nil
+            guard needsCustomFont else { return 0 }
+
+            let key = FontKey(
+                isBold: style.isBold,
+                isItalic: style.isItalic,
+                isUnderline: style.isUnderline,
+                colorHex: style.textColorHex,
+                fontFamily: style.fontFamily,
+                fontSizeTenths: style.fontSize.map { Int(($0 * 10).rounded()) }
+            )
+            if let existing = fontIndexByKey[key] {
+                return existing
+            }
+
+            var inner = ""
+            if style.isBold { inner += "<b/>" }
+            if style.isItalic { inner += "<i/>" }
+            if style.isUnderline { inner += "<u/>" }
+            let sz = style.fontSize ?? defaultFontSize
+            let szStr = (sz.rounded() == sz) ? String(Int(sz)) : String(format: "%.1f", sz)
+            inner += "<sz val=\"\(szStr)\"/>"
+            if let hex = style.textColorHex {
+                inner += "<color rgb=\"FF\(hex)\"/>"
+            }
+            let fam = OOXMLArchiveUtility.xmlEscape(style.fontFamily ?? defaultFontFamily)
+            inner += "<name val=\"\(fam)\"/>"
+
+            let fontXML = "<font>\(inner)</font>"
+            if let parsed = try? XMLDocument(xmlString: fontXML, options: []),
+               let fontEl = parsed.rootElement()?.copy() as? XMLElement {
+                let newId = fontCount
+                fontsEl.addChild(fontEl)
+                fontCount += 1
+                setCountAttribute(on: fontsEl, count: fontCount)
+                fontIndexByKey[key] = newId
+                didMutate = true
+                return newId
+            }
+            return 0
+        }
+
+        private func resolveFillId(for style: SpreadsheetCellStyle) -> Int {
+            guard let hex = style.fillColorHex else { return 0 }
+            if let existing = fillIndexByHex[hex] {
+                return existing
+            }
+
+            let fillXML = "<fill><patternFill patternType=\"solid\"><fgColor rgb=\"FF\(hex)\"/><bgColor indexed=\"64\"/></patternFill></fill>"
+            if let parsed = try? XMLDocument(xmlString: fillXML, options: []),
+               let fillEl = parsed.rootElement()?.copy() as? XMLElement {
+                let newId = fillCount
+                fillsEl.addChild(fillEl)
+                fillCount += 1
+                setCountAttribute(on: fillsEl, count: fillCount)
+                fillIndexByHex[hex] = newId
+                didMutate = true
+                return newId
+            }
+            return 0
+        }
+
+        private func setCountAttribute(on element: XMLElement, count: Int) {
+            element.removeAttribute(forName: "count")
+            if let attr = XMLNode.attribute(withName: "count", stringValue: "\(count)") as? XMLNode {
+                element.addAttribute(attr)
+            }
+        }
+
+        func writeIfNeeded(to rootDir: URL) throws {
+            guard didMutate else { return }
+            try write(to: rootDir)
+            if !existedOnDisk {
+                ensureStylesReferences(in: rootDir)
+            }
+        }
+
+        func write(to rootDir: URL) throws {
+            let stylesURL = rootDir.appendingPathComponent("xl/styles.xml")
+            try FileManager.default.createDirectory(at: stylesURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let data = doc.xmlData(options: [.nodePreserveAll])
+            try data.write(to: stylesURL, options: .atomic)
+        }
+
+        private func ensureStylesReferences(in rootDir: URL) {
+            let contentTypesURL = rootDir.appendingPathComponent("[Content_Types].xml")
+            if let ctDoc = try? XMLDocument(contentsOf: contentTypesURL, options: [.nodePreserveAll]),
+               let ctRoot = ctDoc.rootElement() {
+                let hasStylesOverride = OOXMLArchiveUtility.childElements(of: ctRoot, localName: "Override")
+                    .contains { OOXMLArchiveUtility.attributeValue(of: $0, localName: "PartName") == "/xl/styles.xml" }
+                if !hasStylesOverride,
+                   let parsed = try? XMLDocument(
+                    xmlString: "<Override PartName=\"/xl/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml\"/>",
+                    options: []
+                   ),
+                   let overrideEl = parsed.rootElement()?.copy() as? XMLElement {
+                    ctRoot.addChild(overrideEl)
+                    try? ctDoc.xmlData(options: [.nodePreserveAll]).write(to: contentTypesURL, options: .atomic)
+                }
+            }
+
+            let relsURL = rootDir.appendingPathComponent("xl/_rels/workbook.xml.rels")
+            if let relsDoc = try? XMLDocument(contentsOf: relsURL, options: [.nodePreserveAll]),
+               let relsRoot = relsDoc.rootElement() {
+                let rels = OOXMLArchiveUtility.childElements(of: relsRoot, localName: "Relationship")
+                let hasStylesRel = rels.contains {
+                    (OOXMLArchiveUtility.attributeValue(of: $0, localName: "Type") ?? "").hasSuffix("/styles")
+                }
+                if !hasStylesRel {
+                    let usedIds = Set(rels.compactMap { OOXMLArchiveUtility.attributeValue(of: $0, localName: "Id") })
+                    var nextNum = rels.count + 1
+                    while usedIds.contains("rId\(nextNum)") { nextNum += 1 }
+                    if let parsed = try? XMLDocument(
+                        xmlString: "<Relationship Id=\"rId\(nextNum)\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/>",
+                        options: []
+                    ),
+                       let relEl = parsed.rootElement()?.copy() as? XMLElement {
+                        relsRoot.addChild(relEl)
+                        try? relsDoc.xmlData(options: [.nodePreserveAll]).write(to: relsURL, options: .atomic)
+                    }
+                }
+            }
+        }
     }
 }

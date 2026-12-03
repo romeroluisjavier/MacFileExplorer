@@ -5,7 +5,7 @@ Un explorador de archivos nativo, ágil y moderno para macOS, inspirado en la pr
 ![macOS 14+](https://img.shields.io/badge/macOS-14.0%2B-blue?logo=apple)
 ![Swift 6](https://img.shields.io/badge/Swift-6.0-orange?logo=swift)
 ![Architecture](https://img.shields.io/badge/Architecture-Universal%20(Apple%20Silicon%20%2B%20Intel)-brightgreen)
-![Release](https://img.shields.io/badge/Release-v3.0.1-blueviolet)
+![Release](https://img.shields.io/badge/Release-v3.0.2-blueviolet)
 [![Downloads](https://img.shields.io/github/downloads/romeroluisjavier/MacFileExplorer/total?label=Downloads&color=0071E3)](https://github.com/romeroluisjavier/MacFileExplorer/releases)
 [![Support me on Ko-fi](https://img.shields.io/badge/Ko--fi-Support%20me%20(Optional%20Tip)-F57373?logo=ko-fi&logoColor=white)](https://ko-fi.com/luisjavierromero)
 
@@ -36,12 +36,12 @@ Un explorador de archivos nativo, ágil y moderno para macOS, inspirado en la pr
 
 ---
 
-## ✨ Novedades recientes (v3.0.1)
+## ✨ Novedades recientes (v3.0.2)
 
-- 🔋 **Estabilidad al despertar tras quedarse sin batería y mejores reportes de diagnóstico**: se corrigió un cierre inesperado poco frecuente al despertar la Mac de hibernación cuando macOS restauraba ventanas duplicadas en la Barra de tareas, y los reportes hacia GitHub ahora incluyen siempre fecha/hora exacta, contexto post-despertar y traza completa de errores fatales.
-- 🤫 **Tap silencioso sin acción y protección al mover la pantalla (v3.0.0)**: los gestos sin acción asignada no muestran avisos ni animaciones, los efectos de tapa exigen movimiento sostenido (`≥ 10°`) y bloquean falsos Taps mientras movés el monitor.
-- 🥁 **Menú «Tap», 7 animaciones transparentes en el Notch y efectos de tapa (v2.9.0)**: ejecutá 45+ acciones con 1, 2 o 3 golpes en el chasis, animaciones flotantes sin recuadro negro en el Notch, sonidos graciosos de puerta y bienvenida animada.
-- 📅 **Google Calendar, alertas de Meet estables, Ecualizador de 5 bandas y PDF interactivo**: agenda diaria/semanal en el Notch, volumen y EQ en vivo, bloqueo de Apple Music con 0% CPU y visor PDF editable (`Espacio`).
+- 🎨 **Cinta unificada estilo Microsoft Office y 20+ herramientas en los 8 previews**: PDF, Imágenes, Word (`.docx`), Excel (`.xlsx`), PowerPoint (`.pptx`), Markdown (`.md`), JSON y CSV ahora comparten exactamente la misma ubicación y color identificador para **Guardar (`⌘S`)**, **Guardar como… (`⇧⌘S`)**, **Copiar**, **Fuente**, **Tamaño (`A-`/`A+`)** y **Zoom (`50%–250%`)**, con hoja blanca nítida al editar Word, Excel, CSV y PowerPoint incluso en Modo Oscuro.
+- 📄 **Motor nativo `.docx` y fidelidad `.xlsx`**: Word conserva fuentes de tema, colores, márgenes reales de página, tablas con sombreado/bordes, imágenes, listas y enlaces TOC; Excel permite editar libremente filas/columnas vacías y preserva estilos, colores de tema, bordes y fechas reales.
+- 📅 **Google Calendar día a día en el «Notch»**: sincronización automática al cruzar medianoche o despertar de reposo, sin quedarse tildado en «Sincronizando…».
+- 🚪 **Sonido de puerta de la tapa modulado por ángulo**: el chirrido y la resonancia cambian en vivo según el ángulo exacto al abrir o cerrar la pantalla.
 
 ---
 
@@ -78,12 +78,12 @@ Un explorador de archivos nativo, ágil y moderno para macOS, inspirado en la pr
 
 ### 1. Descargar el instalador
 Descarga la versión más reciente en formato `.dmg` directamente desde GitHub Releases:
-- 👉 **[Descargar MacFileExplorer-3.0.1.dmg](https://github.com/romeroluisjavier/MacFileExplorer/releases/download/v3.0.1/MacFileExplorer-3.0.1.dmg)** *(también disponible en [GitHub Releases](https://github.com/romeroluisjavier/MacFileExplorer/releases) y en [`releases/README.md`](./releases/README.md))*
+- 👉 **[Descargar MacFileExplorer-3.0.2.dmg](https://github.com/romeroluisjavier/MacFileExplorer/releases/download/v3.0.2/MacFileExplorer-3.0.2.dmg)** *(también disponible en [GitHub Releases](https://github.com/romeroluisjavier/MacFileExplorer/releases) y en [`releases/README.md`](./releases/README.md))*
 
 ---
 
 ### 2. Instalación en tu Mac
-1. Haz doble clic en el archivo descargado **`MacFileExplorer-3.0.1.dmg`**.
+1. Haz doble clic en el archivo descargado **`MacFileExplorer-3.0.2.dmg`**.
 2. Arrastra el icono de **MacFileExplorer** a la carpeta **Applications** (Aplicaciones).
 
 ---

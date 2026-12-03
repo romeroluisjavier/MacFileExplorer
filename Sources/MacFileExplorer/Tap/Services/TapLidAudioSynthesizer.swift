@@ -8,6 +8,19 @@ import Foundation
 /// - **Cero `NSLock`** alrededor de llamadas a AVFoundation: los `completionHandler` de `scheduleBuffer` solo notifican
 ///   de forma asíncrona a `audioQueue`, por lo que `node.stop()` al interrumpir un sonido jamás puede producir deadlock.
 /// - Detiene y libera automáticamente `AVAudioEngine` tras inactividad para mantener 0% de uso de audio/RAM en reposo.
+/// Estado continuo de osciladores y filtros para enlazar segmentos sonoros al mover la tapa en vivo sin saltos.
+public struct TapLidSynthesisState: Sendable {
+    public var phase1: Double = 0
+    public var phase2: Double = 0
+    public var phase3: Double = 0
+    public var lpState: Double = 0
+    public var bpState1: Double = 0
+    public var bpState2: Double = 0
+    public var rngState: UInt64 = 0x5EED_C0DE_1234_5678
+
+    public init() {}
+}
+
 public final class TapLidAudioSynthesizer: @unchecked Sendable {
     public static let shared = TapLidAudioSynthesizer()
 
@@ -20,6 +33,8 @@ public final class TapLidAudioSynthesizer: @unchecked Sendable {
     private var autoStopWorkItem: DispatchWorkItem?
     private var autoReleaseWorkItem: DispatchWorkItem?
     private var lastLiveTriggerTime: Double = -10
+    private var lastLiveAngleDegrees: Double?
+    private var liveSynthesisState = TapLidSynthesisState()
     private var scheduledBuffersCount: Int = 0
     private var isCurrentlyPlayingLive = false
 
@@ -27,7 +42,7 @@ public final class TapLidAudioSynthesizer: @unchecked Sendable {
 
     private init() {}
 
-    /// Reproduce una demostración completa del efecto sonoro elegido (nunca bloquea el hilo principal).
+    /// Reproduce una demostración completa del efecto sonoro elegido barriendo el rango real de ángulos (nunca bloquea el hilo principal).
     public func playPreview(
         effect: TapLidSoundEffect,
         direction: TapLidMovementDirection = .opening,
@@ -35,70 +50,74 @@ public final class TapLidAudioSynthesizer: @unchecked Sendable {
     ) {
         guard effect != .none else { return }
         let vol = Float(min(max(volume, 0.05), 1.0))
-        let duration = effect == .squeakyToy ? 0.65 : 1.15
+        let duration = effect == .squeakyToy ? 0.72 : 1.25
         let rate = sampleRate
+        let startAngle = (direction == .closing) ? 120.0 : 18.0
+        let endAngle = (direction == .closing) ? 18.0 : 120.0
 
         audioQueue.async { [weak self] in
             guard let self else { return }
+            var previewState = TapLidSynthesisState()
             let samples = Self.synthesizeSamples(
                 effect: effect,
                 direction: direction,
                 duration: duration,
                 speedNormalized: 0.65,
+                startAngleDegrees: startAngle,
+                endAngleDegrees: endAngle,
+                isContinuousGrain: false,
+                state: &previewState,
                 sampleRate: rate
             )
             self.playSamplesOnAudioQueue(samples, volume: vol, interruptCurrent: true)
         }
     }
 
-    /// Reproduce un segmento sonoro proporcional al movimiento en vivo de la tapa del MacBook.
+    /// Reproduce un segmento sonoro continuo modulado en vivo por el ángulo actual (`0°...140°`) y velocidad de la tapa.
     public func playLiveMovement(
         effect: TapLidSoundEffect,
         direction: TapLidMovementDirection,
+        angleDegrees: Double = 75.0,
         angularSpeedDegPerSec: Double,
         volume: Double
     ) {
         guard effect != .none, direction != .idle else { return }
 
         let now = ProcessInfo.processInfo.systemUptime
-        let speedNorm = min(max(angularSpeedDegPerSec / 75.0, 0.15), 1.0)
-        let minInterval: Double
-        let grainDuration: Double
-        switch effect {
-        case .creakyDoor:
-            minInterval = 0.24
-            grainDuration = 0.34
-        case .squeakyToy:
-            minInterval = 0.30
-            grainDuration = 0.32
-        case .sciFiAirlock:
-            minInterval = 0.55
-            grainDuration = 0.65
-        case .saloonDoor:
-            minInterval = 0.50
-            grainDuration = 0.58
-        case .castleGate:
-            minInterval = 0.42
-            grainDuration = 0.55
-        case .none:
-            return
-        }
+        let speedNorm = min(max(angularSpeedDegPerSec / 75.0, 0.12), 1.0)
+        let minInterval = 0.085
+        let grainDuration = 0.135
 
         let vol = Float(min(max(volume, 0.05), 1.0))
         let rate = sampleRate
+        let clampedAngle = min(max(angleDegrees, 0.0), 140.0)
 
         audioQueue.async { [weak self] in
             guard let self else { return }
             let elapsed = now - self.lastLiveTriggerTime
             guard elapsed >= minInterval else { return }
-            guard self.scheduledBuffersCount < 2 else { return }
+            guard self.scheduledBuffersCount < 3 else { return }
+
+            // Si hubo una pausa prolongada entre movimientos, iniciar un nuevo gesto conservando el ángulo previo cercano
+            if elapsed > 0.55 {
+                self.liveSynthesisState = TapLidSynthesisState()
+                self.lastLiveAngleDegrees = nil
+            }
+
+            let fallbackStart = (direction == .closing) ? min(140.0, clampedAngle + 6.0) : max(0.0, clampedAngle - 6.0)
+            let startAngle = self.lastLiveAngleDegrees ?? fallbackStart
             self.lastLiveTriggerTime = now
+            self.lastLiveAngleDegrees = clampedAngle
 
             let samples = Self.synthesizeSamples(
                 effect: effect,
                 direction: direction,
                 duration: grainDuration,
                 speedNormalized: speedNorm,
+                startAngleDegrees: startAngle,
+                endAngleDegrees: clampedAngle,
+                isContinuousGrain: true,
+                state: &self.liveSynthesisState,
                 sampleRate: rate
             )
             self.playSamplesOnAudioQueue(samples, volume: vol, interruptCurrent: false)
@@ -122,41 +141,73 @@ public final class TapLidAudioSynthesizer: @unchecked Sendable {
 
     // MARK: - Síntesis Procedural Determinista (Testeable sin hardware de audio)
 
-    /// Sintetiza muestras PCM mono `[-1.0 ... 1.0]` para cada efecto gracioso de puerta/bisagra.
+    /// Normaliza un ángulo de tapa (`12°...127°`) en `[0.0 ... 1.0]` para modular tono, timbre y tensión de bisagra.
+    public static func normalizedAngleFactor(for angleDegrees: Double) -> Double {
+        min(max((angleDegrees - 12.0) / 115.0, 0.0), 1.0)
+    }
+
+    /// Sintetiza muestras PCM mono `[-1.0 ... 1.0]` moduladas por ángulo (`startAngleDegrees -> endAngleDegrees`) y velocidad.
     public static func synthesizeSamples(
         effect: TapLidSoundEffect,
         direction: TapLidMovementDirection,
         duration: Double,
         speedNormalized: Double,
+        angleDegrees: Double = 75.0,
+        sampleRate: Double = 44_100.0
+    ) -> [Float] {
+        var state = TapLidSynthesisState()
+        let span = 6.0
+        let startDeg = (direction == .closing) ? min(140.0, angleDegrees + span) : max(0.0, angleDegrees - span)
+        return synthesizeSamples(
+            effect: effect,
+            direction: direction,
+            duration: duration,
+            speedNormalized: speedNormalized,
+            startAngleDegrees: startDeg,
+            endAngleDegrees: angleDegrees,
+            isContinuousGrain: false,
+            state: &state,
+            sampleRate: sampleRate
+        )
+    }
+
+    /// Sintetiza un bloque PCM preservando fase entre granos sucesivos para simular una puerta real al subir/bajar la pantalla.
+    public static func synthesizeSamples(
+        effect: TapLidSoundEffect,
+        direction: TapLidMovementDirection,
+        duration: Double,
+        speedNormalized: Double,
+        startAngleDegrees: Double,
+        endAngleDegrees: Double,
+        isContinuousGrain: Bool,
+        state: inout TapLidSynthesisState,
         sampleRate: Double = 44_100.0
     ) -> [Float] {
         guard effect != .none else { return [] }
-        let clampedDuration = min(max(duration, 0.12), 2.0)
+        let clampedDuration = min(max(duration, 0.06), 2.0)
         let count = max(1, Int(clampedDuration * sampleRate))
         let speed = min(max(speedNormalized, 0.10), 1.0)
         let opening = (direction != .closing)
+        let startNorm = normalizedAngleFactor(for: startAngleDegrees)
+        let endNorm = normalizedAngleFactor(for: endAngleDegrees)
 
         var output = [Float](repeating: 0, count: count)
-        var rngState: UInt64 = 0x5EED_C0DE_1234_5678
         @inline(__always)
         func nextNoise() -> Double {
-            rngState = rngState &* 6364136223846793005 &+ 1442695040888963407
-            let val = Double((rngState >> 33) & 0x7FFF_FFFF) / Double(0x7FFF_FFFF)
+            state.rngState = state.rngState &* 6364136223846793005 &+ 1442695040888963407
+            let val = Double((state.rngState >> 33) & 0x7FFF_FFFF) / Double(0x7FFF_FFFF)
             return val * 2.0 - 1.0
         }
 
-        var phase1 = 0.0
-        var phase2 = 0.0
-        var phase3 = 0.0
-        var lpState = 0.0
-        var bpState1 = 0.0
-        var bpState2 = 0.0
+        let fadeInDuration = isContinuousGrain ? 0.014 : 0.025
+        let fadeOutDuration = isContinuousGrain ? 0.022 : 0.045
 
         for i in 0..<count {
             let t = Double(i) / sampleRate
             let u = Double(i) / Double(max(1, count - 1))
-            let fadeIn = min(1.0, t / 0.025)
-            let fadeOut = min(1.0, (clampedDuration - t) / 0.045)
+            let angleNorm = startNorm + (endNorm - startNorm) * u
+            let fadeIn = min(1.0, t / fadeInDuration)
+            let fadeOut = min(1.0, (clampedDuration - t) / fadeOutDuration)
             let env = fadeIn * fadeOut
             var sample = 0.0
 
@@ -165,76 +216,80 @@ public final class TapLidAudioSynthesizer: @unchecked Sendable {
                 sample = 0.0
 
             case .creakyDoor:
-                let sweep = opening ? (0.75 + 0.55 * sin(u * .pi * 1.15) + 0.25 * u) : (1.35 - 0.65 * u)
-                let pulseRate = (26.0 + 38.0 * speed) * sweep
-                let formantFreq = (320.0 + 260.0 * speed) * sweep
-                let squeakFreq = (1180.0 + 480.0 * speed) * (0.9 + 0.22 * sin(u * 19.0))
+                // Curva física de bisagra: tono base creciente con el ángulo + variaciones de fricción en puntos intermedios
+                let hingeTension = 0.58 + 0.96 * angleNorm + 0.16 * sin(angleNorm * .pi * 3.5)
+                let pulseRate = (14.0 + 36.0 * speed + 24.0 * angleNorm) * (opening ? 1.0 : 0.88)
+                let formantFreq = (230.0 + 275.0 * speed) * hingeTension
+                let squeakFreq = (820.0 + 520.0 * speed) * (0.72 + 0.68 * angleNorm) * (0.94 + 0.10 * sin(angleNorm * 19.0))
 
-                phase1 += pulseRate / sampleRate
-                if phase1 >= 1.0 { phase1 -= 1.0 }
-                phase2 += formantFreq / sampleRate
-                phase3 += squeakFreq / sampleRate
+                state.phase1 += pulseRate / sampleRate
+                if state.phase1 >= 1.0 { state.phase1 -= 1.0 }
+                state.phase2 += formantFreq / sampleRate
+                state.phase3 += squeakFreq / sampleRate
 
-                let stickSlip = pow(1.0 - phase1, 2.8)
-                let woodResonance = sin(2.0 * .pi * phase2) * 0.65 + sin(4.0 * .pi * phase2) * 0.35
-                let rustySqueal = sin(2.0 * .pi * phase3) * 0.32
-                let grit = nextNoise() * 0.14
-                sample = (stickSlip * (woodResonance + rustySqueal) + grit * stickSlip) * env * 0.78
+                let stickSlip = pow(1.0 - state.phase1, 2.5)
+                let harmonicWeight = 0.25 + 0.45 * angleNorm
+                let woodResonance = sin(2.0 * .pi * state.phase2) * (0.78 - 0.22 * angleNorm)
+                    + sin(4.0 * .pi * state.phase2) * harmonicWeight
+                let rustySqueal = sin(2.0 * .pi * state.phase3) * (0.18 + 0.34 * angleNorm)
+                let grit = nextNoise() * (0.12 + 0.10 * speed)
+                sample = (stickSlip * (woodResonance + rustySqueal) + grit * stickSlip) * env * 0.80
 
             case .sciFiAirlock:
                 let noise = nextNoise()
-                let alpha = opening ? (0.08 + 0.24 * u) : (0.30 - 0.22 * u)
-                lpState += alpha * (noise - lpState)
-                let hiss = (noise - lpState) * 0.42 * sin(u * .pi)
+                let hpAlpha = 0.04 + 0.30 * angleNorm
+                let lpAlpha = 0.14 + 0.42 * angleNorm
+                state.lpState += lpAlpha * (noise - state.lpState)
+                state.bpState1 += hpAlpha * (state.lpState - state.bpState1)
+                let hiss = (state.lpState - state.bpState1) * (0.20 + 0.16 * angleNorm)
 
-                let baseFreq = opening ? (220.0 + 420.0 * u) : (620.0 - 390.0 * u)
-                phase1 += baseFreq / sampleRate
-                let chimeFreq = (u > 0.62) ? (opening ? 1174.66 : 587.33) : (opening ? 880.0 : 783.99)
-                phase2 += chimeFreq / sampleRate
-                let chimeEnv = (u > 0.45) ? exp(-(u - 0.45) * 6.0) * 0.36 : 0.0
-                let motorHum = sin(2.0 * .pi * phase1) * 0.24 * sin(u * .pi)
-                let chime = sin(2.0 * .pi * phase2) * chimeEnv
-                sample = (hiss + motorHum + chime) * env * 0.85
+                let baseFreq = 185.0 + 480.0 * angleNorm + 40.0 * speed
+                state.phase1 += baseFreq / sampleRate
+                let chimeFreq = opening ? (740.0 + 440.0 * angleNorm) : (640.0 - 220.0 * (1.0 - angleNorm))
+                state.phase2 += chimeFreq / sampleRate
+                let chimePresence = isContinuousGrain ? (0.14 + 0.22 * angleNorm) : ((u > 0.45) ? exp(-(u - 0.45) * 6.0) * 0.36 : 0.0)
+                let motorHum = sin(2.0 * .pi * state.phase1) * (0.34 + 0.14 * speed)
+                let chime = sin(2.0 * .pi * state.phase2) * chimePresence
+                sample = (hiss + motorHum + chime) * env * 0.84
 
             case .saloonDoor:
-                let wobbler = sin(2.0 * .pi * (11.0 + 7.0 * speed) * t)
-                let baseF = opening ? (135.0 + 260.0 * pow(u, 0.7)) : (360.0 - 210.0 * pow(u, 0.8))
-                let instFreq = max(70.0, baseF + wobbler * (65.0 * (1.0 - 0.55 * u)))
-                phase1 += instFreq / sampleRate
-                phase2 += (instFreq * 2.02) / sampleRate
-                let springDecay = exp(-u * 2.3)
-                let body = sin(2.0 * .pi * phase1) * 0.72 + sin(2.0 * .pi * phase2) * 0.28
-                sample = body * springDecay * env * 0.82
+                let wobbleFreq = 8.0 + 11.0 * angleNorm + 5.0 * speed
+                let wobbler = sin(2.0 * .pi * wobbleFreq * (state.phase3 + t))
+                let baseF = 125.0 + 285.0 * pow(angleNorm, 0.82)
+                let instFreq = max(70.0, baseF + wobbler * (55.0 * (0.35 + 0.65 * (1.0 - angleNorm))))
+                state.phase1 += instFreq / sampleRate
+                state.phase2 += (instFreq * 2.02) / sampleRate
+                state.phase3 += 1.0 / sampleRate
+                let grainDecay = isContinuousGrain ? 1.0 : exp(-u * 1.9)
+                let body = sin(2.0 * .pi * state.phase1) * 0.72 + sin(2.0 * .pi * state.phase2) * 0.28
+                sample = body * grainDecay * env * 0.80
 
             case .castleGate:
-                let groanFreq = (opening ? (72.0 + 42.0 * u) : (112.0 - 44.0 * u)) + 9.0 * sin(u * 22.0)
-                phase1 += groanFreq / sampleRate
-                phase2 += (groanFreq * 2.97) / sampleRate
-                let woodGroan = (sin(2.0 * .pi * phase1) * 0.60 + sin(2.0 * .pi * phase2) * 0.25)
+                let groanFreq = (62.0 + 78.0 * angleNorm) + 10.0 * sin(angleNorm * 18.0)
+                state.phase1 += groanFreq / sampleRate
+                state.phase2 += (groanFreq * (2.6 + 0.7 * angleNorm)) / sampleRate
+                let woodGroan = sin(2.0 * .pi * state.phase1) * 0.62 + sin(2.0 * .pi * state.phase2) * 0.28
 
                 let n = nextNoise()
-                bpState1 += 0.05 * (n - bpState1)
-                bpState2 += 0.02 * (bpState1 - bpState2)
-                let scrape = (bpState1 - bpState2) * 2.4
+                state.bpState1 += (0.03 + 0.05 * angleNorm) * (n - state.bpState1)
+                state.bpState2 += 0.02 * (state.bpState1 - state.bpState2)
+                let scrape = (state.bpState1 - state.bpState2) * 2.4
 
-                let latchTrigger = u > 0.78 ? exp(-(u - 0.78) * 32.0) : 0.0
-                phase3 += 145.0 / sampleRate
-                let latchThud = sin(2.0 * .pi * phase3) * latchTrigger * 0.75
+                let latchTrigger = (!isContinuousGrain && u > 0.78) ? exp(-(u - 0.78) * 32.0) : 0.0
+                state.phase3 += 145.0 / sampleRate
+                let latchThud = sin(2.0 * .pi * state.phase3) * latchTrigger * 0.75
                 sample = (woodGroan * 0.65 + scrape * 0.45 + latchThud) * env * 0.85
 
             case .squeakyToy:
-                let bend = opening
-                    ? (680.0 + 780.0 * sin(u * .pi) + 120.0 * u)
-                    : (1320.0 - 680.0 * pow(u, 0.85))
-                let freq = bend * (0.85 + 0.30 * speed)
-                phase1 += freq / sampleRate
-                phase2 += (freq * 1.98) / sampleRate
-                phase3 += (freq * 3.03) / sampleRate
-                let duckEnv = sin(u * .pi)
-                let raw = sin(2.0 * .pi * phase1) * 0.55
-                    + sin(2.0 * .pi * phase2) * 0.30
-                    + sin(2.0 * .pi * phase3) * 0.15
-                sample = tanh(raw * 1.9) * duckEnv * env * 0.72
+                let freq = (520.0 + 960.0 * angleNorm) * (0.85 + 0.25 * speed)
+                state.phase1 += freq / sampleRate
+                state.phase2 += (freq * 1.98) / sampleRate
+                state.phase3 += (freq * 3.03) / sampleRate
+                let duckEnv = isContinuousGrain ? 0.92 : sin(u * .pi)
+                let raw = sin(2.0 * .pi * state.phase1) * 0.55
+                    + sin(2.0 * .pi * state.phase2) * 0.30
+                    + sin(2.0 * .pi * state.phase3) * 0.15
+                sample = tanh(raw * 1.85) * duckEnv * env * 0.72
             }
 
             output[i] = Float(min(max(sample, -0.98), 0.98))
@@ -369,5 +424,7 @@ public final class TapLidAudioSynthesizer: @unchecked Sendable {
         audioFormat = nil
         scheduledBuffersCount = 0
         isCurrentlyPlayingLive = false
+        lastLiveAngleDegrees = nil
+        liveSynthesisState = TapLidSynthesisState()
     }
 }

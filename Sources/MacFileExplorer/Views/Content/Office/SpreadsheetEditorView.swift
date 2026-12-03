@@ -1,14 +1,29 @@
 import AppKit
 import SwiftUI
 
-/// Grilla interactiva y barra estilo LibreOffice Calc compartida por los editores de `.csv`/`.tsv` y `.xlsx`.
-public struct SpreadsheetEditorView: View {
+private enum SpreadsheetEditorFormatters {
+    @MainActor static let statNumberFormatter: NumberFormatter = {
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .decimal
+        formatter.maximumFractionDigits = 2
+        return formatter
+    }()
+}
+
+/// Grilla interactiva y cinta unificada estilo Microsoft Excel / Calc compartida por `.csv`/`.tsv` y `.xlsx`/`.xls`.
+public struct SpreadsheetEditorView<ModeRibbon: View, BottomAccessory: View>: View {
     @Binding public var table: SpreadsheetTableData
+    public let fileURL: URL?
+    public let sheetKey: String
     public let isCSVMode: Bool
     public let isEditingEnabled: Bool
+    public let isSaveDisabled: Bool
     public let showFormattingControls: Bool
     @Binding public var firstRowIsHeader: Bool
     @Binding public var csvDelimiterOption: CSVDelimiterOption
+    @Binding public var csvAlwaysQuote: Bool
+    public let externalZoomPercent: Binding<Int>?
+    public let openFindTrigger: UInt64
     public let detectedDelimiterLabel: String?
     public let encodingLabel: String?
     public let hasUnsavedChanges: Bool
@@ -18,9 +33,12 @@ public struct SpreadsheetEditorView: View {
     public let onSave: () -> Void
     public let onSaveCopy: () -> Void
     public let onExportCSV: (() -> Void)?
+    private let modeRibbon: ModeRibbon
+    private let bottomAccessory: BottomAccessory
 
     @Bindable private var loc = LocalizationManager.shared
 
+    // Selección y vista
     @ViewState private var selectedCell: SpreadsheetCellCoord? = SpreadsheetCellCoord(row: 0, col: 0)
     @ViewState private var selectionAnchor: SpreadsheetCellCoord? = SpreadsheetCellCoord(row: 0, col: 0)
     @ViewState private var selectedRange: Set<SpreadsheetCellCoord> = [SpreadsheetCellCoord(row: 0, col: 0)]
@@ -31,33 +49,61 @@ public struct SpreadsheetEditorView: View {
     @ViewState private var wrapText: Bool = false
     @ViewState private var columnWidths: [Int: CGFloat] = [:]
 
-    // Cachés de alto rendimiento y versiones O(1) para evitar re-evaluar miles de filas por clic o tecla
+    // Tipografía, zoom y visualización de grilla
+    @ViewState private var gridFontFamily: PreviewFontFamily = .system
+    @ViewState private var gridFontSize: Double = 12
+    @ViewState private var internalZoomPercent: Int = 100
+    @ViewState private var showGridlines: Bool = true
+    @ViewState private var showZebraStriping: Bool = true
+    @ViewState private var isFormatBarExpanded: Bool = true
+
+    // Buscar y reemplazar en línea
+    @ViewState private var isFindReplaceVisible: Bool = false
+    @ViewState private var findQuery: String = ""
+    @ViewState private var replaceQuery: String = ""
+    @ViewState private var findCaseSensitive: Bool = false
+    @ViewState private var findMatches: [SpreadsheetCellCoord] = []
+    @ViewState private var currentFindMatchIndex: Int = 0
+
+    // Popovers interactivos (Renombrar encabezado, Rellenar vacíos, Estadísticas/Resumen)
+    @ViewState private var isRenameHeaderPresented: Bool = false
+    @ViewState private var renameHeaderDraft: String = ""
+    @ViewState private var isFillEmptyPresented: Bool = false
+    @ViewState private var fillEmptyDraft: String = "0"
+    @ViewState private var isStatsPopoverPresented: Bool = false
+
+    // Toast local para acciones internas (copiar, limpiar datos, exportar, fórmulas)
+    @ViewState private var localToast: String? = nil
+    @ViewState private var localToastIsError: Bool = false
+
+    // Cachés O(1) para rendimiento a 120 FPS
     @ViewState private var cachedVisibleRowIndices: [Int] = []
     @ViewState private var cachedSelectionStats: SpreadsheetSelectionStats = .empty
     @ViewState private var dataVersion: UInt64 = 0
     @ViewState private var selectionVersion: UInt64 = 0
     @ViewState private var columnWidthVersion: UInt64 = 0
+    @ViewState private var scrollToSelectionVersion: UInt64 = 0
     @ViewState private var searchDebounceTask: Task<Void, Never>? = nil
 
-    @ViewState private var undoStack: [SpreadsheetTableData] = []
-    @ViewState private var redoStack: [SpreadsheetTableData] = []
+    // Historial Undo/Redo estrictamente aislado por hoja (`sheetKey`) para nunca corromper otra hoja
+    @ViewState private var undoStacksBySheet: [String: [SpreadsheetTableData]] = [:]
+    @ViewState private var redoStacksBySheet: [String: [SpreadsheetTableData]] = [:]
 
-    @FocusState private var isSearchFieldFocused: Bool
-
-    private static let statNumberFormatter: NumberFormatter = {
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .decimal
-        formatter.maximumFractionDigits = 2
-        return formatter
-    }()
+    @FocusState private var isFindFieldFocused: Bool
 
     public init(
         table: Binding<SpreadsheetTableData>,
+        fileURL: URL? = nil,
+        sheetKey: String = "default",
         isCSVMode: Bool,
         isEditingEnabled: Bool = true,
+        isSaveDisabled: Bool = false,
         showFormattingControls: Bool,
         firstRowIsHeader: Binding<Bool>,
         csvDelimiterOption: Binding<CSVDelimiterOption> = .constant(.auto),
+        csvAlwaysQuote: Binding<Bool> = .constant(false),
+        externalZoomPercent: Binding<Int>? = nil,
+        openFindTrigger: UInt64 = 0,
         detectedDelimiterLabel: String? = nil,
         encodingLabel: String? = nil,
         hasUnsavedChanges: Bool,
@@ -66,14 +112,22 @@ public struct SpreadsheetEditorView: View {
         onReloadCSVDelimiter: ((CSVDelimiterOption) -> Void)? = nil,
         onSave: @escaping () -> Void,
         onSaveCopy: @escaping () -> Void,
-        onExportCSV: (() -> Void)? = nil
+        onExportCSV: (() -> Void)? = nil,
+        @ViewBuilder modeRibbon: () -> ModeRibbon,
+        @ViewBuilder bottomAccessory: () -> BottomAccessory
     ) {
         self._table = table
+        self.fileURL = fileURL
+        self.sheetKey = sheetKey
         self.isCSVMode = isCSVMode
         self.isEditingEnabled = isEditingEnabled
+        self.isSaveDisabled = isSaveDisabled
         self.showFormattingControls = showFormattingControls
         self._firstRowIsHeader = firstRowIsHeader
         self._csvDelimiterOption = csvDelimiterOption
+        self._csvAlwaysQuote = csvAlwaysQuote
+        self.externalZoomPercent = externalZoomPercent
+        self.openFindTrigger = openFindTrigger
         self.detectedDelimiterLabel = detectedDelimiterLabel
         self.encodingLabel = encodingLabel
         self.hasUnsavedChanges = hasUnsavedChanges
@@ -83,11 +137,42 @@ public struct SpreadsheetEditorView: View {
         self.onSave = onSave
         self.onSaveCopy = onSaveCopy
         self.onExportCSV = onExportCSV
+        self.modeRibbon = modeRibbon()
+        self.bottomAccessory = bottomAccessory()
         _wrapText = ViewState(initialValue: OfficePreferences.shared.spreadsheetWrapTextByDefault)
+    }
+
+    private var zoomPercent: Int {
+        externalZoomPercent?.wrappedValue ?? internalZoomPercent
+    }
+
+    private var hasModeRibbon: Bool {
+        ModeRibbon.self != EmptyView.self
+    }
+
+    private var accentColor: Color {
+        isCSVMode ? PreviewRibbonPalette.csvAccent : PreviewRibbonPalette.excelAccent
+    }
+
+    private var currentUndoStack: [SpreadsheetTableData] {
+        undoStacksBySheet[sheetKey] ?? []
+    }
+
+    private var currentRedoStack: [SpreadsheetTableData] {
+        redoStacksBySheet[sheetKey] ?? []
     }
 
     private var dataStartRowIndex: Int {
         (firstRowIsHeader && table.rows.count > 1) ? 1 : 0
+    }
+
+    /// Lienzo virtual editable estilo Excel: siempre ofrece filas y columnas vacías clicables y editables más allá de los datos actuales.
+    private var virtualRowCount: Int {
+        max(table.rows.count + 40, 60)
+    }
+
+    private var virtualColumnCount: Int {
+        max(table.columnCount + 8, 16)
     }
 
     private var activeCellLabel: String {
@@ -108,26 +193,71 @@ public struct SpreadsheetEditorView: View {
         return table.styles[c] ?? SpreadsheetCellStyle()
     }
 
+    private var displayedFontFamilyName: String {
+        if showFormattingControls, let cellFam = activeCellStyle.fontFamily, !cellFam.isEmpty {
+            return cellFam
+        }
+        return gridFontFamily.familyName
+    }
+
+    private var displayedFontSize: Double {
+        if showFormattingControls, let cellSize = activeCellStyle.fontSize, cellSize > 0 {
+            return cellSize
+        }
+        return gridFontSize
+    }
+
+    private var effectiveBadgeText: String {
+        if !isEditingEnabled {
+            return loc.text(es: "Solo lectura", en: "Read-Only")
+        }
+        if isCSVMode {
+            return fileURL?.pathExtension.lowercased() == "tsv" ? "TSV" : "CSV"
+        }
+        return "Excel"
+    }
+
     public var body: some View {
         VStack(spacing: 0) {
-            primaryToolbar
-            Divider()
-            if isEditingEnabled {
-                secondaryFormatAndFormulaBar
+            unifiedRibbon
+
+            if isFindReplaceVisible {
+                findAndReplaceBar
                 Divider()
             }
-            spreadsheetGrid
+
+            formulaAndFilterStripBar
             Divider()
-            bottomStatusBar
+
+            spreadsheetGrid
+
+            bottomAccessory
+
+            unifiedFooterBar
         }
         .background(Color(nsColor: .textBackgroundColor))
         .onAppear {
             initializeGridState()
+            if openFindTrigger > 0 {
+                isFindReplaceVisible = true
+                isFindFieldFocused = true
+            }
         }
-        .onChange(of: table.sheetName) { _, _ in
+        .onChange(of: openFindTrigger) { _, newVal in
+            if newVal > 0 {
+                isFindReplaceVisible = true
+                isFindFieldFocused = true
+            }
+        }
+        .onChange(of: sheetKey) { _, _ in
             initializeGridState()
+            if isFindReplaceVisible && !findQuery.isEmpty {
+                recomputeFindMatches(selectFirst: false)
+            }
         }
         .onChange(of: detectedDelimiterLabel) { _, _ in
+            undoStacksBySheet[sheetKey] = []
+            redoStacksBySheet[sheetKey] = []
             initializeGridState()
         }
         .onChange(of: firstRowIsHeader) { _, _ in
@@ -137,36 +267,56 @@ public struct SpreadsheetEditorView: View {
         .onChange(of: searchQuery) { _, _ in
             rebuildFilteredRows(immediate: table.rows.count <= 1_500)
         }
+        .onChange(of: findQuery) { _, _ in
+            recomputeFindMatches(selectFirst: true)
+        }
+        .onChange(of: findCaseSensitive) { _, _ in
+            recomputeFindMatches(selectFirst: true)
+        }
         .background {
             hiddenEditorShortcuts
         }
     }
 
-    // MARK: - Atajos de Teclado Nativos (⌘S, ⇧⌘S, ⌘C, ⌘X, ⌘V, ⌘Z, ⇧⌘Z, ⌘F, ⌘B, ⌘I)
+    // MARK: - Atajos de Teclado Nativos
 
     private var hiddenEditorShortcuts: some View {
         Group {
-            if isEditingEnabled {
+            if isEditingEnabled && !isSaveDisabled {
                 Button("") {
                     commitPendingEdits()
                     onSave()
                 }.keyboardShortcut("s", modifiers: [.command])
-                Button("") {
-                    commitPendingEdits()
-                    onSaveCopy()
-                }.keyboardShortcut("s", modifiers: [.command, .shift])
+            }
+            Button("") {
+                commitPendingEdits()
+                onSaveCopy()
+            }.keyboardShortcut("s", modifiers: [.command, .shift])
+
+            if isEditingEnabled {
                 Button("") { performUndo() }.keyboardShortcut("z", modifiers: [.command])
                 Button("") { performRedo() }.keyboardShortcut("z", modifiers: [.command, .shift])
                 Button("") { cutSelectedCellsToClipboard() }.keyboardShortcut("x", modifiers: [.command])
                 Button("") { pasteClipboardIntoSelection() }.keyboardShortcut("v", modifiers: [.command])
             }
+
             Button("") { copySelectedCellsToClipboard() }.keyboardShortcut("c", modifiers: [.command])
             Button("") {
-                isSearchFieldFocused = true
+                isFindReplaceVisible = true
+                isFindFieldFocused = true
             }.keyboardShortcut("f", modifiers: [.command])
+            Button("") { printCurrentTable() }.keyboardShortcut("p", modifiers: [.command])
+
+            // Zoom rápido (⌘+ / ⌘- / ⌘0)
+            Button("") { adjustZoom(by: 25) }.keyboardShortcut("=", modifiers: [.command])
+            Button("") { adjustZoom(by: 25) }.keyboardShortcut("+", modifiers: [.command])
+            Button("") { adjustZoom(by: -25) }.keyboardShortcut("-", modifiers: [.command])
+            Button("") { setZoom(100) }.keyboardShortcut("0", modifiers: [.command])
+
             if isEditingEnabled && showFormattingControls {
                 Button("") { toggleBoldOnSelection() }.keyboardShortcut("b", modifiers: [.command])
                 Button("") { toggleItalicOnSelection() }.keyboardShortcut("i", modifiers: [.command])
+                Button("") { toggleUnderlineOnSelection() }.keyboardShortcut("u", modifiers: [.command])
             }
         }
         .opacity(0)
@@ -174,332 +324,815 @@ public struct SpreadsheetEditorView: View {
         .allowsHitTesting(false)
     }
 
-    // MARK: - Barra 1: Archivo, Portapapeles, Filas/Columnas, Orden, Delimitador y Búsqueda
+    // MARK: - Cinta Unificada (Fila 1 + Fila 2 Colapsable)
 
-    private var primaryToolbar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                if isEditingEnabled {
-                    // Guardar / Guardar copia (icono clásico de diskette y altura unificada 26 pt)
+    private var unifiedRibbon: some View {
+        PreviewRibbonContainer(
+            accentColor: accentColor,
+            isSecondaryExpanded: $isFormatBarExpanded,
+            secondaryToggleTitle: loc.text(es: "Formato", en: "Format")
+        ) {
+            primaryRibbonRow
+        } secondary: {
+            secondaryRibbonRow
+        }
+    }
+
+    @ViewBuilder
+    private var primaryRibbonRow: some View {
+        // 1. Guardar (⌘S) + Guardar como… (⇧⌘S)
+        PreviewSaveActionGroup(
+            isDirty: hasUnsavedChanges,
+            isSaveDisabled: !isEditingEnabled || isSaveDisabled,
+            isSaveAsDisabled: false,
+            accentColor: accentColor,
+            onSave: {
+                commitPendingEdits()
+                onSave()
+            },
+            onSaveAs: {
+                commitPendingEdits()
+                onSaveCopy()
+            }
+        )
+
+        PreviewRibbonDivider()
+
+        // 2. Deshacer / Rehacer aislados por hoja (mismo orden que Word y PowerPoint)
+        PreviewRibbonIconButton(
+            "arrow.uturn.backward",
+            accentColor: accentColor,
+            help: loc.text(es: "Deshacer (⌘Z)", en: "Undo (⌘Z)"),
+            disabled: !isEditingEnabled || currentUndoStack.isEmpty
+        ) {
+            performUndo()
+        }
+        PreviewRibbonIconButton(
+            "arrow.uturn.forward",
+            accentColor: accentColor,
+            help: loc.text(es: "Rehacer (⇧⌘Z)", en: "Redo (⇧⌘Z)"),
+            disabled: !isEditingEnabled || currentRedoStack.isEmpty
+        ) {
+            performRedo()
+        }
+
+        PreviewRibbonDivider()
+
+        // 3. Menú unificado de Copiar (incluye Cortar/Pegar y múltiples formatos)
+        PreviewCopyActionMenu(
+            help: loc.text(es: "Copiar celdas, fila, tabla o formato (⌘C)", en: "Copy cells, row, table, or format (⌘C)")
+        ) {
+            Button {
+                copySelectedCellsToClipboard()
+            } label: {
+                Label(loc.text(es: "Copiar selección (⌘C · TSV)", en: "Copy Selection (⌘C · TSV)"), systemImage: "doc.on.doc")
+            }
+
+            Button {
+                copyActiveCellValue()
+            } label: {
+                Label(loc.text(es: "Copiar celda activa", en: "Copy Active Cell"), systemImage: "square.text.square")
+            }
+
+            Button {
+                copySelectedRow()
+            } label: {
+                Label(loc.text(es: "Copiar fila seleccionada", en: "Copy Selected Row"), systemImage: "tablecells")
+            }
+
+            if isEditingEnabled {
+                Divider()
+
+                Button {
+                    cutSelectedCellsToClipboard()
+                } label: {
+                    Label(loc.text(es: "Cortar selección (⌘X)", en: "Cut Selection (⌘X)"), systemImage: "scissors")
+                }
+
+                Button {
+                    pasteClipboardIntoSelection()
+                } label: {
+                    Label(loc.text(es: "Pegar desde portapapeles (⌘V)", en: "Paste from Clipboard (⌘V)"), systemImage: "doc.on.clipboard")
+                }
+            }
+
+            Divider()
+
+            Button {
+                copyTableAsTSV()
+            } label: {
+                Label(loc.text(es: "Copiar tabla como TSV", en: "Copy Table as TSV"), systemImage: "list.bullet.rectangle")
+            }
+
+            Button {
+                copyTableAsMarkdown()
+            } label: {
+                Label(loc.text(es: "Copiar como tabla Markdown", en: "Copy as Markdown Table"), systemImage: "doc.plaintext")
+            }
+
+            Button {
+                copyTableAsJSON()
+            } label: {
+                Label(loc.text(es: "Copiar como JSON", en: "Copy as JSON"), systemImage: "curlybraces")
+            }
+
+            if let fileURL {
+                Divider()
+                Button {
+                    copyFilePath(fileURL)
+                } label: {
+                    Label(loc.text(es: "Copiar ruta del archivo", en: "Copy File Path"), systemImage: "link")
+                }
+            }
+        }
+
+        PreviewRibbonDivider()
+
+        // 4. Zoom unificado (50%–250%, 100% reset)
+        PreviewZoomControls(
+            zoomPercent: zoomPercent,
+            presets: PreviewZoomControls.defaultPresets,
+            minZoom: 50,
+            maxZoom: 250,
+            onZoomOut: { adjustZoom(by: -25) },
+            onZoomIn: { adjustZoom(by: 25) },
+            onSelectZoom: { setZoom($0) },
+            onFit: { setZoom(100) }
+        )
+
+        PreviewRibbonDivider()
+
+        // 5. Buscar y Reemplazar (⌘F) + Estadísticas rápidas
+        PreviewRibbonToggleButton(
+            "magnifyingglass",
+            isOn: isFindReplaceVisible,
+            accentColor: accentColor,
+            help: loc.text(es: "Buscar y reemplazar (⌘F)", en: "Find & Replace (⌘F)")
+        ) {
+            isFindReplaceVisible.toggle()
+            if isFindReplaceVisible {
+                isFindFieldFocused = true
+            }
+        }
+
+        PreviewRibbonIconButton(
+            "chart.bar.doc.horizontal",
+            active: isStatsPopoverPresented,
+            accentColor: accentColor,
+            help: loc.text(es: "Estadísticas de la hoja y columna activa", en: "Sheet & active column statistics")
+        ) {
+            isStatsPopoverPresented.toggle()
+        }
+        .popover(isPresented: $isStatsPopoverPresented, arrowEdge: .bottom) {
+            sheetStatsPopoverContent
+        }
+
+        // 6. Selector compacto Editor / Original (en Excel, idéntico a Word y PowerPoint)
+        if hasModeRibbon {
+            PreviewRibbonDivider()
+            modeRibbon
+        }
+
+        PreviewRibbonDivider()
+
+        // 7. Menú categorizado «Herramientas» (20+ herramientas reales de Excel y CSV)
+        moreToolsMenu
+    }
+
+    @ViewBuilder
+    private var secondaryRibbonRow: some View {
+        // 1. Tipografía estilo Office (Familia + Tamaño + A- / A+, idéntico a Word)
+        PreviewFontControls(
+            selectedFamilyName: displayedFontFamilyName,
+            fontSize: displayedFontSize,
+            availableSizes: [8, 9, 10, 11, 12, 13, 14, 16, 18, 20, 24, 28, 36],
+            minSize: 8,
+            maxSize: 36,
+            accentColor: accentColor,
+            onSelectFamilyName: { familyName in
+                applyFontFamily(familyName)
+            },
+            onSelectSize: { newSize in
+                applyFontSize(newSize)
+            }
+        )
+
+        PreviewRibbonDivider(height: 14)
+
+        // 2. Bloque de formato de celda (Excel)
+        if showFormattingControls && isEditingEnabled {
+            HStack(spacing: PreviewRibbonPalette.groupSpacing) {
+                PreviewRibbonToggleButton(
+                    character: "B",
+                    bold: true,
+                    isOn: activeCellStyle.isBold,
+                    accentColor: accentColor,
+                    help: loc.text(es: "Negrita (⌘B)", en: "Bold (⌘B)")
+                ) {
+                    toggleBoldOnSelection()
+                }
+                PreviewRibbonToggleButton(
+                    character: "I",
+                    italic: true,
+                    isOn: activeCellStyle.isItalic,
+                    accentColor: accentColor,
+                    help: loc.text(es: "Cursiva (⌘I)", en: "Italic (⌘I)")
+                ) {
+                    toggleItalicOnSelection()
+                }
+                PreviewRibbonToggleButton(
+                    character: "U",
+                    underline: true,
+                    isOn: activeCellStyle.isUnderline,
+                    accentColor: accentColor,
+                    help: loc.text(es: "Subrayado (⌘U)", en: "Underline (⌘U)")
+                ) {
+                    toggleUnderlineOnSelection()
+                }
+            }
+
+            PreviewRibbonDivider(height: 14)
+
+            // Color de texto y relleno con PreviewRibbonColorPicker
+            PreviewRibbonColorPicker(
+                systemName: "textformat",
+                selectedHex: activeCellStyle.textColorHex,
+                swatches: PreviewColorSwatch.textPalette,
+                allowNone: true,
+                noneTitle: loc.text(es: "Color automático", en: "Automatic Color"),
+                allowCustomColor: true,
+                help: loc.text(es: "Color de texto de celda", en: "Cell text color"),
+                onSelect: { swatch in
+                    applyColorToSelection(hex: swatch.hex, isBackground: false)
+                },
+                onSelectCustomColor: { _, hex in
+                    applyColorToSelection(hex: hex, isBackground: false)
+                },
+                onClear: {
+                    applyColorToSelection(hex: nil, isBackground: false)
+                }
+            )
+
+            PreviewRibbonColorPicker(
+                systemName: "paintbrush.fill",
+                selectedHex: activeCellStyle.fillColorHex,
+                swatches: PreviewColorSwatch.fillPalette,
+                allowNone: true,
+                noneTitle: loc.text(es: "Sin relleno", en: "No Fill"),
+                allowCustomColor: true,
+                help: loc.text(es: "Color de relleno de celda", en: "Cell fill color"),
+                onSelect: { swatch in
+                    applyColorToSelection(hex: swatch.hex, isBackground: true)
+                },
+                onSelectCustomColor: { _, hex in
+                    applyColorToSelection(hex: hex, isBackground: true)
+                },
+                onClear: {
+                    applyColorToSelection(hex: nil, isBackground: true)
+                }
+            )
+
+            PreviewRibbonDivider(height: 14)
+
+            // Alineación horizontal
+            HStack(spacing: PreviewRibbonPalette.groupSpacing) {
+                PreviewRibbonToggleButton(
+                    "text.alignleft",
+                    isOn: activeCellStyle.alignment == .leading,
+                    accentColor: accentColor,
+                    help: loc.text(es: "Alinear a la izquierda", en: "Align Left")
+                ) {
+                    setAlignmentOnSelection(.leading)
+                }
+                PreviewRibbonToggleButton(
+                    "text.aligncenter",
+                    isOn: activeCellStyle.alignment == .center,
+                    accentColor: accentColor,
+                    help: loc.text(es: "Centrar", en: "Align Center")
+                ) {
+                    setAlignmentOnSelection(.center)
+                }
+                PreviewRibbonToggleButton(
+                    "text.alignright",
+                    isOn: activeCellStyle.alignment == .trailing,
+                    accentColor: accentColor,
+                    help: loc.text(es: "Alinear a la derecha", en: "Align Right")
+                ) {
+                    setAlignmentOnSelection(.trailing)
+                }
+            }
+
+            PreviewRibbonDivider(height: 14)
+        }
+
+        // Formato numérico (General, Moneda $, Porcentaje %, Entero, 2 Decimales, Miles)
+        if isEditingEnabled {
+            PreviewRibbonMenu(
+                loc.text(es: "Número", en: "Number"),
+                systemName: "number",
+                accentColor: accentColor,
+                help: loc.text(es: "Aplicar formato numérico a las celdas seleccionadas", en: "Apply number format to selected cells")
+            ) {
+                ForEach(SpreadsheetNumberFormat.allCases) { fmt in
                     Button {
-                        commitPendingEdits()
-                        onSave()
+                        applyNumberFormat(fmt)
                     } label: {
-                        HStack(spacing: 6) {
-                            FloppyDiskIconView(size: PreviewToolbarMetrics.iconSize)
-                            Text(loc.text(es: "Guardar", en: "Save"))
-                                .font(.system(size: PreviewToolbarMetrics.labelFontSize, weight: .semibold))
-                            if hasUnsavedChanges {
-                                Circle().fill(Color.orange).frame(width: 6, height: 6)
+                        HStack {
+                            Text(fmt.localizedTitle(using: loc))
+                            if activeCellStyle.numberFormat == fmt {
+                                Image(systemName: "checkmark")
                             }
                         }
-                        .padding(.horizontal, 10)
                     }
-                    .buttonStyle(PreviewToolbarButtonStyle(variant: .prominent))
-                    .help(loc.text(es: "Guardar cambios en este archivo (⌘S)", en: "Save changes to this file (⌘S)"))
+                }
+            }
 
+            PreviewRibbonDivider(height: 14)
+
+            // Filas y Columnas
+            HStack(spacing: PreviewRibbonPalette.groupSpacing) {
+                PreviewRibbonIconButton(
+                    "plus.rectangle.on.rectangle",
+                    accentColor: accentColor,
+                    help: loc.text(es: "Insertar fila debajo", en: "Insert Row Below")
+                ) {
+                    insertRowAfterSelection()
+                }
+                PreviewRibbonIconButton(
+                    "doc.on.doc.fill",
+                    accentColor: accentColor,
+                    help: loc.text(es: "Duplicar fila seleccionada", en: "Duplicate Selected Row")
+                ) {
+                    duplicateSelectedRow()
+                }
+                PreviewRibbonIconButton(
+                    "minus.rectangle",
+                    accentColor: accentColor,
+                    help: loc.text(es: "Eliminar fila seleccionada", en: "Delete Selected Row"),
+                    disabled: table.rows.count <= 1
+                ) {
+                    deleteSelectedRow()
+                }
+                PreviewRibbonIconButton(
+                    "rectangle.split.2x1",
+                    accentColor: accentColor,
+                    help: loc.text(es: "Insertar columna a la derecha", en: "Insert Column Right")
+                ) {
+                    insertColumnAfterSelection()
+                }
+                PreviewRibbonIconButton(
+                    "rectangle.badge.minus",
+                    accentColor: accentColor,
+                    help: loc.text(es: "Eliminar columna seleccionada", en: "Delete Selected Column"),
+                    disabled: table.columnCount <= 1
+                ) {
+                    deleteSelectedColumn()
+                }
+                PreviewRibbonIconButton(
+                    "pencil.line",
+                    accentColor: accentColor,
+                    help: loc.text(es: "Renombrar encabezado de columna", en: "Rename Column Header")
+                ) {
+                    openRenameHeaderPopover()
+                }
+                .popover(isPresented: $isRenameHeaderPresented, arrowEdge: .bottom) {
+                    renameHeaderPopoverContent
+                }
+            }
+
+            PreviewRibbonDivider(height: 14)
+        }
+
+        // Ordenar y Auto-ajustar
+        HStack(spacing: PreviewRibbonPalette.groupSpacing) {
+            PreviewRibbonIconButton(
+                "arrow.up.arrow.down",
+                active: sortColumn == (selectedCell?.col ?? 0) && sortDirection == .ascending,
+                accentColor: accentColor,
+                help: loc.text(es: "Ordenar columna activa A → Z", en: "Sort Active Column A → Z")
+            ) {
+                sortByColumn(selectedCell?.col ?? 0, direction: .ascending)
+            }
+            PreviewRibbonIconButton(
+                "arrow.down.to.line",
+                active: sortColumn == (selectedCell?.col ?? 0) && sortDirection == .descending,
+                accentColor: accentColor,
+                help: loc.text(es: "Ordenar columna activa Z → A", en: "Sort Active Column Z → A")
+            ) {
+                sortByColumn(selectedCell?.col ?? 0, direction: .descending)
+            }
+            PreviewRibbonIconButton(
+                "arrow.left.and.right.text.vertical",
+                accentColor: accentColor,
+                help: loc.text(es: "Auto-ajustar ancho de columnas", en: "Auto-Fit Column Widths")
+            ) {
+                autoFitColumns(initial: false)
+                showLocalToast(loc.text(es: "Columnas auto-ajustadas", en: "Columns auto-fitted"))
+            }
+        }
+
+        PreviewRibbonDivider(height: 14)
+
+        // Fórmulas rápidas de columna (Σ)
+        PreviewRibbonMenu(
+            "Σ",
+            systemName: "sum",
+            accentColor: accentColor,
+            help: loc.text(es: "Fórmulas rápidas de columna y resumen", en: "Quick column formulas & summary")
+        ) {
+            if isEditingEnabled {
+                Section(loc.text(es: "Insertar fórmula al final de la columna", en: "Insert Formula Below Column")) {
+                    Button(loc.text(es: "Suma (SUM)", en: "Sum (SUM)")) { insertColumnFormula("SUM") }
+                    Button(loc.text(es: "Promedio (AVERAGE)", en: "Average (AVERAGE)")) { insertColumnFormula("AVERAGE") }
+                    Button(loc.text(es: "Mínimo (MIN)", en: "Minimum (MIN)")) { insertColumnFormula("MIN") }
+                    Button(loc.text(es: "Máximo (MAX)", en: "Maximum (MAX)")) { insertColumnFormula("MAX") }
+                    Button(loc.text(es: "Conteo numérico (COUNT)", en: "Numeric Count (COUNT)")) { insertColumnFormula("COUNT") }
+                }
+                Divider()
+            }
+            Button {
+                isStatsPopoverPresented = true
+            } label: {
+                Label(loc.text(es: "Ver resumen de columna y hoja…", en: "View Column & Sheet Summary…"), systemImage: "chart.bar.xaxis")
+            }
+        }
+
+        PreviewRibbonDivider(height: 14)
+
+        // Opciones visuales de la grilla (Encabezado fijo, Cuadrícula, Zebra, Ajustar texto)
+        HStack(spacing: PreviewRibbonPalette.groupSpacing) {
+            PreviewRibbonToggleButton(
+                "pin.fill",
+                title: loc.text(es: "Inmovilizar", en: "Freeze"),
+                isOn: $firstRowIsHeader,
+                accentColor: accentColor,
+                help: loc.text(es: "Inmovilizar la primera fila como encabezado fijo", en: "Freeze top row as sticky column headers")
+            )
+            PreviewRibbonToggleButton(
+                "grid",
+                isOn: $showGridlines,
+                accentColor: accentColor,
+                help: loc.text(es: "Mostrar u ocultar líneas de cuadrícula", en: "Toggle gridlines")
+            )
+            PreviewRibbonToggleButton(
+                "line.3.horizontal",
+                isOn: $showZebraStriping,
+                accentColor: accentColor,
+                help: loc.text(es: "Alternar color de filas (Zebra)", en: "Toggle zebra striping")
+            )
+            PreviewRibbonToggleButton(
+                "text.justify.left",
+                isOn: $wrapText,
+                accentColor: accentColor,
+                help: loc.text(es: "Ajustar texto en varias líneas (Wrap)", en: "Wrap text in cells")
+            )
+        }
+
+        // Controles específicos de CSV (Delimitador + Comillas)
+        if isCSVMode {
+            PreviewRibbonDivider(height: 14)
+
+            PreviewRibbonMenu(
+                "\(loc.text(es: "Sep:", en: "Sep:")) \(csvDelimiterOption == .auto ? (detectedDelimiterLabel ?? "Auto") : csvDelimiterOption.displaySymbol)",
+                systemName: "line.3.horizontal.decrease",
+                accentColor: accentColor,
+                help: loc.text(es: "Cambiar separador / delimitador CSV", en: "Switch CSV delimiter")
+            ) {
+                ForEach(CSVDelimiterOption.allCases) { opt in
                     Button {
-                        commitPendingEdits()
-                        onSaveCopy()
+                        csvDelimiterOption = opt
+                        onReloadCSVDelimiter?(opt)
                     } label: {
-                        HStack(spacing: 6) {
-                            FloppyDiskCopyIconView(size: PreviewToolbarMetrics.iconSize)
-                            Text(loc.text(es: "Guardar copia…", en: "Save Copy…"))
-                                .font(.system(size: PreviewToolbarMetrics.labelFontSize, weight: .medium))
+                        HStack {
+                            Text(opt.localizedTitle(using: loc))
+                            if csvDelimiterOption == opt {
+                                Image(systemName: "checkmark")
+                            }
                         }
-                        .padding(.horizontal, 9)
                     }
-                    .buttonStyle(PreviewToolbarButtonStyle(variant: .standard))
-                    .help(loc.text(es: "Guardar una copia nueva sin sobreescribir el original (⇧⌘S)", en: "Save a new copy without overwriting the original (⇧⌘S)"))
+                }
+            }
 
+            PreviewRibbonToggleButton(
+                "quote.closing",
+                title: loc.text(es: "Comillas", en: "Quote"),
+                isOn: $csvAlwaysQuote,
+                accentColor: accentColor,
+                help: loc.text(es: "Encerrar todos los campos entre comillas al guardar CSV", en: "Quote all fields when saving CSV")
+            )
+        }
+
+        // Botón oculto/ancla para el popover de "Rellenar celdas vacías"
+        Color.clear
+            .frame(width: 1, height: 1)
+            .popover(isPresented: $isFillEmptyPresented, arrowEdge: .bottom) {
+                fillEmptyCellsPopoverContent
+            }
+    }
+
+    private var moreToolsMenu: some View {
+        PreviewMoreToolsMenu(
+            help: loc.text(es: "Más herramientas de hoja, limpieza y exportación", en: "More spreadsheet, cleanup & export tools")
+        ) {
+            if isEditingEnabled {
+                Section(loc.text(es: "Filas y Columnas", en: "Rows & Columns")) {
+                    Button { insertRowAboveSelection() } label: {
+                        Label(loc.text(es: "Insertar fila arriba", en: "Insert Row Above"), systemImage: "arrow.up.to.line")
+                    }
+                    Button { insertRowAfterSelection() } label: {
+                        Label(loc.text(es: "Insertar fila debajo", en: "Insert Row Below"), systemImage: "arrow.down.to.line")
+                    }
+                    Button { duplicateSelectedRow() } label: {
+                        Label(loc.text(es: "Duplicar fila seleccionada", en: "Duplicate Selected Row"), systemImage: "doc.on.doc")
+                    }
+                    Button { deleteSelectedRow() } label: {
+                        Label(loc.text(es: "Eliminar fila seleccionada", en: "Delete Selected Row"), systemImage: "minus.rectangle")
+                    }
+                    .disabled(table.rows.count <= 1)
+
+                    Divider()
+
+                    Button { insertColumnBeforeSelection() } label: {
+                        Label(loc.text(es: "Insertar columna a la izquierda", en: "Insert Column Left"), systemImage: "arrow.left.to.line")
+                    }
+                    Button { insertColumnAfterSelection() } label: {
+                        Label(loc.text(es: "Insertar columna a la derecha", en: "Insert Column Right"), systemImage: "arrow.right.to.line")
+                    }
+                    Button { openRenameHeaderPopover() } label: {
+                        Label(loc.text(es: "Renombrar encabezado de columna…", en: "Rename Column Header…"), systemImage: "pencil")
+                    }
+                    Button { deleteSelectedColumn() } label: {
+                        Label(loc.text(es: "Eliminar columna seleccionada", en: "Delete Selected Column"), systemImage: "rectangle.badge.minus")
+                    }
+                    .disabled(table.columnCount <= 1)
+
+                    Button { autoFitColumns(initial: false) } label: {
+                        Label(loc.text(es: "Auto-ajustar anchos de columna", en: "Auto-Fit Column Widths"), systemImage: "arrow.left.and.right")
+                    }
+                }
+
+                Section(loc.text(es: "Limpieza y Transformación de Datos", en: "Data Cleanup & Transform")) {
+                    Button { performTrimWhitespace() } label: {
+                        Label(loc.text(es: "Recortar espacios sobrantes (Trim)", en: "Trim Whitespace (All Cells)"), systemImage: "scissors")
+                    }
+                    Button { performRemoveDuplicates() } label: {
+                        Label(loc.text(es: "Eliminar filas duplicadas", en: "Remove Duplicate Rows"), systemImage: "line.3.horizontal.decrease.circle")
+                    }
+                    Button { isFillEmptyPresented = true } label: {
+                        Label(loc.text(es: "Rellenar celdas vacías…", en: "Fill Empty Cells…"), systemImage: "square.grid.2x2")
+                    }
+                    Button { performTranspose() } label: {
+                        Label(loc.text(es: "Transponer tabla (Filas ↔ Columnas)", en: "Transpose Table (Rows ↔ Cols)"), systemImage: "arrow.triangle.2.circlepath")
+                    }
+                    if showFormattingControls {
+                        Button { clearFormattingOnSelection() } label: {
+                            Label(loc.text(es: "Limpiar formato de selección", en: "Clear Selection Formatting"), systemImage: "eraser")
+                        }
+                    }
+                }
+
+                Section(loc.text(es: "Fórmulas Rápidas de Columna", en: "Quick Column Formulas")) {
+                    Button("SUM") { insertColumnFormula("SUM") }
+                    Button("AVERAGE") { insertColumnFormula("AVERAGE") }
+                    Button("MIN") { insertColumnFormula("MIN") }
+                    Button("MAX") { insertColumnFormula("MAX") }
+                    Button("COUNT") { insertColumnFormula("COUNT") }
+                }
+            }
+
+            Section(loc.text(es: "Vista y Ordenamiento", en: "View & Sort")) {
+                Button { sortByColumn(selectedCell?.col ?? 0, direction: .ascending) } label: {
+                    Label(loc.text(es: "Ordenar columna A → Z", en: "Sort Column A → Z"), systemImage: "arrow.up")
+                }
+                Button { sortByColumn(selectedCell?.col ?? 0, direction: .descending) } label: {
+                    Label(loc.text(es: "Ordenar columna Z → A", en: "Sort Column Z → A"), systemImage: "arrow.down")
+                }
+                Button { firstRowIsHeader.toggle() } label: {
+                    Label(
+                        firstRowIsHeader
+                            ? loc.text(es: "Desinmovilizar fila superior", en: "Unfreeze Header Row")
+                            : loc.text(es: "Inmovilizar fila superior", en: "Freeze Header Row"),
+                        systemImage: "pin"
+                    )
+                }
+                Button { showGridlines.toggle() } label: {
+                    Label(
+                        showGridlines
+                            ? loc.text(es: "Ocultar cuadrícula", en: "Hide Gridlines")
+                            : loc.text(es: "Mostrar cuadrícula", en: "Show Gridlines"),
+                        systemImage: "grid"
+                    )
+                }
+                Button { showZebraStriping.toggle() } label: {
+                    Label(
+                        showZebraStriping
+                            ? loc.text(es: "Desactivar bandas Zebra", en: "Disable Zebra Striping")
+                            : loc.text(es: "Activar bandas Zebra", en: "Enable Zebra Striping"),
+                        systemImage: "line.3.horizontal"
+                    )
+                }
+                Button { isStatsPopoverPresented = true } label: {
+                    Label(loc.text(es: "Estadísticas de hoja y columna…", en: "Sheet & Column Statistics…"), systemImage: "chart.bar.xaxis")
+                }
+            }
+
+            Section(loc.text(es: "Exportar e Imprimir", en: "Export & Print")) {
+                Button {
                     if let onExportCSV {
-                        Button {
-                            commitPendingEdits()
-                            onExportCSV()
-                        } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: "tablecells.badge.ellipsis")
-                                    .font(.system(size: PreviewToolbarMetrics.iconSize, weight: .medium))
-                                Text("CSV")
-                                    .font(.system(size: PreviewToolbarMetrics.labelFontSize, weight: .medium))
-                            }
-                            .padding(.horizontal, 9)
-                        }
-                        .buttonStyle(PreviewToolbarButtonStyle(variant: .standard))
-                        .help(loc.text(es: "Exportar esta hoja a archivo .csv", en: "Export this sheet to a .csv file"))
+                        commitPendingEdits()
+                        onExportCSV()
+                    } else {
+                        exportTable(as: .csv)
                     }
-
-                    Divider().frame(height: 16)
-
-                    // Deshacer / Rehacer
-                    toolbarIconButton("arrow.uturn.backward", help: loc.text(es: "Deshacer (⌘Z)", en: "Undo (⌘Z)"), disabled: undoStack.isEmpty) {
-                        performUndo()
-                    }
-                    toolbarIconButton("arrow.uturn.forward", help: loc.text(es: "Rehacer (⇧⌘Z)", en: "Redo (⇧⌘Z)"), disabled: redoStack.isEmpty) {
-                        performRedo()
-                    }
-
-                    Divider().frame(height: 16)
-
-                    // Cortar / Copiar / Pegar
-                    toolbarIconButton("scissors", help: loc.text(es: "Cortar celdas seleccionadas (⌘X)", en: "Cut selected cells (⌘X)")) {
-                        cutSelectedCellsToClipboard()
-                    }
-                    toolbarIconButton("doc.on.doc", help: loc.text(es: "Copiar celdas (⌘C · compatible con Excel/Sheets)", en: "Copy cells (⌘C · Excel/Sheets compatible)")) {
-                        copySelectedCellsToClipboard()
-                    }
-                    toolbarIconButton("doc.on.clipboard", help: loc.text(es: "Pegar desde portapapeles (⌘V)", en: "Paste from clipboard (⌘V)")) {
-                        pasteClipboardIntoSelection()
-                    }
-
-                    Divider().frame(height: 16)
-
-                    // Insertar / Eliminar Filas y Columnas
-                    toolbarIconButton("plus.rectangle.on.rectangle", help: loc.text(es: "Insertar fila debajo", en: "Insert row below")) {
-                        insertRowAfterSelection()
-                    }
-                    toolbarIconButton("minus.rectangle", help: loc.text(es: "Eliminar fila seleccionada", en: "Delete selected row"), disabled: table.rows.count <= 1) {
-                        deleteSelectedRow()
-                    }
-                    toolbarIconButton("rectangle.split.2x1", help: loc.text(es: "Agregar columna", en: "Add column")) {
-                        addColumn()
-                    }
-
-                    Divider().frame(height: 16)
-                } else {
-                    Text(loc.text(es: "Solo lectura", en: "Read-Only"))
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(Color.primary.opacity(0.06), in: Capsule())
-
-                    toolbarIconButton("doc.on.doc", help: loc.text(es: "Copiar celdas seleccionadas (⌘C)", en: "Copy selected cells (⌘C)")) {
-                        copySelectedCellsToClipboard()
-                    }
-
-                    Divider().frame(height: 16)
+                } label: {
+                    Label(loc.text(es: "Exportar como CSV (.csv)…", en: "Export as CSV (.csv)…"), systemImage: "tablecells")
+                }
+                Button { exportTable(as: .tsv) } label: {
+                    Label(loc.text(es: "Exportar como TSV (.tsv)…", en: "Export as TSV (.tsv)…"), systemImage: "list.bullet.rectangle")
+                }
+                Button { exportTable(as: .json) } label: {
+                    Label(loc.text(es: "Exportar como JSON (.json)…", en: "Export as JSON (.json)…"), systemImage: "curlybraces")
+                }
+                Button { exportTable(as: .markdown) } label: {
+                    Label(loc.text(es: "Exportar como Markdown (.md)…", en: "Export as Markdown (.md)…"), systemImage: "doc.plaintext")
+                }
+                Button { exportTable(as: .html) } label: {
+                    Label(loc.text(es: "Exportar como HTML (.html)…", en: "Export as HTML (.html)…"), systemImage: "chevron.left.forwardslash.chevron.right")
+                }
+                Button { exportTable(as: .pdf) } label: {
+                    Label(loc.text(es: "Exportar como PDF (.pdf)…", en: "Export as PDF (.pdf)…"), systemImage: "doc.richtext")
                 }
 
-                // Ordenar A-Z / Z-A por columna activa
-                toolbarIconButton("arrow.up.arrow.down", help: loc.text(es: "Ordenar columna seleccionada A → Z", en: "Sort selected column A → Z")) {
-                    sortByColumn(selectedCell?.col ?? 0, direction: .ascending)
+                Divider()
+
+                Button { printCurrentTable() } label: {
+                    Label(loc.text(es: "Imprimir (⌘P)…", en: "Print (⌘P)…"), systemImage: "printer")
                 }
-                toolbarIconButton("arrow.down.to.line", help: loc.text(es: "Ordenar columna seleccionada Z → A", en: "Sort selected column Z → A")) {
-                    sortByColumn(selectedCell?.col ?? 0, direction: .descending)
-                }
-                toolbarIconButton("arrow.left.and.right.text.vertical", help: loc.text(es: "Auto-ajustar ancho de columnas", en: "Auto-fit column widths")) {
-                    autoFitColumns(initial: false)
-                }
+            }
+        }
+    }
 
-                if isCSVMode {
-                    Divider().frame(height: 16)
+    // MARK: - Barra Inline de Buscar y Reemplazar (⌘F)
 
-                    Menu {
-                        ForEach(CSVDelimiterOption.allCases) { opt in
-                            Button {
-                                csvDelimiterOption = opt
-                                onReloadCSVDelimiter?(opt)
-                            } label: {
-                                HStack {
-                                    Text(opt.localizedTitle(using: loc))
-                                    if csvDelimiterOption == opt {
-                                        Image(systemName: "checkmark")
-                                    }
-                                }
-                            }
-                        }
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "line.3.horizontal.decrease")
-                                .font(.system(size: PreviewToolbarMetrics.iconSize, weight: .medium))
-                            Text("\(loc.text(es: "Sep:", en: "Sep:")) \(csvDelimiterOption == .auto ? (detectedDelimiterLabel ?? "Auto") : csvDelimiterOption.displaySymbol)")
-                                .font(.system(size: PreviewToolbarMetrics.labelFontSize, weight: .medium))
-                            Image(systemName: "chevron.down")
-                                .font(.system(size: 9.5, weight: .semibold))
-                                .foregroundStyle(.secondary)
-                        }
-                        .padding(.horizontal, 9)
-                        .frame(height: PreviewToolbarMetrics.controlHeight)
-                        .background(
-                            RoundedRectangle(cornerRadius: PreviewToolbarMetrics.cornerRadius, style: .continuous)
-                                .fill(Color.primary.opacity(0.085))
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: PreviewToolbarMetrics.cornerRadius, style: .continuous)
-                                .strokeBorder(Color.primary.opacity(0.11), lineWidth: 0.75)
-                        )
-                    }
-                    .menuStyle(.borderlessButton)
-                    .menuIndicator(.hidden)
-                    .fixedSize()
-                    .help(loc.text(es: "Cambiar delimitador del archivo CSV", en: "Change CSV delimiter"))
+    private var findAndReplaceBar: some View {
+        let matchStatusText: String = {
+            if findQuery.isEmpty { return "" }
+            if findMatches.isEmpty { return "0/0" }
+            return "\(currentFindMatchIndex + 1)/\(findMatches.count)"
+        }()
 
-                    Toggle(isOn: $firstRowIsHeader) {
-                        Text(loc.text(es: "Encabezado fijo", en: "Header Row"))
-                            .font(.system(size: PreviewToolbarMetrics.labelFontSize))
-                    }
-                    .toggleStyle(.checkbox)
-                    .controlSize(.small)
-                }
-
-                Divider().frame(height: 16)
-
-                // Buscador / Filtro en vivo (altura unificada 26 pt)
+        return ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
                 HStack(spacing: 5) {
                     Image(systemName: "magnifyingglass")
-                        .font(.system(size: PreviewToolbarMetrics.iconSize - 0.5, weight: .medium))
+                        .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(.secondary)
-                    TextField(loc.text(es: "Filtrar filas (⌘F)…", en: "Filter rows (⌘F)…"), text: $searchQuery)
+                    TextField(loc.text(es: "Buscar en celdas…", en: "Find in cells…"), text: $findQuery)
                         .textFieldStyle(.plain)
-                        .font(.system(size: PreviewToolbarMetrics.labelFontSize))
-                        .frame(width: 145)
-                        .focused($isSearchFieldFocused)
-                    if !searchQuery.isEmpty {
+                        .font(.system(size: 12))
+                        .frame(width: 150)
+                        .focused($isFindFieldFocused)
+                        .onSubmit {
+                            navigateFindMatch(delta: 1)
+                        }
+                    if !matchStatusText.isEmpty {
+                        Text(matchStatusText)
+                            .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+                            .foregroundStyle(findMatches.isEmpty ? Color.orange : Color.secondary)
+                    }
+                    if !findQuery.isEmpty {
                         Button {
-                            searchQuery = ""
+                            findQuery = ""
+                            findMatches = []
                         } label: {
                             Image(systemName: "xmark.circle.fill")
-                                .font(.system(size: 12))
+                                .font(.system(size: 11.5))
                                 .foregroundStyle(.secondary)
                         }
                         .buttonStyle(.plain)
                     }
                 }
                 .padding(.horizontal, 8)
-                .frame(height: PreviewToolbarMetrics.controlHeight)
-                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: PreviewToolbarMetrics.cornerRadius, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: PreviewToolbarMetrics.cornerRadius, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.75)
-                )
+                .frame(height: PreviewRibbonPalette.controlHeight)
+                .background(PreviewRibbonPalette.controlFill, in: RoundedRectangle(cornerRadius: PreviewRibbonPalette.cornerRadius, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: PreviewRibbonPalette.cornerRadius, style: .continuous).strokeBorder(PreviewRibbonPalette.controlStroke, lineWidth: 0.75))
+
+                PreviewRibbonIconButton(
+                    "chevron.up",
+                    accentColor: accentColor,
+                    help: loc.text(es: "Coincidencia anterior", en: "Previous match"),
+                    disabled: findMatches.isEmpty
+                ) {
+                    navigateFindMatch(delta: -1)
+                }
+                PreviewRibbonIconButton(
+                    "chevron.down",
+                    accentColor: accentColor,
+                    help: loc.text(es: "Siguiente coincidencia", en: "Next match"),
+                    disabled: findMatches.isEmpty
+                ) {
+                    navigateFindMatch(delta: 1)
+                }
+
+                PreviewRibbonToggleButton(
+                    character: "Aa",
+                    isOn: findCaseSensitive,
+                    accentColor: accentColor,
+                    help: loc.text(es: "Distinguir mayúsculas y minúsculas", en: "Match case")
+                ) {
+                    findCaseSensitive.toggle()
+                }
+
+                if isEditingEnabled {
+                    PreviewRibbonDivider(height: 14)
+
+                    TextField(loc.text(es: "Reemplazar con…", en: "Replace with…"), text: $replaceQuery)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12))
+                        .padding(.horizontal, 8)
+                        .frame(width: 145, height: PreviewRibbonPalette.controlHeight)
+                        .background(PreviewRibbonPalette.controlFill, in: RoundedRectangle(cornerRadius: PreviewRibbonPalette.cornerRadius, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: PreviewRibbonPalette.cornerRadius, style: .continuous).strokeBorder(PreviewRibbonPalette.controlStroke, lineWidth: 0.75))
+
+                    PreviewRibbonPillButton(
+                        loc.text(es: "Reemplazar", en: "Replace"),
+                        variant: .standard,
+                        accentColor: accentColor,
+                        disabled: findMatches.isEmpty
+                    ) {
+                        replaceCurrentMatch()
+                    }
+
+                    PreviewRibbonPillButton(
+                        loc.text(es: "Reemplazar todo", en: "Replace All"),
+                        variant: .standard,
+                        accentColor: accentColor,
+                        disabled: findMatches.isEmpty
+                    ) {
+                        replaceAllMatches()
+                    }
+                }
+
+                PreviewRibbonIconButton(
+                    "xmark",
+                    accentColor: accentColor,
+                    help: loc.text(es: "Cerrar buscar y reemplazar", en: "Close Find & Replace")
+                ) {
+                    isFindReplaceVisible = false
+                }
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
+            .padding(.horizontal, PreviewRibbonPalette.rowHorizontalPadding)
+            .padding(.vertical, 5)
         }
-        .background(Color.primary.opacity(0.03))
+        .background(PreviewRibbonPalette.secondaryRowBackground)
     }
 
-    // MARK: - Barra 2: Formato Estilo LibreOffice Calc + Barra de Fórmula (fx)
+    // MARK: - Barra de Fórmula (fx) + Filtro Rápido de Filas
 
-    private var secondaryFormatAndFormulaBar: some View {
+    private var formulaAndFilterStripBar: some View {
         HStack(spacing: 8) {
-            if showFormattingControls {
-                HStack(spacing: 3) {
-                    formatToggleButton(label: "B", bold: true, active: activeCellStyle.isBold, help: loc.text(es: "Negrita (⌘B)", en: "Bold (⌘B)")) {
-                        toggleBoldOnSelection()
+            if isEditingEnabled {
+                SpreadsheetFormulaBarField(
+                    cellLabel: activeCellLabel,
+                    externalText: activeCellEditableText,
+                    hasSelection: selectedCell != nil,
+                    accentColor: accentColor,
+                    placeholder: loc.text(es: "Valor o fórmula (ej. =SUM(B2:B20))…", en: "Cell value or formula (e.g. =SUM(B2:B20))…"),
+                    applyTitle: loc.text(es: "Aplicar", en: "Apply"),
+                    onCommit: { newValue in
+                        applyFormulaBarEdit(newValue)
                     }
-                    formatToggleButton(label: "I", italic: true, active: activeCellStyle.isItalic, help: loc.text(es: "Cursiva (⌘I)", en: "Italic (⌘I)")) {
-                        toggleItalicOnSelection()
-                    }
+                )
+            } else {
+                Text(activeCellLabel)
+                    .font(.system(size: 11.5, weight: .bold, design: .monospaced))
+                    .foregroundStyle(accentColor)
+                    .frame(minWidth: 52, minHeight: PreviewRibbonPalette.controlHeight, maxHeight: PreviewRibbonPalette.controlHeight)
+                    .padding(.horizontal, 8)
+                    .background(accentColor.opacity(0.11), in: RoundedRectangle(cornerRadius: PreviewRibbonPalette.cornerRadius, style: .continuous))
 
-                    Divider().frame(height: 14).padding(.horizontal, 2)
+                Text(activeCellEditableText)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
 
-                    toolbarIconButton("text.alignleft", active: activeCellStyle.alignment == .leading, help: loc.text(es: "Alinear a la izquierda", en: "Align left")) {
-                        setAlignmentOnSelection(.leading)
-                    }
-                    toolbarIconButton("text.aligncenter", active: activeCellStyle.alignment == .center, help: loc.text(es: "Centrar", en: "Align center")) {
-                        setAlignmentOnSelection(.center)
-                    }
-                    toolbarIconButton("text.alignright", active: activeCellStyle.alignment == .trailing, help: loc.text(es: "Alinear a la derecha", en: "Align right")) {
-                        setAlignmentOnSelection(.trailing)
-                    }
-
-                    Divider().frame(height: 14).padding(.horizontal, 2)
-
-                    // Color de texto de celda
-                    Menu {
-                        cellColorMenuButtons(isBackground: false)
-                    } label: {
-                        HStack(spacing: 3) {
-                            Image(systemName: "textformat")
-                                .font(.system(size: PreviewToolbarMetrics.iconSize, weight: .semibold))
-                            Image(systemName: "chevron.down")
-                                .font(.system(size: 8.5, weight: .semibold))
-                                .foregroundStyle(.secondary)
-                        }
-                        .frame(width: 36, height: PreviewToolbarMetrics.controlHeight)
-                        .background(
-                            RoundedRectangle(cornerRadius: PreviewToolbarMetrics.cornerRadius, style: .continuous)
-                                .fill(Color.primary.opacity(0.085))
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: PreviewToolbarMetrics.cornerRadius, style: .continuous)
-                                .strokeBorder(Color.primary.opacity(0.11), lineWidth: 0.75)
-                        )
-                    }
-                    .menuStyle(.borderlessButton)
-                    .menuIndicator(.hidden)
-                    .fixedSize()
-                    .help(loc.text(es: "Color de texto de celda", en: "Cell text color"))
-
-                    // Color de relleno de celda
-                    Menu {
-                        cellColorMenuButtons(isBackground: true)
-                    } label: {
-                        HStack(spacing: 3) {
-                            Image(systemName: "paintbrush.fill")
-                                .font(.system(size: PreviewToolbarMetrics.iconSize, weight: .medium))
-                            Image(systemName: "chevron.down")
-                                .font(.system(size: 8.5, weight: .semibold))
-                                .foregroundStyle(.secondary)
-                        }
-                        .frame(width: 36, height: PreviewToolbarMetrics.controlHeight)
-                        .background(
-                            RoundedRectangle(cornerRadius: PreviewToolbarMetrics.cornerRadius, style: .continuous)
-                                .fill(Color.primary.opacity(0.085))
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: PreviewToolbarMetrics.cornerRadius, style: .continuous)
-                                .strokeBorder(Color.primary.opacity(0.11), lineWidth: 0.75)
-                        )
-                    }
-                    .menuStyle(.borderlessButton)
-                    .menuIndicator(.hidden)
-                    .fixedSize()
-                    .help(loc.text(es: "Color de relleno de celda", en: "Cell background color"))
-
-                    toolbarIconButton("text.justify.left", active: wrapText, help: loc.text(es: "Ajustar texto en varias líneas (Wrap)", en: "Wrap text")) {
-                        wrapText.toggle()
-                    }
-                }
-
-                Divider().frame(height: 16)
+                Spacer(minLength: 8)
             }
 
-            // Referencia de celda activa (ej. B4) + Barra fx aislada (0% re-render de la grilla al escribir)
-            SpreadsheetFormulaBarField(
-                cellLabel: activeCellLabel,
-                externalText: activeCellEditableText,
-                hasSelection: selectedCell != nil,
-                placeholder: loc.text(es: "Valor o fórmula de la celda seleccionada…", en: "Selected cell value or formula…"),
-                applyTitle: loc.text(es: "Aplicar", en: "Apply"),
-                onCommit: { newValue in
-                    applyFormulaBarEdit(newValue)
-                }
+            PreviewRibbonDivider(height: 16)
+
+            // Filtro rápido en vivo siempre accesible sin saturar la Fila 1
+            PreviewRibbonSearchField(
+                text: $searchQuery,
+                placeholder: loc.text(es: "Filtrar filas…", en: "Filter rows…"),
+                matchStatus: searchQuery.isEmpty ? nil : "\(cachedVisibleRowIndices.count)",
+                width: 140
             )
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, PreviewRibbonPalette.rowHorizontalPadding)
         .padding(.vertical, 5)
-        .background(Color.primary.opacity(0.02))
-    }
-
-    @ViewBuilder
-    private func cellColorMenuButtons(isBackground: Bool) -> some View {
-        let palette: [(es: String, en: String, hex: String?)] = [
-            ("Sin color (Automático)", "Default (None)", nil),
-            ("Azul", "Blue", isBackground ? "DCEBFF" : "1D4ED8"),
-            ("Verde", "Green", isBackground ? "DCFCE7" : "15803D"),
-            ("Amarillo / Ámbar", "Amber / Yellow", isBackground ? "FEF3C7" : "B45309"),
-            ("Rojo / Coral", "Red / Coral", isBackground ? "FEE2E2" : "DC2626"),
-            ("Violeta", "Purple", isBackground ? "F3E8FF" : "7E22CE"),
-            ("Gris suave", "Soft Gray", isBackground ? "E5E7EB" : "4B5563")
-        ]
-        ForEach(palette, id: \.en) { item in
-            Button(loc.text(es: item.es, en: item.en)) {
-                applyColorToSelection(hex: item.hex, isBackground: isBackground)
-            }
-        }
+        .background(Color(nsColor: .controlBackgroundColor).opacity(0.55))
     }
 
     // MARK: - Grilla Nativa AppKit (`NSTableView`) de Alto Rendimiento (120 FPS)
@@ -509,9 +1142,15 @@ public struct SpreadsheetEditorView: View {
             NativeSpreadsheetGridView(
                 table: table,
                 visibleRowIndices: cachedVisibleRowIndices,
+                displayColumnCount: virtualColumnCount,
                 firstRowIsHeader: firstRowIsHeader,
                 isEditingEnabled: isEditingEnabled,
                 wrapText: wrapText,
+                fontFamily: gridFontFamily,
+                fontSize: gridFontSize,
+                zoomPercent: zoomPercent,
+                showGridlines: showGridlines,
+                showZebraStriping: showZebraStriping,
                 sortColumn: sortColumn,
                 sortDirection: sortDirection,
                 selectedCell: selectedCell,
@@ -521,6 +1160,7 @@ public struct SpreadsheetEditorView: View {
                 dataVersion: dataVersion,
                 selectionVersion: selectionVersion,
                 columnWidthVersion: columnWidthVersion,
+                scrollToSelectionVersion: scrollToSelectionVersion,
                 onSelectCell: { coord, mods in
                     handleCellClick(coord, modifiers: mods)
                 },
@@ -551,85 +1191,227 @@ public struct SpreadsheetEditorView: View {
             if cachedVisibleRowIndices.isEmpty && !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 Text(loc.text(es: "No hay filas que coincidan con el filtro.", en: "No rows match the current filter."))
                     .font(.system(size: 12.5))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color(red: 0x37 / 255.0, green: 0x41 / 255.0, blue: 0x51 / 255.0))
                     .padding(.horizontal, 16)
                     .padding(.vertical, 10)
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .background(Color(red: 0xF3 / 255.0, green: 0xF4 / 255.0, blue: 0xF6 / 255.0), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color(red: 0xD1 / 255.0, green: 0xD5 / 255.0, blue: 0xDB / 255.0), lineWidth: 0.75))
             }
         }
-        .background(Color(nsColor: .textBackgroundColor))
+        .background(Color.white)
     }
 
-    // MARK: - Barra de Estado Inferior (Filas × Columnas + Estadísticas Numéricas en Vivo)
+    // MARK: - Barra Inferior de Estado Unificada (`PreviewStatusFooterBar`)
 
-    private var bottomStatusBar: some View {
+    private var unifiedFooterBar: some View {
         let stats = cachedSelectionStats
         let visibleCount = cachedVisibleRowIndices.count
         let totalDataRows = max(0, table.rows.count - dataStartRowIndex)
 
-        return HStack(spacing: 12) {
-            if !searchQuery.isEmpty {
-                Text(loc.text(
-                    es: "\(visibleCount) de \(totalDataRows) filas · \(table.columnCount) cols",
-                    en: "\(visibleCount) of \(totalDataRows) rows · \(table.columnCount) cols"
-                ))
-            } else {
-                Text(loc.text(
-                    es: "\(totalDataRows) filas · \(table.columnCount) columnas",
-                    en: "\(totalDataRows) rows · \(table.columnCount) columns"
-                ))
-            }
+        var parts: [String] = []
+        if !searchQuery.isEmpty {
+            parts.append(loc.text(
+                es: "\(visibleCount)/\(totalDataRows) filas × \(table.columnCount) cols",
+                en: "\(visibleCount)/\(totalDataRows) rows × \(table.columnCount) cols"
+            ))
+        } else {
+            parts.append(loc.text(
+                es: "\(totalDataRows) filas × \(table.columnCount) cols",
+                en: "\(totalDataRows) rows × \(table.columnCount) cols"
+            ))
+        }
 
-            if let encodingLabel {
-                Text("· \(encodingLabel)")
-                    .foregroundStyle(.tertiary)
-            }
-            if let detectedDelimiterLabel, isCSVMode {
-                Text("· \(loc.text(es: "Delimitador", en: "Delimiter")): \(detectedDelimiterLabel)")
-                    .foregroundStyle(.tertiary)
-            }
+        parts.append(activeCellLabel)
 
-            if let statusToast {
-                Text("· \(statusToast)")
-                    .foregroundStyle(Color.accentColor)
-                    .fontWeight(.medium)
-            }
-
-            Spacer(minLength: 8)
-
-            if stats.totalSelected > 1 || stats.numericCount > 0 {
-                HStack(spacing: 10) {
-                    if let rect = selectedDisplayRect, rect.cellCount > 1 {
-                        Text(loc.text(
-                            es: "\(rect.rowCount)F × \(rect.colCount)C",
-                            en: "\(rect.rowCount)R × \(rect.colCount)C"
-                        ))
-                        .fontWeight(.semibold)
-                        .foregroundStyle(Color.accentColor)
-                    }
-                    Text("\(loc.text(es: "Conteo", en: "Count")): \(stats.nonEmptyCount)")
-                    if stats.numericCount > 0 {
-                        Text("\(loc.text(es: "Suma", en: "Sum")): \(formatStatNumber(stats.sum))")
-                            .fontWeight(.semibold)
-                        Text("\(loc.text(es: "Prom", en: "Avg")): \(formatStatNumber(stats.average))")
-                        if stats.numericCount > 1 {
-                            Text("\(loc.text(es: "Mín", en: "Min")): \(formatStatNumber(stats.min))")
-                            Text("\(loc.text(es: "Máx", en: "Max")): \(formatStatNumber(stats.max))")
-                        }
-                    }
+        if stats.totalSelected > 1 || stats.numericCount > 0 {
+            parts.append("\(loc.text(es: "Conteo", en: "Count")): \(stats.nonEmptyCount)")
+            if stats.numericCount > 0 {
+                parts.append("\(loc.text(es: "Suma", en: "Sum")): \(formatStatNumber(stats.sum))")
+                parts.append("\(loc.text(es: "Prom", en: "Avg")): \(formatStatNumber(stats.average))")
+                if stats.numericCount > 1 {
+                    parts.append("\(loc.text(es: "Mín", en: "Min")): \(formatStatNumber(stats.min))")
+                    parts.append("\(loc.text(es: "Máx", en: "Max")): \(formatStatNumber(stats.max))")
                 }
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
             }
         }
-        .font(.system(size: 11))
-        .foregroundStyle(.secondary)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
-        .background(Color.primary.opacity(0.03))
+
+        if isCSVMode, let detectedDelimiterLabel {
+            parts.append("\(loc.text(es: "Sep", en: "Sep")): \(detectedDelimiterLabel)")
+        }
+        if let encodingLabel {
+            parts.append(encodingLabel)
+        }
+
+        return PreviewStatusFooterBar(
+            statsText: parts.joined(separator: "  ·  "),
+            statusMessage: localToast ?? statusToast,
+            isError: localToast != nil ? localToastIsError : false,
+            badgeText: effectiveBadgeText,
+            badgeColor: accentColor,
+            zoomPercent: zoomPercent,
+            onZoomOut: { adjustZoom(by: -25) },
+            onZoomIn: { adjustZoom(by: 25) },
+            onSelectZoom: { setZoom($0) },
+            onZoomFit: { setZoom(100) }
+        ) {
+            if hasUnsavedChanges {
+                HStack(spacing: 4) {
+                    Circle()
+                        .fill(PreviewRibbonPalette.dirtyIndicatorColor)
+                        .frame(width: 6, height: 6)
+                    Text(loc.text(es: "Sin guardar", en: "Unsaved"))
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(.orange)
+                }
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(Color.orange.opacity(0.11), in: Capsule())
+            }
+        }
     }
 
-    // MARK: - Inicialización, Caché de Filtros y Estadísticas
+    // MARK: - Popovers (Renombrar Encabezado, Rellenar Vacíos, Estadísticas)
+
+    private var renameHeaderPopoverContent: some View {
+        let colIdx = selectedCell?.col ?? 0
+        let colLetter = SpreadsheetTableData.excelColumnName(for: colIdx)
+        return VStack(alignment: .leading, spacing: 10) {
+            Text(loc.text(es: "Renombrar columna \(colLetter)", en: "Rename Column \(colLetter)"))
+                .font(.system(size: 12, weight: .semibold))
+
+            TextField(loc.text(es: "Nombre del encabezado…", en: "Column header name…"), text: $renameHeaderDraft)
+                .textFieldStyle(.roundedBorder)
+                .frame(width: 220)
+                .onSubmit { commitRenameHeader() }
+
+            HStack {
+                Spacer()
+                Button(loc.text(es: "Cancelar", en: "Cancel")) {
+                    isRenameHeaderPresented = false
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
+                Button(loc.text(es: "Aplicar", en: "Apply")) {
+                    commitRenameHeader()
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+            }
+        }
+        .padding(12)
+    }
+
+    private var fillEmptyCellsPopoverContent: some View {
+        let scopeText = selectedRange.count > 1
+            ? loc.text(es: "En las \(selectedRange.count) celdas seleccionadas", en: "In the \(selectedRange.count) selected cells")
+            : loc.text(es: "En todas las celdas vacías de la tabla", en: "In all empty cells of the table")
+
+        return VStack(alignment: .leading, spacing: 10) {
+            Text(loc.text(es: "Rellenar celdas vacías", en: "Fill Empty Cells"))
+                .font(.system(size: 12, weight: .semibold))
+            Text(scopeText)
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+
+            TextField(loc.text(es: "Valor (ej. 0, N/A, -)", en: "Value (e.g. 0, N/A, -)"), text: $fillEmptyDraft)
+                .textFieldStyle(.roundedBorder)
+                .frame(width: 220)
+                .onSubmit { performFillEmptyCells() }
+
+            HStack {
+                Spacer()
+                Button(loc.text(es: "Cancelar", en: "Cancel")) {
+                    isFillEmptyPresented = false
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
+                Button(loc.text(es: "Rellenar", en: "Fill")) {
+                    performFillEmptyCells()
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+            }
+        }
+        .padding(12)
+    }
+
+    private var sheetStatsPopoverContent: some View {
+        let activeCol = selectedCell?.col ?? 0
+        let colLetter = SpreadsheetTableData.excelColumnName(for: activeCol)
+        let colHeader = (firstRowIsHeader && !table.rows.isEmpty && activeCol < table.rows[0].count && !table.rows[0][activeCol].isEmpty)
+            ? "\(colLetter) · \(table.rows[0][activeCol])"
+            : colLetter
+        let colValues: [String] = (dataStartRowIndex..<table.rows.count).map { table.value(at: $0, col: activeCol) }
+        let colStats = SpreadsheetTableData.computeStats(for: colValues)
+
+        let totalCells = table.rows.count * table.columnCount
+        var nonEmptyTotal = 0
+        for row in table.rows {
+            for cell in row where !cell.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                nonEmptyTotal += 1
+            }
+        }
+
+        return VStack(alignment: .leading, spacing: 10) {
+            Label(
+                loc.text(es: "Estadísticas de «\(table.sheetName)»", en: "Statistics for \"\(table.sheetName)\""),
+                systemImage: "chart.bar.xaxis"
+            )
+            .font(.system(size: 12.5, weight: .semibold))
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 4) {
+                statRow(loc.text(es: "Filas totales", en: "Total Rows"), "\(table.rows.count)")
+                statRow(loc.text(es: "Columnas", en: "Columns"), "\(table.columnCount)")
+                statRow(loc.text(es: "Celdas con datos", en: "Non-Empty Cells"), "\(nonEmptyTotal) / \(totalCells)")
+                statRow(loc.text(es: "Fórmulas", en: "Formulas"), "\(table.formulas.count)")
+                if showFormattingControls {
+                    statRow(loc.text(es: "Celdas con estilo", en: "Styled Cells"), "\(table.styles.count)")
+                }
+                if let encodingLabel {
+                    statRow(loc.text(es: "Codificación", en: "Encoding"), encodingLabel)
+                }
+                if isCSVMode, let detectedDelimiterLabel {
+                    statRow(loc.text(es: "Delimitador", en: "Delimiter"), detectedDelimiterLabel)
+                }
+            }
+
+            Divider()
+
+            Text(loc.text(es: "Columna activa: \(colHeader)", en: "Active Column: \(colHeader)"))
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(.secondary)
+
+            VStack(alignment: .leading, spacing: 4) {
+                statRow(loc.text(es: "Valores no vacíos", en: "Non-Empty"), "\(colStats.nonEmptyCount)")
+                statRow(loc.text(es: "Valores numéricos", en: "Numeric Values"), "\(colStats.numericCount)")
+                if colStats.numericCount > 0 {
+                    statRow(loc.text(es: "Suma (SUM)", en: "Sum (SUM)"), formatStatNumber(colStats.sum))
+                    statRow(loc.text(es: "Promedio (AVG)", en: "Average (AVG)"), formatStatNumber(colStats.average))
+                    statRow(loc.text(es: "Mínimo (MIN)", en: "Minimum (MIN)"), formatStatNumber(colStats.min))
+                    statRow(loc.text(es: "Máximo (MAX)", en: "Maximum (MAX)"), formatStatNumber(colStats.max))
+                }
+            }
+        }
+        .padding(14)
+        .frame(width: 260)
+    }
+
+    private func statRow(_ label: String, _ value: String) -> some View {
+        HStack {
+            Text(label)
+                .font(.system(size: 11.5))
+                .foregroundStyle(.secondary)
+            Spacer()
+            Text(value)
+                .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
+        }
+    }
+
+    // MARK: - Inicialización, Filtros y Estadísticas
 
     private func initializeGridState() {
         let initialCoord = SpreadsheetCellCoord(row: dataStartRowIndex, col: 0)
@@ -650,19 +1432,19 @@ public struct SpreadsheetEditorView: View {
     private func rebuildFilteredRows(immediate: Bool) {
         searchDebounceTask?.cancel()
         let startRow = dataStartRowIndex
-        let totalRows = table.rows.count
         let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        guard totalRows > startRow else {
-            cachedVisibleRowIndices = []
-            selectedDisplayRect = nil
+        if query.isEmpty {
+            let totalVisible = max(startRow + 1, virtualRowCount)
+            cachedVisibleRowIndices = Array(startRow..<totalVisible)
+            syncDisplayRectAfterRowChange()
             dataVersion &+= 1
             return
         }
 
-        if query.isEmpty {
-            cachedVisibleRowIndices = Array(startRow..<totalRows)
-            syncDisplayRectAfterRowChange()
+        guard table.rows.count > startRow else {
+            cachedVisibleRowIndices = []
+            selectedDisplayRect = nil
             dataVersion &+= 1
             return
         }
@@ -728,16 +1510,12 @@ public struct SpreadsheetEditorView: View {
             cachedSelectionStats = .empty
             return
         }
-        // Evitar bloquear el hilo principal si el usuario seleccionó > 20,000 celdas
         if coords.count > 20_000 {
             cachedSelectionStats = SpreadsheetSelectionStats(
                 totalSelected: coords.count,
                 nonEmptyCount: coords.count,
                 numericCount: 0,
-                sum: 0,
-                average: 0,
-                min: 0,
-                max: 0
+                sum: 0, average: 0, min: 0, max: 0
             )
             return
         }
@@ -745,7 +1523,11 @@ public struct SpreadsheetEditorView: View {
         cachedSelectionStats = SpreadsheetTableData.computeStats(for: values)
     }
 
-    // MARK: - Acciones de Selección, Edición, Undo/Redo y Portapapeles
+    // MARK: - Selección, Edición y Undo/Redo Aislado por Hoja
+
+    private func activeTargetCoords() -> [SpreadsheetCellCoord] {
+        selectedRange.isEmpty ? (selectedCell.map { [$0] } ?? []) : Array(selectedRange)
+    }
 
     private func handleDisplayRangeSelection(
         _ rect: SpreadsheetDisplayRect,
@@ -764,10 +1546,7 @@ public struct SpreadsheetEditorView: View {
                 totalSelected: rect.cellCount,
                 nonEmptyCount: rect.cellCount,
                 numericCount: 0,
-                sum: 0,
-                average: 0,
-                min: 0,
-                max: 0
+                sum: 0, average: 0, min: 0, max: 0
             )
         }
         selectionVersion &+= 1
@@ -830,16 +1609,17 @@ public struct SpreadsheetEditorView: View {
 
     private func selectEntireRow(_ rowIdx: Int) {
         commitPendingEdits()
+        let cols = virtualColumnCount
         var next = Set<SpreadsheetCellCoord>()
-        next.reserveCapacity(table.columnCount)
-        for c in 0..<table.columnCount {
+        next.reserveCapacity(cols)
+        for c in 0..<cols {
             next.insert(SpreadsheetCellCoord(row: rowIdx, col: c))
         }
         selectedCell = SpreadsheetCellCoord(row: rowIdx, col: 0)
         selectionAnchor = selectedCell
         selectedRange = next
-        if let dRow = cachedVisibleRowIndices.firstIndex(of: rowIdx), table.columnCount > 0 {
-            selectedDisplayRect = SpreadsheetDisplayRect(anchorRow: dRow, anchorCol: 0, endRow: dRow, endCol: table.columnCount - 1)
+        if let dRow = cachedVisibleRowIndices.firstIndex(of: rowIdx), cols > 0 {
+            selectedDisplayRect = SpreadsheetDisplayRect(anchorRow: dRow, anchorCol: 0, endRow: dRow, endCol: cols - 1)
         } else {
             selectedDisplayRect = nil
         }
@@ -850,11 +1630,17 @@ public struct SpreadsheetEditorView: View {
     private func selectAllDataCells() {
         commitPendingEdits()
         guard !cachedVisibleRowIndices.isEmpty, table.columnCount > 0 else { return }
+        let populatedEndDisplayRow: Int = {
+            if let lastPopulated = cachedVisibleRowIndices.lastIndex(where: { $0 < table.rows.count }) {
+                return lastPopulated
+            }
+            return cachedVisibleRowIndices.count - 1
+        }()
         let rect = SpreadsheetDisplayRect(
             anchorRow: 0,
             anchorCol: 0,
-            endRow: cachedVisibleRowIndices.count - 1,
-            endCol: table.columnCount - 1
+            endRow: populatedEndDisplayRow,
+            endCol: max(0, table.columnCount - 1)
         )
         selectedCell = SpreadsheetCellCoord(row: cachedVisibleRowIndices[0], col: 0)
         selectionAnchor = selectedCell
@@ -864,18 +1650,37 @@ public struct SpreadsheetEditorView: View {
         selectionVersion &+= 1
     }
 
+    private func focusCell(_ coord: SpreadsheetCellCoord) {
+        selectedCell = coord
+        selectionAnchor = coord
+        selectedRange = [coord]
+        if let dRow = cachedVisibleRowIndices.firstIndex(of: coord.row) {
+            selectedDisplayRect = SpreadsheetDisplayRect(anchorRow: dRow, anchorCol: coord.col, endRow: dRow, endCol: coord.col)
+        } else {
+            selectedDisplayRect = nil
+        }
+        recomputeSelectionStats()
+        selectionVersion &+= 1
+        scrollToSelectionVersion &+= 1
+    }
+
     private func commitCellEdit(at coord: SpreadsheetCellCoord, newValue: String) {
         let currentRaw = table.formulas[coord] ?? table.value(at: coord.row, col: coord.col)
         guard newValue != currentRaw else { return }
+        let prevRows = table.rows.count
+        let prevCols = table.columnCount
         pushUndoSnapshot()
         table.setValue(newValue, at: coord.row, col: coord.col)
+        if table.rows.count != prevRows || table.columnCount != prevCols {
+            rebuildFilteredRows(immediate: true)
+        }
         recomputeSelectionStats()
         dataVersion &+= 1
         onMarkDirty()
     }
 
     private func clearSelectedCells() {
-        let coords = selectedRange.isEmpty ? (selectedCell.map { [$0] } ?? []) : Array(selectedRange)
+        let coords = activeTargetCoords().filter { $0.row < table.rows.count && $0.col < table.columnCount }
         guard !coords.isEmpty else { return }
         pushUndoSnapshot()
         for coord in coords {
@@ -887,7 +1692,6 @@ public struct SpreadsheetEditorView: View {
     }
 
     private func commitPendingEdits() {
-        // Si un NSTextField está editando una celda dentro del panel activo, finalizar edición para persistir cambios
         if let win = NSApp.keyWindow, win.firstResponder is NSTextView {
             win.makeFirstResponder(nil)
         }
@@ -899,18 +1703,24 @@ public struct SpreadsheetEditorView: View {
     }
 
     private func pushUndoSnapshot() {
-        undoStack.append(table)
+        var stack = undoStacksBySheet[sheetKey] ?? []
+        stack.append(table)
         let maxSnapshots = table.rows.count > 5_000 ? 10 : 35
-        if undoStack.count > maxSnapshots {
-            undoStack.removeFirst()
+        if stack.count > maxSnapshots {
+            stack.removeFirst()
         }
-        redoStack.removeAll()
+        undoStacksBySheet[sheetKey] = stack
+        redoStacksBySheet[sheetKey] = []
     }
 
     private func performUndo() {
         commitPendingEdits()
-        guard let prev = undoStack.popLast() else { return }
-        redoStack.append(table)
+        var undo = undoStacksBySheet[sheetKey] ?? []
+        guard let prev = undo.popLast() else { return }
+        var redo = redoStacksBySheet[sheetKey] ?? []
+        redo.append(table)
+        undoStacksBySheet[sheetKey] = undo
+        redoStacksBySheet[sheetKey] = redo
         table = prev
         rebuildFilteredRows(immediate: true)
         recomputeSelectionStats()
@@ -920,8 +1730,12 @@ public struct SpreadsheetEditorView: View {
 
     private func performRedo() {
         commitPendingEdits()
-        guard let next = redoStack.popLast() else { return }
-        undoStack.append(table)
+        var redo = redoStacksBySheet[sheetKey] ?? []
+        guard let next = redo.popLast() else { return }
+        var undo = undoStacksBySheet[sheetKey] ?? []
+        undo.append(table)
+        undoStacksBySheet[sheetKey] = undo
+        redoStacksBySheet[sheetKey] = redo
         table = next
         rebuildFilteredRows(immediate: true)
         recomputeSelectionStats()
@@ -929,12 +1743,13 @@ public struct SpreadsheetEditorView: View {
         onMarkDirty()
     }
 
+    // MARK: - Portapapeles (Copiar en múltiples formatos, Cortar, Pegar)
+
     private func copySelectedCellsToClipboard() {
-        let coords = selectedRange.isEmpty ? (selectedCell.map { [$0] } ?? []) : Array(selectedRange)
+        let coords = activeTargetCoords()
         guard !coords.isEmpty else { return }
 
         let selectedRowSet = Set(coords.map(\.row))
-        // Respetar el orden visible (evitando filas en blanco fantasma cuando hay un filtro activo)
         let orderedRows: [Int] = {
             let visibleSelected = cachedVisibleRowIndices.filter { selectedRowSet.contains($0) }
             return visibleSelected.isEmpty ? selectedRowSet.sorted() : visibleSelected
@@ -954,14 +1769,49 @@ public struct SpreadsheetEditorView: View {
             matrix.append(rowSlice)
         }
         let tsv = CSVDocumentEngine.formatForClipboard(matrix: matrix)
+        writeToClipboard(tsv, toast: loc.text(es: "Selección copiada", en: "Selection copied"))
+    }
+
+    private func copyActiveCellValue() {
+        guard let c = selectedCell else { return }
+        writeToClipboard(table.value(at: c.row, col: c.col), toast: loc.text(es: "Celda copiada", en: "Cell copied"))
+    }
+
+    private func copySelectedRow() {
+        guard let rowIdx = selectedCell?.row, rowIdx >= 0, rowIdx < table.rows.count else { return }
+        let tsv = CSVDocumentEngine.formatForClipboard(matrix: [table.rows[rowIdx]])
+        writeToClipboard(tsv, toast: loc.text(es: "Fila copiada", en: "Row copied"))
+    }
+
+    private func copyTableAsTSV() {
+        let tsv = CSVDocumentEngine.formatForClipboard(matrix: table.trimmedRowsForCSV())
+        writeToClipboard(tsv, toast: loc.text(es: "Tabla copiada como TSV", en: "Table copied as TSV"))
+    }
+
+    private func copyTableAsMarkdown() {
+        let md = CSVDocumentEngine.formatAsMarkdownTable(rows: table.trimmedRowsForCSV(), firstRowIsHeader: firstRowIsHeader)
+        writeToClipboard(md, toast: loc.text(es: "Copiado como Markdown", en: "Copied as Markdown"))
+    }
+
+    private func copyTableAsJSON() {
+        let json = CSVDocumentEngine.formatAsJSON(rows: table.trimmedRowsForCSV(), firstRowIsHeader: firstRowIsHeader)
+        writeToClipboard(json, toast: loc.text(es: "Copiado como JSON", en: "Copied as JSON"))
+    }
+
+    private func copyFilePath(_ url: URL) {
+        writeToClipboard(url.path(percentEncoded: false), toast: loc.text(es: "Ruta copiada", en: "File path copied"))
+    }
+
+    private func writeToClipboard(_ text: String, toast: String) {
         let pb = NSPasteboard.general
         pb.clearContents()
-        pb.setString(tsv, forType: .string)
+        pb.setString(text, forType: .string)
+        showLocalToast(toast)
     }
 
     private func cutSelectedCellsToClipboard() {
         copySelectedCellsToClipboard()
-        let coords = selectedRange.isEmpty ? (selectedCell.map { [$0] } ?? []) : Array(selectedRange)
+        let coords = activeTargetCoords().filter { $0.row < table.rows.count && $0.col < table.columnCount }
         guard !coords.isEmpty else { return }
         pushUndoSnapshot()
         for coord in coords {
@@ -978,11 +1828,15 @@ public struct SpreadsheetEditorView: View {
         guard !matrix.isEmpty else { return }
 
         pushUndoSnapshot()
-        // Si se pega un único valor sobre un rango seleccionado con el mouse, rellenar todas las celdas seleccionadas (como Excel)
         if matrix.count == 1, matrix[0].count == 1, selectedRange.count > 1 {
             let fillVal = matrix[0][0]
+            let prevRows = table.rows.count
+            let prevCols = table.columnCount
             for coord in selectedRange {
                 table.setValue(fillVal, at: coord.row, col: coord.col)
+            }
+            if table.rows.count != prevRows || table.columnCount != prevCols {
+                rebuildFilteredRows(immediate: true)
             }
             recomputeSelectionStats()
             dataVersion &+= 1
@@ -1029,67 +1883,141 @@ public struct SpreadsheetEditorView: View {
         onMarkDirty()
     }
 
+    // MARK: - Filas, Columnas y Ordenamiento (con Re-Indexación Segura de Estilos y Fórmulas)
+
+    private func insertRowAboveSelection() {
+        commitPendingEdits()
+        pushUndoSnapshot()
+        let insertIdx = max(dataStartRowIndex, selectedCell?.row ?? dataStartRowIndex)
+        table.insertRow(at: insertIdx)
+        rebuildFilteredRows(immediate: true)
+        focusCell(SpreadsheetCellCoord(row: insertIdx, col: selectedCell?.col ?? 0))
+        dataVersion &+= 1
+        onMarkDirty()
+    }
+
     private func insertRowAfterSelection() {
         commitPendingEdits()
         pushUndoSnapshot()
         let insertIdx = min(table.rows.count, (selectedCell?.row ?? (table.rows.count - 1)) + 1)
-        table.rows.insert(Array(repeating: "", count: max(1, table.columnCount)), at: insertIdx)
-        let nextCoord = SpreadsheetCellCoord(row: insertIdx, col: selectedCell?.col ?? 0)
-        selectedCell = nextCoord
-        selectionAnchor = nextCoord
-        selectedRange = [nextCoord]
+        table.insertRow(at: insertIdx)
         rebuildFilteredRows(immediate: true)
-        recomputeSelectionStats()
+        focusCell(SpreadsheetCellCoord(row: insertIdx, col: selectedCell?.col ?? 0))
         dataVersion &+= 1
-        selectionVersion &+= 1
         onMarkDirty()
+    }
+
+    private func duplicateSelectedRow() {
+        commitPendingEdits()
+        guard let rowIdx = selectedCell?.row, rowIdx >= 0, rowIdx < table.rows.count else { return }
+        pushUndoSnapshot()
+        table.duplicateRow(at: rowIdx)
+        rebuildFilteredRows(immediate: true)
+        focusCell(SpreadsheetCellCoord(row: min(rowIdx + 1, table.rows.count - 1), col: selectedCell?.col ?? 0))
+        dataVersion &+= 1
+        onMarkDirty()
+        showLocalToast(loc.text(es: "Fila duplicada", en: "Row duplicated"))
     }
 
     private func deleteSelectedRow() {
         commitPendingEdits()
         guard table.rows.count > 1, let rowIdx = selectedCell?.row, rowIdx >= 0, rowIdx < table.rows.count else { return }
         pushUndoSnapshot()
-        table.rows.remove(at: rowIdx)
+        table.deleteRow(at: rowIdx)
         let clamped = min(rowIdx, table.rows.count - 1)
-        let nextCoord = SpreadsheetCellCoord(row: clamped, col: selectedCell?.col ?? 0)
-        selectedCell = nextCoord
-        selectionAnchor = nextCoord
-        selectedRange = [nextCoord]
         rebuildFilteredRows(immediate: true)
-        recomputeSelectionStats()
+        focusCell(SpreadsheetCellCoord(row: clamped, col: selectedCell?.col ?? 0))
         dataVersion &+= 1
-        selectionVersion &+= 1
         onMarkDirty()
     }
 
-    private func addColumn() {
+    private func insertColumnBeforeSelection() {
+        let targetCol = max(0, selectedCell?.col ?? 0)
+        insertColumn(at: targetCol)
+    }
+
+    private func insertColumnAfterSelection() {
+        let targetCol = min(table.columnCount, (selectedCell?.col ?? (table.columnCount - 1)) + 1)
+        insertColumn(at: targetCol)
+    }
+
+    private func insertColumn(at index: Int) {
         commitPendingEdits()
         pushUndoSnapshot()
-        let newCol = table.columnCount
-        table.columnCount += 1
-        table.normalizeDimensions()
-        if firstRowIsHeader && !table.rows.isEmpty {
-            table.rows[0][newCol] = loc.text(es: "Columna \(newCol + 1)", en: "Column \(newCol + 1)")
+        let title = loc.text(es: "Columna \(index + 1)", en: "Column \(index + 1)")
+        table.insertColumn(at: index, headerTitle: title, firstRowIsHeader: firstRowIsHeader)
+
+        // Desplazar anchos de columna >= index
+        var shiftedWidths: [Int: CGFloat] = [:]
+        for (c, w) in columnWidths {
+            shiftedWidths[c >= index ? c + 1 : c] = w
         }
-        columnWidths[newCol] = 130
+        shiftedWidths[index] = 130
+        columnWidths = shiftedWidths
         columnWidthVersion &+= 1
+
+        focusCell(SpreadsheetCellCoord(row: selectedCell?.row ?? dataStartRowIndex, col: index))
         dataVersion &+= 1
         onMarkDirty()
+    }
+
+    private func deleteSelectedColumn() {
+        commitPendingEdits()
+        guard table.columnCount > 1,
+              let colIdx = selectedCell?.col,
+              colIdx >= 0, colIdx < table.columnCount else { return }
+        pushUndoSnapshot()
+        table.deleteColumn(at: colIdx)
+
+        var shiftedWidths: [Int: CGFloat] = [:]
+        for (c, w) in columnWidths {
+            if c == colIdx { continue }
+            shiftedWidths[c > colIdx ? c - 1 : c] = w
+        }
+        columnWidths = shiftedWidths
+        columnWidthVersion &+= 1
+
+        let nextCol = min(colIdx, table.columnCount - 1)
+        focusCell(SpreadsheetCellCoord(row: selectedCell?.row ?? dataStartRowIndex, col: nextCol))
+        dataVersion &+= 1
+        onMarkDirty()
+    }
+
+    private func openRenameHeaderPopover() {
+        let colIdx = max(0, selectedCell?.col ?? 0)
+        if !table.rows.isEmpty, colIdx < table.rows[0].count, !table.rows[0][colIdx].isEmpty {
+            renameHeaderDraft = table.rows[0][colIdx]
+        } else {
+            renameHeaderDraft = SpreadsheetTableData.excelColumnName(for: colIdx)
+        }
+        isRenameHeaderPresented = true
+    }
+
+    private func commitRenameHeader() {
+        let colIdx = max(0, selectedCell?.col ?? 0)
+        let newTitle = renameHeaderDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        isRenameHeaderPresented = false
+        guard !newTitle.isEmpty else { return }
+        commitPendingEdits()
+        pushUndoSnapshot()
+        if !firstRowIsHeader {
+            firstRowIsHeader = true
+        }
+        if table.rows.isEmpty {
+            table.rows = [Array(repeating: "", count: max(1, table.columnCount))]
+        }
+        table.setValue(newTitle, at: 0, col: colIdx)
+        rebuildFilteredRows(immediate: true)
+        dataVersion &+= 1
+        onMarkDirty()
+        showLocalToast(loc.text(es: "Encabezado actualizado", en: "Column header renamed"))
     }
 
     private func sortByColumn(_ colIdx: Int, direction: SpreadsheetSortDirection) {
         commitPendingEdits()
         guard table.rows.count > dataStartRowIndex + 1 else { return }
         pushUndoSnapshot()
-        let headerRows = Array(table.rows.prefix(dataStartRowIndex))
-        var dataRows = Array(table.rows.dropFirst(dataStartRowIndex))
-        dataRows.sort { a, b in
-            let va = colIdx < a.count ? a[colIdx] : ""
-            let vb = colIdx < b.count ? b[colIdx] : ""
-            let cmp = CSVDocumentEngine.compareCellValues(va, vb)
-            return direction == .ascending ? (cmp == .orderedAscending) : (cmp == .orderedDescending)
-        }
-        table.rows = headerRows + dataRows
+        table.sortRows(byColumn: colIdx, direction: direction, startRow: dataStartRowIndex)
         sortColumn = colIdx
         sortDirection = direction
         rebuildFilteredRows(immediate: true)
@@ -1097,49 +2025,214 @@ public struct SpreadsheetEditorView: View {
         onMarkDirty()
     }
 
+    // MARK: - Fórmulas Rápidas de Columna y Limpieza de Datos
+
+    private func insertColumnFormula(_ funcName: String) {
+        commitPendingEdits()
+        let colIdx = min(max(0, selectedCell?.col ?? 0), max(0, table.columnCount - 1))
+        let startRow = dataStartRowIndex
+        let endRow = max(startRow, table.rows.count - 1)
+        let colLetter = SpreadsheetTableData.excelColumnName(for: colIdx)
+        let formula = "=\(funcName)(\(colLetter)\(startRow + 1):\(colLetter)\(endRow + 1))"
+
+        pushUndoSnapshot()
+        let targetRow = table.rows.count
+        table.insertRow(at: targetRow)
+        table.setValue(formula, at: targetRow, col: colIdx)
+
+        if showFormattingControls {
+            var style = SpreadsheetCellStyle(isBold: true)
+            style.alignment = .trailing
+            table.styles[SpreadsheetCellCoord(row: targetRow, col: colIdx)] = style
+        }
+        if colIdx > 0 {
+            table.setValue(funcName, at: targetRow, col: colIdx - 1)
+            if showFormattingControls {
+                table.styles[SpreadsheetCellCoord(row: targetRow, col: colIdx - 1)] = SpreadsheetCellStyle(isBold: true)
+            }
+        }
+
+        rebuildFilteredRows(immediate: true)
+        focusCell(SpreadsheetCellCoord(row: targetRow, col: colIdx))
+        dataVersion &+= 1
+        onMarkDirty()
+        showLocalToast(loc.text(es: "Fórmula \(funcName) insertada", en: "\(funcName) formula inserted"))
+    }
+
+    private func performTrimWhitespace() {
+        commitPendingEdits()
+        var copy = table
+        let changed = copy.trimAllWhitespace()
+        guard changed > 0 else {
+            showLocalToast(loc.text(es: "No se encontraron espacios sobrantes", en: "No extra whitespace found"))
+            return
+        }
+        pushUndoSnapshot()
+        table = copy
+        recomputeSelectionStats()
+        dataVersion &+= 1
+        onMarkDirty()
+        showLocalToast(loc.text(es: "\(changed) celdas limpiadas", en: "\(changed) cells trimmed"))
+    }
+
+    private func performRemoveDuplicates() {
+        commitPendingEdits()
+        var copy = table
+        let removed = copy.removeDuplicateRows(startRow: dataStartRowIndex)
+        guard removed > 0 else {
+            showLocalToast(loc.text(es: "No se encontraron filas duplicadas", en: "No duplicate rows found"))
+            return
+        }
+        pushUndoSnapshot()
+        table = copy
+        rebuildFilteredRows(immediate: true)
+        recomputeSelectionStats()
+        dataVersion &+= 1
+        onMarkDirty()
+        showLocalToast(loc.text(es: "\(removed) filas duplicadas eliminadas", en: "Removed \(removed) duplicate rows"))
+    }
+
+    private func performFillEmptyCells() {
+        isFillEmptyPresented = false
+        commitPendingEdits()
+        var copy = table
+        let filled = copy.fillEmptyCells(
+            with: fillEmptyDraft,
+            in: selectedRange.count > 1 ? selectedRange : nil,
+            startRow: dataStartRowIndex
+        )
+        guard filled > 0 else {
+            showLocalToast(loc.text(es: "No había celdas vacías", en: "No empty cells found"))
+            return
+        }
+        pushUndoSnapshot()
+        table = copy
+        recomputeSelectionStats()
+        dataVersion &+= 1
+        onMarkDirty()
+        showLocalToast(loc.text(es: "\(filled) celdas rellenadas", en: "Filled \(filled) empty cells"))
+    }
+
+    private func performTranspose() {
+        commitPendingEdits()
+        pushUndoSnapshot()
+        table.transpose()
+        sortColumn = nil
+        autoFitColumns(initial: true)
+        rebuildFilteredRows(immediate: true)
+        focusCell(SpreadsheetCellCoord(row: dataStartRowIndex, col: 0))
+        dataVersion &+= 1
+        onMarkDirty()
+        showLocalToast(loc.text(es: "Tabla transpuesta", en: "Table transposed"))
+    }
+
+    // MARK: - Formato de Celdas, Tipografía, Números y Zoom
+
+    private func applyFontFamily(_ familyName: String) {
+        let matched = PreviewFontFamily.matching(familyName: familyName)
+        if showFormattingControls && isEditingEnabled {
+            let coords = activeTargetCoords()
+            if !coords.isEmpty {
+                let prevRows = table.rows.count
+                let prevCols = table.columnCount
+                pushUndoSnapshot()
+                for c in coords {
+                    var style = table.styles[c] ?? SpreadsheetCellStyle()
+                    style.fontFamily = (matched == .system) ? nil : matched.familyName
+                    setOrCleanStyle(style, at: c)
+                }
+                if table.rows.count != prevRows || table.columnCount != prevCols {
+                    rebuildFilteredRows(immediate: true)
+                }
+                dataVersion &+= 1
+                onMarkDirty()
+            }
+        } else {
+            gridFontFamily = matched
+        }
+    }
+
+    private func applyFontSize(_ size: Double) {
+        let clamped = min(36, max(8, size))
+        if showFormattingControls && isEditingEnabled {
+            let coords = activeTargetCoords()
+            if !coords.isEmpty {
+                let prevRows = table.rows.count
+                let prevCols = table.columnCount
+                pushUndoSnapshot()
+                for c in coords {
+                    var style = table.styles[c] ?? SpreadsheetCellStyle()
+                    style.fontSize = clamped
+                    setOrCleanStyle(style, at: c)
+                }
+                if table.rows.count != prevRows || table.columnCount != prevCols {
+                    rebuildFilteredRows(immediate: true)
+                }
+                dataVersion &+= 1
+                onMarkDirty()
+            }
+        } else {
+            gridFontSize = clamped
+        }
+    }
+
     private func toggleBoldOnSelection() {
-        let coords = selectedRange.isEmpty ? (selectedCell.map { [$0] } ?? []) : Array(selectedRange)
+        let coords = activeTargetCoords()
         guard !coords.isEmpty else { return }
         pushUndoSnapshot()
         let targetBold = !activeCellStyle.isBold
         for c in coords {
             var style = table.styles[c] ?? SpreadsheetCellStyle()
             style.isBold = targetBold
-            table.styles[c] = style
+            setOrCleanStyle(style, at: c)
         }
         dataVersion &+= 1
         onMarkDirty()
     }
 
     private func toggleItalicOnSelection() {
-        let coords = selectedRange.isEmpty ? (selectedCell.map { [$0] } ?? []) : Array(selectedRange)
+        let coords = activeTargetCoords()
         guard !coords.isEmpty else { return }
         pushUndoSnapshot()
         let targetItalic = !activeCellStyle.isItalic
         for c in coords {
             var style = table.styles[c] ?? SpreadsheetCellStyle()
             style.isItalic = targetItalic
-            table.styles[c] = style
+            setOrCleanStyle(style, at: c)
+        }
+        dataVersion &+= 1
+        onMarkDirty()
+    }
+
+    private func toggleUnderlineOnSelection() {
+        let coords = activeTargetCoords()
+        guard !coords.isEmpty else { return }
+        pushUndoSnapshot()
+        let targetUnderline = !activeCellStyle.isUnderline
+        for c in coords {
+            var style = table.styles[c] ?? SpreadsheetCellStyle()
+            style.isUnderline = targetUnderline
+            setOrCleanStyle(style, at: c)
         }
         dataVersion &+= 1
         onMarkDirty()
     }
 
     private func setAlignmentOnSelection(_ align: SpreadsheetCellAlignment) {
-        let coords = selectedRange.isEmpty ? (selectedCell.map { [$0] } ?? []) : Array(selectedRange)
+        let coords = activeTargetCoords()
         guard !coords.isEmpty else { return }
         pushUndoSnapshot()
         for c in coords {
             var style = table.styles[c] ?? SpreadsheetCellStyle()
             style.alignment = align
-            table.styles[c] = style
+            setOrCleanStyle(style, at: c)
         }
         dataVersion &+= 1
         onMarkDirty()
     }
 
     private func applyColorToSelection(hex: String?, isBackground: Bool) {
-        let coords = selectedRange.isEmpty ? (selectedCell.map { [$0] } ?? []) : Array(selectedRange)
+        let coords = activeTargetCoords()
         guard !coords.isEmpty else { return }
         pushUndoSnapshot()
         for c in coords {
@@ -1149,62 +2242,355 @@ public struct SpreadsheetEditorView: View {
             } else {
                 style.textColorHex = hex
             }
-            table.styles[c] = style
+            setOrCleanStyle(style, at: c)
         }
         dataVersion &+= 1
         onMarkDirty()
     }
 
+    private func clearFormattingOnSelection() {
+        let coords = activeTargetCoords()
+        guard !coords.isEmpty else { return }
+        pushUndoSnapshot()
+        for c in coords {
+            table.styles.removeValue(forKey: c)
+        }
+        dataVersion &+= 1
+        onMarkDirty()
+        showLocalToast(loc.text(es: "Formato limpiado", en: "Formatting cleared"))
+    }
+
+    private func applyNumberFormat(_ format: SpreadsheetNumberFormat) {
+        commitPendingEdits()
+        let coords = activeTargetCoords()
+        guard !coords.isEmpty else { return }
+        pushUndoSnapshot()
+        var formattedCount = 0
+        for c in coords {
+            let current = table.value(at: c.row, col: c.col)
+            let formatted = format.formatValue(current)
+            if formatted != current {
+                table.setValue(formatted, at: c.row, col: c.col)
+                formattedCount += 1
+            }
+            if showFormattingControls {
+                var style = table.styles[c] ?? SpreadsheetCellStyle()
+                style.numberFormat = (format == .general) ? nil : format
+                setOrCleanStyle(style, at: c)
+            }
+        }
+        recomputeSelectionStats()
+        dataVersion &+= 1
+        onMarkDirty()
+        if formattedCount > 0 {
+            showLocalToast(loc.text(es: "Formato aplicado (\(formattedCount))", en: "Format applied (\(formattedCount))"))
+        }
+    }
+
+    private func setOrCleanStyle(_ style: SpreadsheetCellStyle, at coord: SpreadsheetCellCoord) {
+        if style.isDefault {
+            table.styles.removeValue(forKey: coord)
+        } else {
+            table.ensureBounds(row: coord.row, col: coord.col)
+            table.styles[coord] = style
+        }
+    }
+
+    private func adjustZoom(by delta: Int) {
+        setZoom(zoomPercent + delta)
+    }
+
+    private func setZoom(_ target: Int) {
+        let clamped = max(50, min(250, target))
+        if let externalZoomPercent {
+            externalZoomPercent.wrappedValue = clamped
+        } else {
+            internalZoomPercent = clamped
+        }
+    }
+
+    // MARK: - Buscar y Reemplazar (⌘F)
+
+    private func recomputeFindMatches(selectFirst: Bool) {
+        let query = findQuery
+        guard !query.isEmpty else {
+            findMatches = []
+            currentFindMatchIndex = 0
+            return
+        }
+        let compareOpts: String.CompareOptions = findCaseSensitive ? [] : [.caseInsensitive, .diacriticInsensitive]
+        var matches: [SpreadsheetCellCoord] = []
+        for r in cachedVisibleRowIndices {
+            guard r >= 0, r < table.rows.count else { continue }
+            for c in 0..<min(table.columnCount, table.rows[r].count) {
+                if table.rows[r][c].range(of: query, options: compareOpts) != nil {
+                    matches.append(SpreadsheetCellCoord(row: r, col: c))
+                }
+            }
+        }
+        findMatches = matches
+        if matches.isEmpty {
+            currentFindMatchIndex = 0
+        } else if selectFirst || currentFindMatchIndex >= matches.count {
+            currentFindMatchIndex = 0
+            focusCell(matches[0])
+        }
+    }
+
+    private func navigateFindMatch(delta: Int) {
+        guard !findMatches.isEmpty else { return }
+        let count = findMatches.count
+        currentFindMatchIndex = (currentFindMatchIndex + delta + count) % count
+        focusCell(findMatches[currentFindMatchIndex])
+    }
+
+    private func replaceCurrentMatch() {
+        guard !findQuery.isEmpty, !findMatches.isEmpty else { return }
+        let idx = min(currentFindMatchIndex, findMatches.count - 1)
+        let coord = findMatches[idx]
+        let compareOpts: String.CompareOptions = findCaseSensitive ? [] : [.caseInsensitive, .diacriticInsensitive]
+        let current = table.value(at: coord.row, col: coord.col)
+        let updated = current.replacingOccurrences(of: findQuery, with: replaceQuery, options: compareOpts)
+        guard updated != current else { return }
+        pushUndoSnapshot()
+        table.setValue(updated, at: coord.row, col: coord.col)
+        recomputeSelectionStats()
+        dataVersion &+= 1
+        onMarkDirty()
+        recomputeFindMatches(selectFirst: false)
+        if !findMatches.isEmpty {
+            let nextIdx = min(idx, findMatches.count - 1)
+            currentFindMatchIndex = nextIdx
+            focusCell(findMatches[nextIdx])
+        }
+        showLocalToast(loc.text(es: "Coincidencia reemplazada", en: "Match replaced"))
+    }
+
+    private func replaceAllMatches() {
+        guard !findQuery.isEmpty, !findMatches.isEmpty else { return }
+        let compareOpts: String.CompareOptions = findCaseSensitive ? [] : [.caseInsensitive, .diacriticInsensitive]
+        pushUndoSnapshot()
+        var replacedCount = 0
+        for coord in findMatches {
+            let current = table.value(at: coord.row, col: coord.col)
+            let updated = current.replacingOccurrences(of: findQuery, with: replaceQuery, options: compareOpts)
+            if updated != current {
+                table.setValue(updated, at: coord.row, col: coord.col)
+                replacedCount += 1
+            }
+        }
+        recomputeSelectionStats()
+        dataVersion &+= 1
+        onMarkDirty()
+        recomputeFindMatches(selectFirst: false)
+        showLocalToast(loc.text(es: "\(replacedCount) celdas reemplazadas", en: "Replaced \(replacedCount) cells"))
+    }
+
+    // MARK: - Exportación (CSV / TSV / JSON / Markdown / HTML / PDF) e Impresión (⌘P)
+
+    private enum ExportFormat {
+        case csv, tsv, json, markdown, html, pdf
+
+        var ext: String {
+            switch self {
+            case .csv: return "csv"
+            case .tsv: return "tsv"
+            case .json: return "json"
+            case .markdown: return "md"
+            case .html: return "html"
+            case .pdf: return "pdf"
+            }
+        }
+    }
+
+    private func exportTable(as format: ExportFormat) {
+        commitPendingEdits()
+        let baseURL = fileURL ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("\(table.sheetName).\(format.ext)")
+        guard let dest = OfficeSavePanelHelper.chooseCopyDestination(
+            originalURL: baseURL.deletingPathExtension().appendingPathExtension(format.ext),
+            preferredExtension: format.ext,
+            title: loc.text(es: "Exportar «\(table.sheetName)» a .\(format.ext)", en: "Export \"\(table.sheetName)\" as .\(format.ext)")
+        ) else { return }
+
+        do {
+            let exportRows = table.trimmedRowsForCSV()
+            switch format {
+            case .csv:
+                try CSVDocumentEngine.save(rows: exportRows, delimiter: ",", alwaysQuote: csvAlwaysQuote, to: dest)
+            case .tsv:
+                try CSVDocumentEngine.save(rows: exportRows, delimiter: "\t", alwaysQuote: false, to: dest)
+            case .json:
+                let json = CSVDocumentEngine.formatAsJSON(rows: exportRows, firstRowIsHeader: firstRowIsHeader)
+                try json.write(to: dest, atomically: true, encoding: .utf8)
+            case .markdown:
+                let md = CSVDocumentEngine.formatAsMarkdownTable(rows: exportRows, firstRowIsHeader: firstRowIsHeader)
+                try md.write(to: dest, atomically: true, encoding: .utf8)
+            case .html:
+                let trimmedTable = table.trimmedForExport()
+                let html = CSVDocumentEngine.formatAsHTMLTable(
+                    rows: trimmedTable.rows,
+                    title: trimmedTable.sheetName,
+                    firstRowIsHeader: firstRowIsHeader,
+                    styles: trimmedTable.styles
+                )
+                try html.write(to: dest, atomically: true, encoding: .utf8)
+            case .pdf:
+                let printable = buildPrintableTextView()
+                let pdfData = printable.dataWithPDF(inside: printable.bounds)
+                try pdfData.write(to: dest, options: .atomic)
+            }
+            showLocalToast(loc.text(es: "Exportado a .\(format.ext)", en: "Exported as .\(format.ext)"))
+        } catch {
+            showLocalToast(error.localizedDescription, isError: true)
+        }
+    }
+
+    private func printCurrentTable() {
+        commitPendingEdits()
+        let printable = buildPrintableTextView()
+        let printInfo = NSPrintInfo.shared.copy() as? NSPrintInfo ?? NSPrintInfo.shared
+        printInfo.orientation = table.columnCount > 6 ? .landscape : .portrait
+        printInfo.isHorizontallyCentered = false
+        printInfo.isVerticallyCentered = false
+        printInfo.horizontalPagination = .fit
+        printInfo.verticalPagination = .automatic
+
+        let op = NSPrintOperation(view: printable, printInfo: printInfo)
+        op.showsPrintPanel = true
+        op.showsProgressPanel = true
+        if let win = NSApp.keyWindow {
+            op.runModal(for: win, delegate: nil, didRun: nil, contextInfo: nil)
+        } else {
+            op.run()
+        }
+    }
+
+    private func buildPrintableTextView() -> NSTextView {
+        let trimmed = table.trimmedForExport()
+        let limitedRows = Array(trimmed.rows.prefix(1_500))
+        let html = CSVDocumentEngine.formatAsHTMLTable(
+            rows: limitedRows,
+            title: trimmed.sheetName,
+            firstRowIsHeader: firstRowIsHeader,
+            styles: trimmed.styles
+        )
+        let pageWidth: CGFloat = trimmed.columnCount > 6 ? 760 : 560
+        let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: pageWidth, height: 800))
+        textView.backgroundColor = .white
+        textView.drawsBackground = true
+        if let data = html.data(using: .utf8),
+           let attr = try? NSAttributedString(
+            data: data,
+            options: [
+                .documentType: NSAttributedString.DocumentType.html,
+                .characterEncoding: String.Encoding.utf8.rawValue
+            ],
+            documentAttributes: nil
+           ) {
+            textView.textStorage?.setAttributedString(attr)
+        } else {
+            textView.string = CSVDocumentEngine.formatForClipboard(matrix: limitedRows)
+        }
+        textView.sizeToFit()
+        if let layoutManager = textView.layoutManager, let textContainer = textView.textContainer {
+            layoutManager.ensureLayout(for: textContainer)
+            let used = layoutManager.usedRect(for: textContainer)
+            textView.frame = NSRect(x: 0, y: 0, width: max(pageWidth, used.width + 24), height: max(200, used.height + 24))
+        }
+        return textView
+    }
+
+    // MARK: - Helpers
+
     private func autoFitColumns(initial: Bool) {
         let sampleRows = table.rows.prefix(80)
         var widths: [Int: CGFloat] = [:]
-        for col in 0..<table.columnCount {
-            var maxChars = 6
-            for row in sampleRows where col < row.count {
-                maxChars = max(maxChars, min(42, row[col].count))
+        let totalCols = virtualColumnCount
+        for col in 0..<totalCols {
+            if initial, let excelWidth = table.columnWidths[col], excelWidth > 0 {
+                widths[col] = CGFloat(excelWidth)
+                continue
             }
-            let estimated = CGFloat(maxChars) * 7.4 + 26
-            widths[col] = min(initial ? 230 : 320, max(78, estimated))
+            if col < table.columnCount {
+                var maxChars = 6
+                for row in sampleRows where col < row.count {
+                    maxChars = max(maxChars, min(42, row[col].count))
+                }
+                let estimated = CGFloat(maxChars) * 7.4 + 26
+                widths[col] = min(initial ? 230 : 320, max(78, estimated))
+            } else {
+                widths[col] = 110
+            }
         }
         columnWidths = widths
         columnWidthVersion &+= 1
     }
 
     private func formatStatNumber(_ value: Double) -> String {
-        Self.statNumberFormatter.string(from: NSNumber(value: value)) ?? String(format: "%.2f", value)
+        SpreadsheetEditorFormatters.statNumberFormatter.string(from: NSNumber(value: value)) ?? String(format: "%.2f", value)
     }
 
-    private func toolbarIconButton(
-        _ systemName: String,
-        active: Bool = false,
-        help: String,
-        disabled: Bool = false,
-        action: @escaping () -> Void
-    ) -> some View {
-        PreviewToolbarIconButton(
-            systemName,
-            active: active,
-            help: help,
-            disabled: disabled,
-            action: action
-        )
+    private func showLocalToast(_ message: String, isError: Bool = false) {
+        localToast = message
+        localToastIsError = isError
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(2.6))
+            if localToast == message {
+                localToast = nil
+                localToastIsError = false
+            }
+        }
     }
+}
 
-    private func formatToggleButton(
-        label: String,
-        bold: Bool = false,
-        italic: Bool = false,
-        active: Bool,
-        help: String,
-        action: @escaping () -> Void
-    ) -> some View {
-        PreviewToolbarToggleCharButton(
-            label,
-            bold: bold,
-            italic: italic,
-            active: active,
-            help: help,
-            action: action
+public extension SpreadsheetEditorView where ModeRibbon == EmptyView, BottomAccessory == EmptyView {
+    init(
+        table: Binding<SpreadsheetTableData>,
+        fileURL: URL? = nil,
+        sheetKey: String = "default",
+        isCSVMode: Bool,
+        isEditingEnabled: Bool = true,
+        isSaveDisabled: Bool = false,
+        showFormattingControls: Bool,
+        firstRowIsHeader: Binding<Bool>,
+        csvDelimiterOption: Binding<CSVDelimiterOption> = .constant(.auto),
+        csvAlwaysQuote: Binding<Bool> = .constant(false),
+        externalZoomPercent: Binding<Int>? = nil,
+        openFindTrigger: UInt64 = 0,
+        detectedDelimiterLabel: String? = nil,
+        encodingLabel: String? = nil,
+        hasUnsavedChanges: Bool,
+        statusToast: String?,
+        onMarkDirty: @escaping () -> Void,
+        onReloadCSVDelimiter: ((CSVDelimiterOption) -> Void)? = nil,
+        onSave: @escaping () -> Void,
+        onSaveCopy: @escaping () -> Void,
+        onExportCSV: (() -> Void)? = nil
+    ) {
+        self.init(
+            table: table,
+            fileURL: fileURL,
+            sheetKey: sheetKey,
+            isCSVMode: isCSVMode,
+            isEditingEnabled: isEditingEnabled,
+            isSaveDisabled: isSaveDisabled,
+            showFormattingControls: showFormattingControls,
+            firstRowIsHeader: firstRowIsHeader,
+            csvDelimiterOption: csvDelimiterOption,
+            csvAlwaysQuote: csvAlwaysQuote,
+            externalZoomPercent: externalZoomPercent,
+            openFindTrigger: openFindTrigger,
+            detectedDelimiterLabel: detectedDelimiterLabel,
+            encodingLabel: encodingLabel,
+            hasUnsavedChanges: hasUnsavedChanges,
+            statusToast: statusToast,
+            onMarkDirty: onMarkDirty,
+            onReloadCSVDelimiter: onReloadCSVDelimiter,
+            onSave: onSave,
+            onSaveCopy: onSaveCopy,
+            onExportCSV: onExportCSV,
+            modeRibbon: { EmptyView() },
+            bottomAccessory: { EmptyView() }
         )
     }
 }
@@ -1215,6 +2601,7 @@ private struct SpreadsheetFormulaBarField: View {
     let cellLabel: String
     let externalText: String
     let hasSelection: Bool
+    let accentColor: Color
     let placeholder: String
     let applyTitle: String
     let onCommit: (String) -> Void
@@ -1225,37 +2612,35 @@ private struct SpreadsheetFormulaBarField: View {
         HStack(spacing: 8) {
             Text(cellLabel)
                 .font(.system(size: 11.5, weight: .bold, design: .monospaced))
-                .foregroundStyle(.primary)
-                .frame(minWidth: 52, minHeight: PreviewToolbarMetrics.controlHeight, maxHeight: PreviewToolbarMetrics.controlHeight)
+                .foregroundStyle(accentColor)
+                .frame(minWidth: 52, minHeight: PreviewRibbonPalette.controlHeight, maxHeight: PreviewRibbonPalette.controlHeight)
                 .fixedSize(horizontal: true, vertical: false)
                 .padding(.horizontal, 8)
-                .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: PreviewToolbarMetrics.cornerRadius, style: .continuous))
+                .background(accentColor.opacity(0.11), in: RoundedRectangle(cornerRadius: PreviewRibbonPalette.cornerRadius, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: PreviewRibbonPalette.cornerRadius, style: .continuous).strokeBorder(accentColor.opacity(0.28), lineWidth: 0.75))
 
             Text("fx")
-                .font(.system(size: 12, weight: .bold, design: .serif))
+                .font(.system(size: 12.5, weight: .bold, design: .serif))
                 .italic()
                 .foregroundStyle(.secondary)
 
             TextField(placeholder, text: $draft)
                 .textFieldStyle(.plain)
                 .font(.system(size: 12))
+                .foregroundStyle(Color(red: 0x11 / 255.0, green: 0x18 / 255.0, blue: 0x27 / 255.0))
                 .padding(.horizontal, 8)
-                .frame(height: PreviewToolbarMetrics.controlHeight)
-                .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: PreviewToolbarMetrics.cornerRadius, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: PreviewToolbarMetrics.cornerRadius, style: .continuous).stroke(Color.primary.opacity(0.14), lineWidth: 0.75))
+                .frame(height: PreviewRibbonPalette.controlHeight)
+                .background(Color.white, in: RoundedRectangle(cornerRadius: PreviewRibbonPalette.cornerRadius, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: PreviewRibbonPalette.cornerRadius, style: .continuous).stroke(Color(red: 0xD1 / 255.0, green: 0xD5 / 255.0, blue: 0xDB / 255.0), lineWidth: 0.9))
+                .environment(\.colorScheme, .light)
                 .onSubmit {
                     onCommit(draft)
                 }
 
             if hasSelection {
-                Button {
+                PreviewRibbonPillButton(applyTitle, variant: .standard, accentColor: accentColor) {
                     onCommit(draft)
-                } label: {
-                    Text(applyTitle)
-                        .font(.system(size: PreviewToolbarMetrics.labelFontSize, weight: .medium))
-                        .padding(.horizontal, 10)
                 }
-                .buttonStyle(PreviewToolbarButtonStyle(variant: .standard))
             }
         }
         .onAppear {

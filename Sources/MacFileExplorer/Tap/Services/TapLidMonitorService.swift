@@ -17,6 +17,7 @@ public struct TapLidAngleStateMachine: Sendable {
     public private(set) var lastAngle: Double?
     public private(set) var lastTimestamp: Double = 0
     public private(set) var lastDirection: TapLidMovementDirection = .idle
+    private var lastMovedTimestamp: Double = 0
     private var minAngleInEpisode: Double = 180.0
     private var lastWelcomeTimestamp: Double = -100.0
     private var accumulatedOpenDelta: Double = 0.0
@@ -42,6 +43,7 @@ public struct TapLidAngleStateMachine: Sendable {
     public mutating func reset() {
         lastAngle = nil
         lastTimestamp = 0
+        lastMovedTimestamp = 0
         lastDirection = .idle
         minAngleInEpisode = 180.0
         accumulatedOpenDelta = 0.0
@@ -56,11 +58,11 @@ public struct TapLidAngleStateMachine: Sendable {
         guard let prevAngle = lastAngle else {
             lastAngle = clamped
             lastTimestamp = timestamp
+            lastMovedTimestamp = timestamp
             minAngleInEpisode = clamped
             return []
         }
 
-        let dt = max(timestamp - lastTimestamp, 0.01)
         let delta = clamped - prevAngle
         lastTimestamp = timestamp
 
@@ -71,8 +73,10 @@ public struct TapLidAngleStateMachine: Sendable {
             isSustainedMoving = false
         }
 
+        let effectiveDeadzone = isSustainedMoving ? min(movementDeadzoneDegrees, 0.65) : movementDeadzoneDegrees
+
         // Si el ángulo casi no cambió, quedar en reposo
-        guard abs(delta) >= movementDeadzoneDegrees else {
+        guard abs(delta) >= effectiveDeadzone else {
             lastDirection = .idle
             if clamped < 45.0 {
                 minAngleInEpisode = min(minAngleInEpisode, clamped)
@@ -80,6 +84,8 @@ public struct TapLidAngleStateMachine: Sendable {
             return []
         }
 
+        let dt = max(timestamp - lastMovedTimestamp, 0.01)
+        lastMovedTimestamp = timestamp
         lastAngle = clamped
         lastRawMoveTimestamp = timestamp
         let speed = abs(delta) / dt

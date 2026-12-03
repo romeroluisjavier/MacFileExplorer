@@ -37,7 +37,7 @@ public final class OfficePreferences {
 
     private enum Keys {
         static let isOfficeEditingEnabled = "com.macfileexplorer.office.isEditingEnabled.v1"
-        static let defaultOpenMode = "com.macfileexplorer.office.defaultOpenMode.v1"
+        static let defaultOpenMode = "com.macfileexplorer.office.defaultOpenMode.v2"
         static let enableWordPreview = "com.macfileexplorer.office.enableWordPreview.v1"
         static let enableExcelPreview = "com.macfileexplorer.office.enableExcelPreview.v1"
         static let enablePowerPointPreview = "com.macfileexplorer.office.enablePowerPointPreview.v1"
@@ -55,8 +55,8 @@ public final class OfficePreferences {
         }
     }
 
-    /// Modo de apertura inicial en documentos Office (por defecto: Vista original).
-    public var defaultOpenMode: OfficePreviewOpenMode = .originalView {
+    /// Modo de apertura inicial en documentos Office (por defecto: Editor rápido con cinta unificada).
+    public var defaultOpenMode: OfficePreviewOpenMode = .editor {
         didSet {
             guard !isBootstrapping else { return }
             defaults.set(defaultOpenMode.rawValue, forKey: Keys.defaultOpenMode)
@@ -129,7 +129,7 @@ public final class OfficePreferences {
            let parsed = OfficePreviewOpenMode(rawValue: rawMode) {
             self.defaultOpenMode = parsed
         } else {
-            self.defaultOpenMode = .originalView
+            self.defaultOpenMode = .editor
         }
         self.enableWordPreview = defaults.object(forKey: Keys.enableWordPreview) as? Bool ?? true
         self.enableExcelPreview = defaults.object(forKey: Keys.enableExcelPreview) as? Bool ?? true
@@ -157,7 +157,7 @@ public final class OfficePreferences {
 
     public var isDefaultConfiguration: Bool {
         isOfficeEditingEnabled
-            && defaultOpenMode == .originalView
+            && defaultOpenMode == .editor
             && enableWordPreview
             && enableExcelPreview
             && enablePowerPointPreview
@@ -169,7 +169,7 @@ public final class OfficePreferences {
 
     public func resetToDefaults() {
         isOfficeEditingEnabled = true
-        defaultOpenMode = .originalView
+        defaultOpenMode = .editor
         enableWordPreview = true
         enableExcelPreview = true
         enablePowerPointPreview = true

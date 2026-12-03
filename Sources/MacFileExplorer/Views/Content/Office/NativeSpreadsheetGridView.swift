@@ -1,6 +1,20 @@
 import AppKit
 import SwiftUI
 
+// MARK: - Paleta Fija de Hoja Blanca Estilo Microsoft Excel (siempre legible en Modo Claro y Modo Oscuro)
+
+@MainActor
+private enum SpreadsheetPaperTheme {
+    static let aquaAppearance: NSAppearance? = NSAppearance(named: .aqua)
+    static let paperBackground = NSColor.white
+    static let headerBackground = NSColor(srgbRed: 0xF3 / 255.0, green: 0xF4 / 255.0, blue: 0xF6 / 255.0, alpha: 1.0) // #F3F4F6
+    static let gridlineColor = NSColor(srgbRed: 0xD1 / 255.0, green: 0xD5 / 255.0, blue: 0xDB / 255.0, alpha: 1.0)    // #D1D5DB
+    static let zebraTint = NSColor(srgbRed: 0xF8 / 255.0, green: 0xFA / 255.0, blue: 0xFC / 255.0, alpha: 1.0)        // #F8FAFC
+    static let defaultInk = NSColor(srgbRed: 0x11 / 255.0, green: 0x18 / 255.0, blue: 0x27 / 255.0, alpha: 1.0)       // #111827
+    static let rowNumberInk = NSColor(srgbRed: 0x4B / 255.0, green: 0x55 / 255.0, blue: 0x63 / 255.0, alpha: 1.0)     // #4B5563
+    static let editAccent = NSColor(srgbRed: 0.12, green: 0.45, blue: 0.92, alpha: 1.0)
+}
+
 // MARK: - Grilla Nativa AppKit (`NSTableView`) de Alto Rendimiento (120 FPS) para CSV y Excel
 
 /// Reemplaza la grilla SwiftUI 2D por un `NSTableView` nativo con reciclado real de celdas,
@@ -10,9 +24,15 @@ import SwiftUI
 struct NativeSpreadsheetGridView: NSViewRepresentable {
     let table: SpreadsheetTableData
     let visibleRowIndices: [Int]
+    let displayColumnCount: Int
     let firstRowIsHeader: Bool
     let isEditingEnabled: Bool
     let wrapText: Bool
+    let fontFamily: PreviewFontFamily
+    let fontSize: Double
+    let zoomPercent: Int
+    let showGridlines: Bool
+    let showZebraStriping: Bool
     let sortColumn: Int?
     let sortDirection: SpreadsheetSortDirection
     let selectedCell: SpreadsheetCellCoord?
@@ -23,6 +43,7 @@ struct NativeSpreadsheetGridView: NSViewRepresentable {
     let dataVersion: UInt64
     let selectionVersion: UInt64
     let columnWidthVersion: UInt64
+    let scrollToSelectionVersion: UInt64
 
     let onSelectCell: (SpreadsheetCellCoord, NSEvent.ModifierFlags) -> Void
     let onSelectDisplayRange: (SpreadsheetDisplayRect, SpreadsheetCellCoord, Bool) -> Void
@@ -39,14 +60,18 @@ struct NativeSpreadsheetGridView: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSScrollView {
         let scrollView = NSScrollView()
+        scrollView.appearance = SpreadsheetPaperTheme.aquaAppearance
         scrollView.hasVerticalScroller = true
         scrollView.hasHorizontalScroller = true
         scrollView.autohidesScrollers = true
         scrollView.borderType = .noBorder
         scrollView.drawsBackground = true
-        scrollView.backgroundColor = .textBackgroundColor
+        scrollView.backgroundColor = SpreadsheetPaperTheme.paperBackground
+        scrollView.contentView.drawsBackground = true
+        scrollView.contentView.backgroundColor = SpreadsheetPaperTheme.paperBackground
 
         let tableView = SpreadsheetNSTableView()
+        tableView.appearance = SpreadsheetPaperTheme.aquaAppearance
         tableView.coordinator = context.coordinator
         tableView.style = .plain
         tableView.usesAlternatingRowBackgroundColors = false
@@ -59,12 +84,15 @@ struct NativeSpreadsheetGridView: NSViewRepresentable {
         tableView.columnAutoresizingStyle = .noColumnAutoresizing
         tableView.intercellSpacing = NSSize(width: 0, height: 0)
         tableView.gridStyleMask = [.solidHorizontalGridLineMask, .solidVerticalGridLineMask]
-        tableView.gridColor = NSColor.separatorColor.withAlphaComponent(0.32)
-        tableView.backgroundColor = .textBackgroundColor
+        tableView.gridColor = SpreadsheetPaperTheme.gridlineColor
+        tableView.backgroundColor = SpreadsheetPaperTheme.paperBackground
         tableView.rowHeight = wrapText ? 44 : 26
         tableView.focusRingType = .none
 
         let headerView = SpreadsheetNSTableHeaderView()
+        headerView.appearance = SpreadsheetPaperTheme.aquaAppearance
+        headerView.wantsLayer = true
+        headerView.layer?.backgroundColor = SpreadsheetPaperTheme.headerBackground.cgColor
         headerView.coordinator = context.coordinator
         tableView.headerView = headerView
 
@@ -96,12 +124,31 @@ struct NativeSpreadsheetGridView: NSViewRepresentable {
         private var lastDataVersion: UInt64 = .max
         private var lastSelectionVersion: UInt64 = .max
         private var lastColumnWidthVersion: UInt64 = .max
+        private var lastScrollToSelectionVersion: UInt64 = 0
         private var lastColCount: Int = -1
         private var lastFirstRowIsHeader: Bool = false
         private var lastWrapText: Bool = false
+        private var lastFontFamily: PreviewFontFamily = .system
+        private var lastFontSize: Double = 12
+        private var lastZoomPercent: Int = 100
+        private var lastShowGridlines: Bool = true
+        private var lastShowZebraStriping: Bool = true
         private var lastSortColumn: Int? = nil
         private var lastSortDirection: SpreadsheetSortDirection = .ascending
         private var displayRowByDataRow: [Int: Int] = [:]
+        private var maxFontSizeByDataRow: [Int: CGFloat] = [:]
+        private var hasWrappedCellByDataRow: [Int: Bool] = [:]
+
+        var zoomScale: CGFloat {
+            max(0.5, min(2.5, CGFloat(parent.zoomPercent) / 100.0))
+        }
+
+        private func computedRowHeight(fontSize: Double, wrapText: Bool, zoomScale: CGFloat) -> CGFloat {
+            let base: CGFloat = wrapText
+                ? (CGFloat(fontSize) * 3.0 + 8.0)
+                : (CGFloat(fontSize) * 1.6 + 6.8)
+            return max(18, round(base * zoomScale))
+        }
 
         // Estado instantáneo durante arrastre activo (O(celdas visibles), cero `reloadData`)
         private var liveDragRect: SpreadsheetDisplayRect? = nil
@@ -124,7 +171,7 @@ struct NativeSpreadsheetGridView: NSViewRepresentable {
         }
 
         var dataColumnCount: Int {
-            max(1, parent.table.columnCount)
+            max(1, parent.displayColumnCount, parent.table.columnCount)
         }
 
         var currentAnchorDisplayCell: (displayRow: Int, dataCol: Int)? {
@@ -144,18 +191,43 @@ struct NativeSpreadsheetGridView: NSViewRepresentable {
             let dataChanged = isInitial || (newParent.dataVersion != lastDataVersion)
             let headerModeChanged = isInitial || (newParent.firstRowIsHeader != lastFirstRowIsHeader)
             let wrapChanged = isInitial || (newParent.wrapText != lastWrapText)
+            let fontChanged = isInitial
+                || (newParent.fontFamily != lastFontFamily)
+                || abs(newParent.fontSize - lastFontSize) > 0.05
+            let zoomChanged = isInitial || (newParent.zoomPercent != lastZoomPercent)
+            let gridlinesChanged = isInitial || (newParent.showGridlines != lastShowGridlines)
+            let zebraChanged = isInitial || (newParent.showZebraStriping != lastShowZebraStriping)
             let sortChanged = isInitial
                 || (newParent.sortColumn != lastSortColumn)
                 || (newParent.sortDirection != lastSortDirection)
             let colWidthsChanged = isInitial || (newParent.columnWidthVersion != lastColumnWidthVersion)
             let selectionChanged = isInitial || (newParent.selectionVersion != lastSelectionVersion)
+            let shouldScrollToSelection = !isInitial && (newParent.scrollToSelectionVersion != lastScrollToSelectionVersion)
 
-            let targetColCount = max(1, newParent.table.columnCount)
+            let targetColCount = max(1, newParent.displayColumnCount, newParent.table.columnCount)
             let columnCountChanged = isInitial || (targetColCount != lastColCount)
 
-            if wrapChanged {
+            if gridlinesChanged {
+                lastShowGridlines = newParent.showGridlines
+                tableView.gridStyleMask = newParent.showGridlines
+                    ? [.solidHorizontalGridLineMask, .solidVerticalGridLineMask]
+                    : []
+            }
+
+            if wrapChanged || fontChanged || zoomChanged {
                 lastWrapText = newParent.wrapText
-                tableView.rowHeight = newParent.wrapText ? 44 : 26
+                lastFontFamily = newParent.fontFamily
+                lastFontSize = newParent.fontSize
+                lastZoomPercent = newParent.zoomPercent
+                tableView.rowHeight = computedRowHeight(
+                    fontSize: newParent.fontSize,
+                    wrapText: newParent.wrapText,
+                    zoomScale: zoomScale
+                )
+            }
+
+            if zebraChanged {
+                lastShowZebraStriping = newParent.showZebraStriping
             }
 
             if columnCountChanged {
@@ -170,16 +242,20 @@ struct NativeSpreadsheetGridView: NSViewRepresentable {
                 lastSortDirection = newParent.sortDirection
             }
 
-            if colWidthsChanged || columnCountChanged {
+            if colWidthsChanged || columnCountChanged || zoomChanged {
                 applyColumnWidths(tableView: tableView, colCount: targetColCount)
                 lastColumnWidthVersion = newParent.columnWidthVersion
             }
 
-            if dataChanged || wrapChanged || columnCountChanged {
+            if dataChanged || wrapChanged || columnCountChanged || fontChanged || zoomChanged || zebraChanged {
                 rebuildDisplayRowIndexMap()
                 lastDataVersion = newParent.dataVersion
                 lastSelectionVersion = newParent.selectionVersion
                 tableView.reloadData()
+                if shouldScrollToSelection {
+                    lastScrollToSelectionVersion = newParent.scrollToSelectionVersion
+                    scrollSelectedCellIntoView(tableView: tableView)
+                }
                 updateSelectionBorderLayer()
                 return
             }
@@ -189,6 +265,23 @@ struct NativeSpreadsheetGridView: NSViewRepresentable {
                 refreshVisibleSelectionAppearance()
                 updateSelectionBorderLayer()
             }
+
+            if shouldScrollToSelection {
+                lastScrollToSelectionVersion = newParent.scrollToSelectionVersion
+                scrollSelectedCellIntoView(tableView: tableView)
+                updateSelectionBorderLayer()
+            }
+        }
+
+        private func scrollSelectedCellIntoView(tableView: NSTableView) {
+            guard let sel = parent.selectedCell,
+                  let dRow = displayRowByDataRow[sel.row],
+                  dRow >= 0, dRow < tableView.numberOfRows else { return }
+            tableView.scrollRowToVisible(dRow)
+            let tvCol = sel.col + 1
+            if tvCol >= 1 && tvCol < tableView.numberOfColumns {
+                tableView.scrollColumnToVisible(tvCol)
+            }
         }
 
         private func rebuildDisplayRowIndexMap() {
@@ -196,6 +289,21 @@ struct NativeSpreadsheetGridView: NSViewRepresentable {
             displayRowByDataRow.reserveCapacity(parent.visibleRowIndices.count)
             for (displayIdx, dataRow) in parent.visibleRowIndices.enumerated() {
                 displayRowByDataRow[dataRow] = displayIdx
+            }
+
+            // Precomputar tamaño máximo de fuente y wrapText por fila para `heightOfRow` en O(1)
+            maxFontSizeByDataRow.removeAll(keepingCapacity: true)
+            hasWrappedCellByDataRow.removeAll(keepingCapacity: true)
+            for (coord, style) in parent.table.styles {
+                if let sz = style.fontSize, sz > 0 {
+                    let cgSz = CGFloat(sz)
+                    if cgSz > (maxFontSizeByDataRow[coord.row] ?? 0) {
+                        maxFontSizeByDataRow[coord.row] = cgSz
+                    }
+                }
+                if style.wrapText {
+                    hasWrappedCellByDataRow[coord.row] = true
+                }
             }
         }
 
@@ -282,12 +390,14 @@ struct NativeSpreadsheetGridView: NSViewRepresentable {
                 tableView.removeTableColumn(existing)
             }
 
+            let scale = zoomScale
+
             // Columna 0: Número de fila (#)
             let rowCol = NSTableColumn(identifier: Self.rowNumberColID)
             rowCol.title = "#"
-            rowCol.width = 48
-            rowCol.minWidth = 42
-            rowCol.maxWidth = 72
+            rowCol.width = max(36, round(48 * scale))
+            rowCol.minWidth = max(32, round(40 * scale))
+            rowCol.maxWidth = max(72, round(120 * scale))
             rowCol.resizingMask = []
             rowCol.headerCell.alignment = .center
             tableView.addTableColumn(rowCol)
@@ -295,9 +405,9 @@ struct NativeSpreadsheetGridView: NSViewRepresentable {
             // Columnas de datos 1...colCount
             for c in 0..<colCount {
                 let col = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("col_\(c)"))
-                col.width = parent.columnWidths[c] ?? 135
-                col.minWidth = 52
-                col.maxWidth = 900
+                col.width = max(40, round((parent.columnWidths[c] ?? 135) * scale))
+                col.minWidth = max(36, round(52 * scale))
+                col.maxWidth = max(900, round(900 * scale))
                 col.resizingMask = [.userResizingMask]
                 tableView.addTableColumn(col)
             }
@@ -308,18 +418,27 @@ struct NativeSpreadsheetGridView: NSViewRepresentable {
             let ascImg = NSImage(systemSymbolName: "chevron.up", accessibilityDescription: nil)?.withSymbolConfiguration(symbolConfig)
             let descImg = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: nil)?.withSymbolConfiguration(symbolConfig)
             let firstRow = parent.firstRowIsHeader ? parent.table.rows.first : nil
+            let headerFont = NSFont.systemFont(ofSize: 11.5, weight: .semibold)
+
+            if let rowCol = tableView.tableColumns.first {
+                rowCol.headerCell.font = headerFont
+                rowCol.headerCell.alignment = .center
+            }
 
             for c in 0..<colCount {
                 let colIndex = c + 1
                 guard colIndex < tableView.tableColumns.count else { break }
                 let col = tableView.tableColumns[colIndex]
                 let letter = SpreadsheetTableData.excelColumnName(for: c)
+                col.headerCell.font = headerFont
 
                 if let firstRow, c < firstRow.count {
                     let raw = firstRow[c].trimmingCharacters(in: .whitespacesAndNewlines)
                     col.title = raw.isEmpty ? letter : "\(letter) · \(raw)"
+                    col.headerCell.alignment = raw.isEmpty ? .center : .left
                 } else {
                     col.title = letter
+                    col.headerCell.alignment = .center
                 }
 
                 if parent.sortColumn == c {
@@ -335,10 +454,22 @@ struct NativeSpreadsheetGridView: NSViewRepresentable {
             isSyncingColumns = true
             defer { isSyncingColumns = false }
 
+            let scale = zoomScale
+            if !tableView.tableColumns.isEmpty {
+                let rowW = max(36, round(48 * scale))
+                if abs(tableView.tableColumns[0].width - rowW) > 0.5 {
+                    tableView.tableColumns[0].minWidth = max(32, round(40 * scale))
+                    tableView.tableColumns[0].maxWidth = max(72, round(120 * scale))
+                    tableView.tableColumns[0].width = rowW
+                }
+            }
+
             for c in 0..<colCount {
                 let colIndex = c + 1
                 guard colIndex < tableView.tableColumns.count else { break }
-                if let targetW = parent.columnWidths[c], abs(tableView.tableColumns[colIndex].width - targetW) > 0.5 {
+                let logicalW = parent.columnWidths[c] ?? 135
+                let targetW = max(40, round(logicalW * scale))
+                if abs(tableView.tableColumns[colIndex].width - targetW) > 0.5 {
                     tableView.tableColumns[colIndex].width = targetW
                 }
             }
@@ -352,14 +483,33 @@ struct NativeSpreadsheetGridView: NSViewRepresentable {
 
         // MARK: - NSTableViewDelegate
 
+        func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
+            let scale = zoomScale
+            let defaultH = computedRowHeight(fontSize: parent.fontSize, wrapText: parent.wrapText, zoomScale: scale)
+            guard row >= 0, row < parent.visibleRowIndices.count else { return defaultH }
+            let dataRow = parent.visibleRowIndices[row]
+            let isRowWrapped = parent.wrapText || (hasWrappedCellByDataRow[dataRow] ?? false)
+            let rowMaxFont = max(CGFloat(parent.fontSize), maxFontSizeByDataRow[dataRow] ?? CGFloat(parent.fontSize))
+            let fontBased = computedRowHeight(fontSize: Double(rowMaxFont), wrapText: isRowWrapped, zoomScale: scale)
+            if let explicitExcelHeight = parent.table.rowHeights[dataRow], explicitExcelHeight > 0 {
+                return max(fontBased, round(CGFloat(explicitExcelHeight) * scale))
+            }
+            return fontBased
+        }
+
         func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
             guard let tableColumn, row >= 0, row < parent.visibleRowIndices.count else { return nil }
             let dataRow = parent.visibleRowIndices[row]
+            let scale = zoomScale
 
             if tableColumn.identifier == Self.rowNumberColID {
                 let view = (tableView.makeView(withIdentifier: Self.rowNumberCellID, owner: self) as? SpreadsheetRowNumberCellView)
                     ?? SpreadsheetRowNumberCellView(identifier: Self.rowNumberCellID)
-                view.configure(rowNumber: dataRow + 1, isSelected: isRowIncludedInSelection(displayRow: row, dataRow: dataRow))
+                view.configure(
+                    rowNumber: dataRow + 1,
+                    isSelected: isRowIncludedInSelection(displayRow: row, dataRow: dataRow),
+                    zoomScale: scale
+                )
                 return view
             }
 
@@ -369,7 +519,7 @@ struct NativeSpreadsheetGridView: NSViewRepresentable {
             let style = parent.table.styles[coord]
             let isPrimary = (activePrimaryCoord == coord)
             let isSelected = isCellSelected(displayRow: row, dataCol: colIdx, coord: coord)
-            let isZebra = (row % 2 == 1)
+            let isZebra = parent.showZebraStriping && (row % 2 == 1)
             let hasRectBorder = (activeVisualDisplayRect != nil)
 
             let cellView = (tableView.makeView(withIdentifier: Self.dataCellID, owner: self) as? SpreadsheetDataCellView)
@@ -377,6 +527,9 @@ struct NativeSpreadsheetGridView: NSViewRepresentable {
             cellView.configure(
                 text: value,
                 style: style,
+                defaultFontFamily: parent.fontFamily,
+                defaultFontSize: parent.fontSize,
+                zoomScale: scale,
                 wrapText: parent.wrapText,
                 isPrimary: isPrimary,
                 isSelected: isSelected,
@@ -405,7 +558,8 @@ struct NativeSpreadsheetGridView: NSViewRepresentable {
                   let colIdx = dataColumnIndex(from: col.identifier) else {
                 return
             }
-            parent.onColumnResized(colIdx, col.width)
+            let logicalWidth = max(48, col.width / max(0.5, zoomScale))
+            parent.onColumnResized(colIdx, logicalWidth)
         }
 
         // MARK: - Interacción (Clic, Arrastre Rectangular, Filas/Columnas, Doble Clic y Teclado)
@@ -419,14 +573,14 @@ struct NativeSpreadsheetGridView: NSViewRepresentable {
 
         func handleCellClick(displayRow: Int, dataCol: Int, modifiers: NSEvent.ModifierFlags) {
             guard displayRow >= 0, displayRow < parent.visibleRowIndices.count,
-                  dataCol >= 0, dataCol < parent.table.columnCount else { return }
+                  dataCol >= 0, dataCol < dataColumnCount else { return }
             finishActiveEditIfNeeded()
             let dataRow = parent.visibleRowIndices[displayRow]
             parent.onSelectCell(SpreadsheetCellCoord(row: dataRow, col: dataCol), modifiers)
         }
 
         func handleColumnHeaderSortClick(dataCol: Int) {
-            guard dataCol >= 0, dataCol < parent.table.columnCount else { return }
+            guard dataCol >= 0, dataCol < dataColumnCount else { return }
             finishActiveEditIfNeeded()
             parent.onSortColumn(dataCol)
         }
@@ -438,18 +592,18 @@ struct NativeSpreadsheetGridView: NSViewRepresentable {
             anchorDataCol: Int,
             isFinal: Bool
         ) {
-            guard !parent.visibleRowIndices.isEmpty, parent.table.columnCount > 0 else { return }
+            guard !parent.visibleRowIndices.isEmpty, dataColumnCount > 0 else { return }
             let clampedAnchorRow = max(0, min(anchorDisplayRow, parent.visibleRowIndices.count - 1))
-            let clampedAnchorCol = max(0, min(anchorDataCol, parent.table.columnCount - 1))
+            let clampedAnchorCol = max(0, min(anchorDataCol, dataColumnCount - 1))
             let anchorCoord = SpreadsheetCellCoord(
                 row: parent.visibleRowIndices[clampedAnchorRow],
                 col: clampedAnchorCol
             )
             let clampedRect = SpreadsheetDisplayRect(
                 anchorRow: max(0, min(rect.minDisplayRow, parent.visibleRowIndices.count - 1)),
-                anchorCol: max(0, min(rect.minCol, parent.table.columnCount - 1)),
+                anchorCol: max(0, min(rect.minCol, dataColumnCount - 1)),
                 endRow: max(0, min(rect.maxDisplayRow, parent.visibleRowIndices.count - 1)),
-                endCol: max(0, min(rect.maxCol, parent.table.columnCount - 1))
+                endCol: max(0, min(rect.maxCol, dataColumnCount - 1))
             )
 
             finishActiveEditIfNeeded()
@@ -477,7 +631,7 @@ struct NativeSpreadsheetGridView: NSViewRepresentable {
             guard parent.isEditingEnabled,
                   let tableView,
                   displayRow >= 0, displayRow < parent.visibleRowIndices.count,
-                  dataCol >= 0, dataCol < parent.table.columnCount else { return }
+                  dataCol >= 0, dataCol < dataColumnCount else { return }
 
             let dataRow = parent.visibleRowIndices[displayRow]
             let coord = SpreadsheetCellCoord(row: dataRow, col: dataCol)
@@ -502,6 +656,7 @@ struct NativeSpreadsheetGridView: NSViewRepresentable {
             updateSelectionBorderLayer()
 
             let textField = cellView.textField
+            textField.appearance = SpreadsheetPaperTheme.aquaAppearance
             textField.delegate = self
             textField.isEditable = true
             textField.isSelectable = true
@@ -510,6 +665,9 @@ struct NativeSpreadsheetGridView: NSViewRepresentable {
 
             tableView.window?.makeFirstResponder(textField)
             if let editor = tableView.window?.fieldEditor(false, for: textField) as? NSTextView {
+                editor.appearance = SpreadsheetPaperTheme.aquaAppearance
+                editor.backgroundColor = SpreadsheetPaperTheme.paperBackground
+                editor.insertionPointColor = SpreadsheetPaperTheme.defaultInk
                 if initialTypedText != nil {
                     let end = (textField.stringValue as NSString).length
                     editor.selectedRange = NSRange(location: end, length: 0)
@@ -525,7 +683,7 @@ struct NativeSpreadsheetGridView: NSViewRepresentable {
         }
 
         func handleArrowNavigation(rowDelta: Int, colDelta: Int, extendSelection: Bool) {
-            guard !parent.visibleRowIndices.isEmpty, parent.table.columnCount > 0 else { return }
+            guard !parent.visibleRowIndices.isEmpty, dataColumnCount > 0 else { return }
 
             let currentDisplayRow: Int
             let currentCol: Int
@@ -538,7 +696,7 @@ struct NativeSpreadsheetGridView: NSViewRepresentable {
             }
 
             let nextDisplayRow = min(max(0, currentDisplayRow + rowDelta), parent.visibleRowIndices.count - 1)
-            let nextCol = min(max(0, currentCol + colDelta), parent.table.columnCount - 1)
+            let nextCol = min(max(0, currentCol + colDelta), dataColumnCount - 1)
             let nextDataRow = parent.visibleRowIndices[nextDisplayRow]
             let nextCoord = SpreadsheetCellCoord(row: nextDataRow, col: nextCol)
 
@@ -648,9 +806,17 @@ final class SpreadsheetNSTableView: NSTableView {
     private let selectionBorderLayer: CALayer = {
         let layer = CALayer()
         layer.backgroundColor = nil
-        layer.borderWidth = 1.6
+        layer.borderWidth = 2.0
         layer.cornerRadius = 1.5
         layer.zPosition = 50
+        layer.isHidden = true
+        return layer
+    }()
+    private let selectionHandleLayer: CALayer = {
+        let layer = CALayer()
+        layer.cornerRadius = 1.0
+        layer.borderWidth = 1.0
+        layer.zPosition = 51
         layer.isHidden = true
         return layer
     }()
@@ -673,6 +839,7 @@ final class SpreadsheetNSTableView: NSTableView {
     private func setupSelectionLayer() {
         wantsLayer = true
         layer?.addSublayer(selectionBorderLayer)
+        layer?.addSublayer(selectionHandleLayer)
     }
 
     override var acceptsFirstResponder: Bool { true }
@@ -693,6 +860,8 @@ final class SpreadsheetNSTableView: NSTableView {
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
+        gridColor = SpreadsheetPaperTheme.gridlineColor
+        backgroundColor = SpreadsheetPaperTheme.paperBackground
         applySelectionBorderColor()
     }
 
@@ -707,12 +876,13 @@ final class SpreadsheetNSTableView: NSTableView {
     }
 
     private func applySelectionBorderColor() {
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            selectionBorderLayer.borderColor = NSColor.controlAccentColor.cgColor
-            CATransaction.commit()
-        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        let accentCG = SpreadsheetPaperTheme.editAccent.cgColor
+        selectionBorderLayer.borderColor = accentCG
+        selectionHandleLayer.backgroundColor = accentCG
+        selectionHandleLayer.borderColor = SpreadsheetPaperTheme.paperBackground.cgColor
+        CATransaction.commit()
     }
 
     private func repositionSelectionBorderLayer() {
@@ -724,6 +894,7 @@ final class SpreadsheetNSTableView: NSTableView {
               numberOfRows > 0,
               numberOfColumns > 1 else {
             selectionBorderLayer.isHidden = true
+            selectionHandleLayer.isHidden = true
             return
         }
 
@@ -738,6 +909,7 @@ final class SpreadsheetNSTableView: NSTableView {
 
         guard !unionRect.isNull, !unionRect.isEmpty else {
             selectionBorderLayer.isHidden = true
+            selectionHandleLayer.isHidden = true
             return
         }
 
@@ -745,9 +917,24 @@ final class SpreadsheetNSTableView: NSTableView {
             wantsLayer = true
             layer?.addSublayer(selectionBorderLayer)
         }
+        if selectionHandleLayer.superlayer == nil {
+            wantsLayer = true
+            layer?.addSublayer(selectionHandleLayer)
+        }
         applySelectionBorderColor()
-        selectionBorderLayer.frame = unionRect.insetBy(dx: -0.5, dy: -0.5)
+        let borderFrame = unionRect.insetBy(dx: -0.5, dy: -0.5)
+        selectionBorderLayer.frame = borderFrame
         selectionBorderLayer.isHidden = false
+
+        // Punto de arrastre estilo Excel en la esquina inferior derecha de la selección
+        let handleSize: CGFloat = 6.0
+        selectionHandleLayer.frame = CGRect(
+            x: borderFrame.maxX - handleSize * 0.5,
+            y: borderFrame.maxY - handleSize * 0.5,
+            width: handleSize,
+            height: handleSize
+        )
+        selectionHandleLayer.isHidden = false
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -1188,6 +1375,7 @@ private final class SpreadsheetNSTableHeaderView: NSTableHeaderView {
 private final class SpreadsheetRowNumberCellView: NSView {
     private let label = NSTextField(labelWithString: "")
     private var isCurrentlySelected: Bool = false
+    private var currentZoomScale: CGFloat = 1.0
 
     init(identifier: NSUserInterfaceItemIdentifier) {
         super.init(frame: .zero)
@@ -1220,26 +1408,27 @@ private final class SpreadsheetRowNumberCellView: NSView {
     }
 
     private func updateLayerBackground() {
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            if isCurrentlySelected {
-                layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.22).cgColor
-                label.textColor = .controlAccentColor
-                label.font = NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .semibold)
-            } else {
-                layer?.backgroundColor = NSColor.controlBackgroundColor.withAlphaComponent(0.65).cgColor
-                label.textColor = .secondaryLabelColor
-                label.font = NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .regular)
-            }
+        let pt = max(8.0, min(24.0, 10.5 * currentZoomScale))
+        if isCurrentlySelected {
+            layer?.backgroundColor = SpreadsheetPaperTheme.editAccent.withAlphaComponent(0.18).cgColor
+            label.textColor = SpreadsheetPaperTheme.editAccent
+            label.font = NSFont.monospacedDigitSystemFont(ofSize: pt, weight: .semibold)
+        } else {
+            layer?.backgroundColor = SpreadsheetPaperTheme.headerBackground.cgColor
+            label.textColor = SpreadsheetPaperTheme.rowNumberInk
+            label.font = NSFont.monospacedDigitSystemFont(ofSize: pt, weight: .regular)
         }
     }
 
-    func configure(rowNumber: Int, isSelected: Bool) {
+    func configure(rowNumber: Int, isSelected: Bool, zoomScale: CGFloat) {
         let text = "\(rowNumber)"
         if label.stringValue != text {
             label.stringValue = text
         }
-        if isCurrentlySelected != isSelected {
+        let scaleChanged = abs(currentZoomScale - zoomScale) > 0.01
+        if isCurrentlySelected != isSelected || scaleChanged {
             isCurrentlySelected = isSelected
+            currentZoomScale = zoomScale
             updateLayerBackground()
         }
     }
@@ -1253,31 +1442,89 @@ private final class SpreadsheetRowNumberCellView: NSView {
 
 @MainActor
 private final class SpreadsheetDataCellView: NSView {
-    private static let regularFont = NSFont.systemFont(ofSize: 12, weight: .regular)
-    private static let boldFont = NSFont.systemFont(ofSize: 12, weight: .semibold)
-    private static let italicFont = NSFontManager.shared.convert(regularFont, toHaveTrait: .italicFontMask)
-    private static let boldItalicFont = NSFontManager.shared.convert(boldFont, toHaveTrait: .italicFontMask)
+    private struct FontCacheKey: Hashable {
+        let family: String
+        let sizeTenths: Int
+        let isBold: Bool
+        let isItalic: Bool
+    }
+
+    private static var fontCache: [FontCacheKey: NSFont] = [:]
+
+    private static func resolvedFont(
+        familyName: String?,
+        defaultFamily: PreviewFontFamily,
+        pointSize: CGFloat,
+        isBold: Bool,
+        isItalic: Bool
+    ) -> NSFont {
+        let clampedSize = max(7.0, min(96.0, pointSize))
+        let canonicalFamily = familyName?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cacheFamily = (canonicalFamily?.isEmpty == false) ? canonicalFamily! : defaultFamily.rawValue
+        let key = FontCacheKey(
+            family: cacheFamily,
+            sizeTenths: Int((clampedSize * 10).rounded()),
+            isBold: isBold,
+            isItalic: isItalic
+        )
+        if let cached = fontCache[key] {
+            return cached
+        }
+
+        let weight: NSFont.Weight = isBold ? .semibold : .regular
+        var font: NSFont
+        if let custom = canonicalFamily, !custom.isEmpty {
+            let matched = PreviewFontFamily.matching(familyName: custom)
+            if matched != .system || custom.lowercased() == "system" || custom.lowercased() == "sistema" {
+                font = matched.nsFont(size: clampedSize, weight: weight)
+            } else if let direct = NSFontManager.shared.font(
+                withFamily: custom,
+                traits: isBold ? .boldFontMask : [],
+                weight: isBold ? 9 : 5,
+                size: clampedSize
+            ) {
+                font = direct
+            } else {
+                font = defaultFamily.nsFont(size: clampedSize, weight: weight)
+            }
+        } else {
+            font = defaultFamily.nsFont(size: clampedSize, weight: weight)
+        }
+
+        if isItalic {
+            font = NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask)
+        }
+
+        if fontCache.count > 256 {
+            fontCache.removeAll(keepingCapacity: true)
+        }
+        fontCache[key] = font
+        return font
+    }
 
     let textField = NSTextField(string: "")
     private var baseCustomFill: NSColor? = nil
+    private var hasCustomBorders: Bool = false
     private var isCurrentlyZebra: Bool = false
     private var isCurrentlySelected: Bool = false
     private var isCurrentlyPrimary: Bool = false
     private var showPrimaryOutline: Bool = true
     private var isCurrentlyEditing: Bool = false
+    private var hadUnderline: Bool = false
 
     init(identifier: NSUserInterfaceItemIdentifier) {
         super.init(frame: .zero)
         self.identifier = identifier
         wantsLayer = true
 
+        textField.appearance = SpreadsheetPaperTheme.aquaAppearance
         textField.isBordered = false
         textField.drawsBackground = false
         textField.isEditable = false
         textField.isSelectable = false
         textField.focusRingType = .none
-        textField.font = Self.regularFont
-        textField.textColor = .labelColor
+        textField.font = NSFont.systemFont(ofSize: 12, weight: .regular)
+        textField.textColor = SpreadsheetPaperTheme.defaultInk
         textField.lineBreakMode = .byTruncatingTail
         textField.usesSingleLineMode = true
         textField.cell?.truncatesLastVisibleLine = true
@@ -1299,6 +1546,9 @@ private final class SpreadsheetDataCellView: NSView {
     func configure(
         text: String,
         style: SpreadsheetCellStyle?,
+        defaultFontFamily: PreviewFontFamily,
+        defaultFontSize: Double,
+        zoomScale: CGFloat,
         wrapText: Bool,
         isPrimary: Bool,
         isSelected: Bool,
@@ -1310,20 +1560,18 @@ private final class SpreadsheetDataCellView: NSView {
         isCurrentlyZebra = isZebra
         self.showPrimaryOutline = showPrimaryOutline
 
-        if textField.stringValue != text {
-            textField.stringValue = text
-        }
-
         let isBold = style?.isBold ?? false
         let isItalic = style?.isItalic ?? false
-        let targetFont: NSFont = {
-            switch (isBold, isItalic) {
-            case (false, false): return Self.regularFont
-            case (true, false): return Self.boldFont
-            case (false, true): return Self.italicFont
-            case (true, true): return Self.boldItalicFont
-            }
-        }()
+        let isUnderline = style?.isUnderline ?? false
+        let basePt = style?.fontSize ?? defaultFontSize
+        let targetFont = Self.resolvedFont(
+            familyName: style?.fontFamily,
+            defaultFamily: defaultFontFamily,
+            pointSize: CGFloat(basePt) * zoomScale,
+            isBold: isBold,
+            isItalic: isItalic
+        )
+
         if textField.font != targetFont {
             textField.font = targetFont
         }
@@ -1339,21 +1587,38 @@ private final class SpreadsheetDataCellView: NSView {
             textField.alignment = targetAlign
         }
 
-        textField.usesSingleLineMode = !wrapText
-        textField.maximumNumberOfLines = wrapText ? 3 : 1
-        textField.lineBreakMode = wrapText ? .byWordWrapping : .byTruncatingTail
+        let effectiveWrap = wrapText || (style?.wrapText ?? false)
+        textField.usesSingleLineMode = !effectiveWrap
+        textField.maximumNumberOfLines = effectiveWrap ? 4 : 1
+        textField.lineBreakMode = effectiveWrap ? .byWordWrapping : .byTruncatingTail
 
+        let targetColor: NSColor
         if let hex = style?.textColorHex, let customColor = OfficeColorCodec.nsColor(fromHex: hex) {
-            textField.textColor = customColor
+            targetColor = customColor
         } else {
-            textField.textColor = .labelColor
+            targetColor = SpreadsheetPaperTheme.defaultInk
+        }
+        textField.textColor = targetColor
+
+        if isUnderline {
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: targetFont,
+                .foregroundColor: targetColor,
+                .underlineStyle: NSUnderlineStyle.single.rawValue
+            ]
+            textField.attributedStringValue = NSAttributedString(string: text, attributes: attrs)
+            hadUnderline = true
+        } else if hadUnderline || textField.stringValue != text {
+            textField.stringValue = text
+            hadUnderline = false
         }
 
         if let fillHex = style?.fillColorHex, let fill = OfficeColorCodec.nsColor(fromHex: fillHex) {
-            baseCustomFill = fill.withAlphaComponent(0.65)
+            baseCustomFill = fill
         } else {
             baseCustomFill = nil
         }
+        hasCustomBorders = style?.hasBorders ?? false
 
         applyResolvedLayerAppearance()
     }
@@ -1383,34 +1648,35 @@ private final class SpreadsheetDataCellView: NSView {
     private func resolvedBackgroundColor() -> NSColor {
         if let customFill = baseCustomFill {
             if isCurrentlySelected {
-                return customFill.blended(withFraction: isCurrentlyPrimary ? 0.36 : 0.25, of: .controlAccentColor) ?? customFill
+                return customFill.blended(withFraction: isCurrentlyPrimary ? 0.28 : 0.18, of: SpreadsheetPaperTheme.editAccent) ?? customFill
             }
             return customFill
         }
         if isCurrentlySelected {
-            return NSColor.controlAccentColor.withAlphaComponent(isCurrentlyPrimary ? 0.28 : 0.19)
+            return SpreadsheetPaperTheme.editAccent.withAlphaComponent(isCurrentlyPrimary ? 0.16 : 0.11)
         }
         if isCurrentlyZebra {
-            return NSColor.labelColor.withAlphaComponent(0.025)
+            return SpreadsheetPaperTheme.zebraTint
         }
-        return .clear
+        return SpreadsheetPaperTheme.paperBackground
     }
 
     private func applyResolvedLayerAppearance() {
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            if isCurrentlyEditing {
-                layer?.backgroundColor = NSColor.textBackgroundColor.cgColor
-                layer?.borderColor = NSColor.controlAccentColor.cgColor
-                layer?.borderWidth = 1.8
+        if isCurrentlyEditing {
+            layer?.backgroundColor = SpreadsheetPaperTheme.paperBackground.cgColor
+            layer?.borderColor = SpreadsheetPaperTheme.editAccent.cgColor
+            layer?.borderWidth = 1.8
+        } else {
+            layer?.backgroundColor = resolvedBackgroundColor().cgColor
+            if isCurrentlyPrimary && showPrimaryOutline {
+                layer?.borderColor = SpreadsheetPaperTheme.editAccent.withAlphaComponent(0.90).cgColor
+                layer?.borderWidth = 1.2
+            } else if hasCustomBorders {
+                layer?.borderColor = NSColor(srgbRed: 0x94 / 255.0, green: 0xA3 / 255.0, blue: 0xB8 / 255.0, alpha: 0.72).cgColor
+                layer?.borderWidth = 0.65
             } else {
-                layer?.backgroundColor = resolvedBackgroundColor().cgColor
-                if isCurrentlyPrimary && showPrimaryOutline {
-                    layer?.borderColor = NSColor.controlAccentColor.withAlphaComponent(0.85).cgColor
-                    layer?.borderWidth = 1.2
-                } else {
-                    layer?.borderColor = nil
-                    layer?.borderWidth = 0
-                }
+                layer?.borderColor = nil
+                layer?.borderWidth = 0
             }
         }
     }

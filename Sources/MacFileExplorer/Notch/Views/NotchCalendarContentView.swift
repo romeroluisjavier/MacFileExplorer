@@ -365,12 +365,14 @@ public struct NotchCalendarContentView: View {
     }
 
     private var weekDays: [Date] {
+        let _ = calService.currentDayKey
         let cal = Calendar.current
         let today = cal.startOfDay(for: Date())
         return (0..<7).compactMap { cal.date(byAdding: .day, value: $0, to: today) }
     }
 
     private var filteredEventsForDisplay: [NotchCalendarEvent] {
+        let _ = calService.currentDayKey
         let all = calService.visibleEvents
         if prefs.calendarRangeMode == .daily {
             let cal = Calendar.current
@@ -405,6 +407,9 @@ public struct NotchCalendarContentView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .onChange(of: calService.currentDayKey) { _, _ in
+            selectedDayOffset = 0
+        }
     }
 
     private var calendarTopBar: some View {
@@ -478,11 +483,18 @@ public struct NotchCalendarContentView: View {
             Spacer(minLength: 2)
 
             Button {
-                calService.refreshNow()
+                calService.refreshNow(force: true)
             } label: {
                 Image(systemName: "arrow.clockwise")
                     .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundStyle(Color.white.opacity(0.72))
+                    .foregroundStyle(calService.isSyncing ? Color(red: 0.42, green: 0.70, blue: 1.0) : Color.white.opacity(0.72))
+                    .rotationEffect(.degrees(calService.isSyncing ? 360 : 0))
+                    .animation(
+                        calService.isSyncing
+                            ? .linear(duration: 1.0).repeatForever(autoreverses: false)
+                            : .default,
+                        value: calService.isSyncing
+                    )
                     .frame(width: 20, height: 20)
                     .background(Circle().fill(Color.white.opacity(0.08)))
             }
@@ -727,17 +739,31 @@ public struct NotchCalendarContentView: View {
 
             Spacer(minLength: 4)
 
-            Button {
-                calService.openCalendar()
-            } label: {
-                Text(loc.text(es: "Abrir Chrome", en: "Open Chrome"))
-                    .font(.system(size: 10.5, weight: .bold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 5)
-                    .background(Capsule().fill(Color(red: 0.26, green: 0.52, blue: 0.96)))
+            if calService.lastSyncNeedsAuth {
+                Button {
+                    calService.openInAppCalendarLogin()
+                } label: {
+                    Text(loc.text(es: "Iniciar sesión", en: "Sign In"))
+                        .font(.system(size: 10.5, weight: .bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .background(Capsule().fill(Color(red: 0.26, green: 0.52, blue: 0.96)))
+                }
+                .buttonStyle(NotchSpringPressButtonStyle(pressedScale: 0.93, enableAnimations: prefs.enableAnimations))
+            } else {
+                Button {
+                    calService.openCalendar()
+                } label: {
+                    Text(loc.text(es: "Abrir Chrome", en: "Open Chrome"))
+                        .font(.system(size: 10.5, weight: .bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .background(Capsule().fill(Color(red: 0.26, green: 0.52, blue: 0.96)))
+                }
+                .buttonStyle(NotchSpringPressButtonStyle(pressedScale: 0.93, enableAnimations: prefs.enableAnimations))
             }
-            .buttonStyle(NotchSpringPressButtonStyle(pressedScale: 0.93, enableAnimations: prefs.enableAnimations))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

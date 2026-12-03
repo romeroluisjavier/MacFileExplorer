@@ -84,7 +84,7 @@ public struct NotchExpandedContentView: View {
         } else if next == .equalizer {
             lyricsAudio.refreshOutputDevices()
         } else if next == .calendar {
-            calService.refreshNow()
+            calService.refreshNow(force: false)
         }
         if prefs.enableAnimations {
             withAnimation(.spring(response: 0.30, dampingFraction: 0.82)) {
@@ -355,6 +355,7 @@ public struct NotchExpandedContentView: View {
             return defaultBlue
         }()
 
+        let _ = calService.currentDayKey
         let dayNumberString = "\(Calendar.current.component(.day, from: Date()))"
         let upcomingCount = calService.visibleEvents.filter { !$0.isAllDay && $0.endDate > Date() }.count
         let helpText = hasImminentMeet

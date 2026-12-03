@@ -222,6 +222,7 @@ public final class TapManager {
         TapLidAudioSynthesizer.shared.playLiveMovement(
             effect: prefs.lidSoundEffect,
             direction: direction,
+            angleDegrees: angle,
             angularSpeedDegPerSec: speed,
             volume: prefs.lidSoundVolume
         )

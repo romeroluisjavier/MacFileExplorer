@@ -814,4 +814,81 @@ struct TapDetectionValidationTests {
         _ = engine.flushPendingSync(at: t)
         #expect(gestures.count == 1)
     }
+
+    @Test("T19. Lid door synthesizer modulates spectral pitch and timbre dynamically by hinge angle")
+    func test19_LidDoorSynthesizerVariesByHingeAngleAndMaintainsContinuity() {
+        func dominantZeroCrossingHz(_ samples: [Float], sampleRate: Double) -> Double {
+            guard samples.count > 2 else { return 0 }
+            var crossings = 0
+            for i in 1..<samples.count {
+                if (samples[i - 1] < 0 && samples[i] >= 0) || (samples[i - 1] >= 0 && samples[i] < 0) {
+                    crossings += 1
+                }
+            }
+            let durationSec = Double(samples.count) / sampleRate
+            return Double(crossings) / (2.0 * durationSec)
+        }
+
+        let sampleRate = 22_050.0
+        for effect in TapLidSoundEffect.allCases where effect != .none {
+            let lowAngleSamples = TapLidAudioSynthesizer.synthesizeSamples(
+                effect: effect,
+                direction: .opening,
+                duration: 0.25,
+                speedNormalized: 0.55,
+                angleDegrees: 22.0,
+                sampleRate: sampleRate
+            )
+            let midAngleSamples = TapLidAudioSynthesizer.synthesizeSamples(
+                effect: effect,
+                direction: .opening,
+                duration: 0.25,
+                speedNormalized: 0.55,
+                angleDegrees: 68.0,
+                sampleRate: sampleRate
+            )
+            let highAngleSamples = TapLidAudioSynthesizer.synthesizeSamples(
+                effect: effect,
+                direction: .opening,
+                duration: 0.25,
+                speedNormalized: 0.55,
+                angleDegrees: 118.0,
+                sampleRate: sampleRate
+            )
+
+            #expect(lowAngleSamples != midAngleSamples)
+            #expect(midAngleSamples != highAngleSamples)
+
+            let lowHz = dominantZeroCrossingHz(lowAngleSamples, sampleRate: sampleRate)
+            let highHz = dominantZeroCrossingHz(highAngleSamples, sampleRate: sampleRate)
+            #expect(highHz > lowHz, "Effect \(effect.rawValue) pitch should rise from closed (22°) to open (118°): lowHz=\(lowHz), highHz=\(highHz)")
+        }
+
+        // Continuidad de fase entre bloques consecutivos al mover de 40° -> 60° -> 80° -> 100° -> 70° -> 40°
+        var state = TapLidSynthesisState()
+        let seg1 = TapLidAudioSynthesizer.synthesizeSamples(
+            effect: .creakyDoor,
+            direction: .opening,
+            duration: 0.135,
+            speedNormalized: 0.5,
+            startAngleDegrees: 40,
+            endAngleDegrees: 60,
+            isContinuousGrain: true,
+            state: &state,
+            sampleRate: 44_100
+        )
+        let seg2 = TapLidAudioSynthesizer.synthesizeSamples(
+            effect: .creakyDoor,
+            direction: .closing,
+            duration: 0.135,
+            speedNormalized: 0.5,
+            startAngleDegrees: 80,
+            endAngleDegrees: 50,
+            isContinuousGrain: true,
+            state: &state,
+            sampleRate: 44_100
+        )
+        #expect(!seg1.isEmpty && !seg2.isEmpty)
+        #expect(state.phase2 > 0)
+    }
 }

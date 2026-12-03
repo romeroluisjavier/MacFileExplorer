@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Testing
 import UniformTypeIdentifiers
@@ -1525,5 +1526,1118 @@ struct ComprehensiveValidationTests {
         #expect(md.contains("TaskbarWindowOrderEngine.orderedWindows"))
         #expect(md.contains("Stack trace: MAIN_THREAD_HANG"))
         #expect(md.contains("postWakeSec=3.2"))
+    }
+
+    @Test("33. Calendar day-to-day rollover updates currentDayKey, preserves today events on transient errors, and flags auth")
+    @MainActor
+    func test33_CalendarDayToDayRolloverWakeAndTransientFailurePreservation() {
+        let service = NotchCalendarService.shared
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: -3 * 3600) ?? .current
+
+        let day1 = cal.date(from: DateComponents(year: 2026, month: 12, day: 1, hour: 23, minute: 50))!
+        let day2 = cal.date(from: DateComponents(year: 2026, month: 12, day: 2, hour: 0, minute: 2))!
+        let accountID = UUID()
+
+        #expect(NotchCalendarService.dayKey(for: day1, calendar: cal) == "2026-12-01")
+        #expect(NotchCalendarService.dayKey(for: day2, calendar: cal) == "2026-12-02")
+
+        // Forzar día 1 y luego simular cruce de medianoche al día 2
+        _ = service.handleCalendarDayChangeIfNeeded(now: day1, calendar: cal, triggerSyncIfChanged: false)
+        #expect(service.currentDayKey == "2026-12-01")
+        let didRollover = service.handleCalendarDayChangeIfNeeded(now: day2, calendar: cal, triggerSyncIfChanged: false)
+        #expect(didRollover == true)
+        #expect(service.currentDayKey == "2026-12-02")
+        // Misma fecha no vuelve a disparar rollover
+        #expect(service.handleCalendarDayChangeIfNeeded(now: day2, calendar: cal, triggerSyncIfChanged: false) == false)
+
+        // Cargar evento de ayer y evento de hoy
+        let yesterdayEvent = NotchCalendarEvent(
+            id: "ev-yday",
+            title: "Yesterday Meeting",
+            startDate: cal.date(from: DateComponents(year: 2026, month: 12, day: 1, hour: 10, minute: 0))!,
+            endDate: cal.date(from: DateComponents(year: 2026, month: 12, day: 1, hour: 11, minute: 0))!,
+            isAllDay: false,
+            isGoogleCalendar: true,
+            accountEmail: "user@example.com",
+            calendarName: "Work",
+            color: NotchRGBColor(r: 0.2, g: 0.5, b: 0.9),
+            eventURL: nil,
+            meetingURL: nil,
+            location: nil
+        )
+        let todayEvent = NotchCalendarEvent(
+            id: "ev-today",
+            title: "Today Daily",
+            startDate: cal.date(from: DateComponents(year: 2026, month: 12, day: 2, hour: 10, minute: 30))!,
+            endDate: cal.date(from: DateComponents(year: 2026, month: 12, day: 2, hour: 11, minute: 0))!,
+            isAllDay: false,
+            isGoogleCalendar: true,
+            accountEmail: "user@example.com",
+            calendarName: "Work",
+            color: NotchRGBColor(r: 0.2, g: 0.7, b: 0.4),
+            eventURL: nil,
+            meetingURL: URL(string: "https://meet.google.com/abc-defg-hij"),
+            location: "Google Meet"
+        )
+
+        service.applyGoogleSyncOutcome(
+            accountID: accountID,
+            parsedEvents: [yesterdayEvent, todayEvent],
+            errorMessage: nil,
+            needsAuth: false,
+            now: day2,
+            calendar: cal
+        )
+        #expect(service.events.contains { $0.id == "ev-today" })
+        #expect(service.lastSyncNeedsAuth == false)
+
+        // Fallo transitorio post-wake debe podar ayer pero preservar evento de hoy
+        service.applyGoogleSyncOutcome(
+            accountID: accountID,
+            parsedEvents: nil,
+            errorMessage: "Temporary network error",
+            needsAuth: false,
+            now: day2,
+            calendar: cal
+        )
+        #expect(!service.events.contains { $0.id == "ev-yday" })
+        #expect(service.events.contains { $0.id == "ev-today" })
+        #expect(service.lastSyncNeedsAuth == false)
+
+        // Redirección a login / workspace.google.com debe marcar needsAuth = true
+        service.applyGoogleSyncOutcome(
+            accountID: accountID,
+            parsedEvents: nil,
+            errorMessage: "Sign in required",
+            needsAuth: true,
+            now: day2,
+            calendar: cal
+        )
+        #expect(service.lastSyncNeedsAuth == true)
+
+        // Limpiar cuenta de prueba sin contaminar estado real
+        service.applyGoogleSyncOutcome(
+            accountID: accountID,
+            parsedEvents: [],
+            errorMessage: nil,
+            needsAuth: false,
+            now: day2,
+            calendar: cal
+        )
+        _ = service.handleCalendarDayChangeIfNeeded(now: Date(), calendar: .current, triggerSyncIfChanged: false)
+    }
+
+    @Test("34. Google Calendar DOM parser extracts multi-day agenda formats (YYYYMMDD, packed dateKey, DIC MAR 2, Hoy)")
+    @MainActor
+    func test34_GoogleCalendarDOMParsingHandlesMultiDayAndSpanishAgendaFormats() {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: -3 * 3600) ?? .current
+        let refNow = cal.date(from: DateComponents(year: 2026, month: 12, day: 2, hour: 9, minute: 0))!
+        let dec3PackedKey = String(((2026 - 1970) << 9) | (12 << 5) | 3)
+
+        let rawItems: [[String: Any]] = [
+            [
+                "dataDate": "20261202",
+                "lines": ["10:00 – 10:30am", "Standup Equipo"],
+                "aria": "10:00 – 10:30am, Standup Equipo, Work",
+                "meetUrl": "https://meet.google.com/aaa-bbbb-ccc"
+            ],
+            [
+                "dateKey": dec3PackedKey,
+                "lines": ["2:30 – 3:00pm", "Revisión Sprint"],
+                "aria": "2:30 – 3:00pm, Revisión Sprint, Work"
+            ],
+            [
+                "dayHeaderText": "DIC, MAR 2",
+                "lines": ["16:00 – 17:00", "Demo Cliente"],
+                "aria": "16:00 – 17:00, Demo Cliente"
+            ],
+            [
+                "dayHeaderText": "Hoy",
+                "lines": ["18:30 – 19:00", "1:1 Sync"],
+                "aria": "18:30 – 19:00, 1:1 Sync"
+            ]
+        ]
+
+        let parsed = NotchCalendarService.parseGoogleCalendarItemsForTesting(rawItems, now: refNow, calendar: cal)
+        #expect(parsed.count == 4)
+
+        let standup = parsed.first { $0.title == "Standup Equipo" }
+        #expect(standup != nil)
+        #expect(standup?.meetingURL?.absoluteString == "https://meet.google.com/aaa-bbbb-ccc")
+        #expect(cal.component(.day, from: standup!.startDate) == 2)
+        #expect(cal.component(.hour, from: standup!.startDate) == 10)
+
+        let sprint = parsed.first { $0.title == "Revisión Sprint" }
+        #expect(sprint != nil)
+        #expect(cal.component(.day, from: sprint!.startDate) == 3)
+        #expect(cal.component(.hour, from: sprint!.startDate) == 14)
+        #expect(cal.component(.minute, from: sprint!.startDate) == 30)
+
+        let demo = parsed.first { $0.title == "Demo Cliente" }
+        #expect(demo != nil)
+        #expect(cal.component(.month, from: demo!.startDate) == 12)
+        #expect(cal.component(.day, from: demo!.startDate) == 2)
+        #expect(cal.component(.hour, from: demo!.startDate) == 16)
+
+        let oneOnOne = parsed.first { $0.title == "1:1 Sync" }
+        #expect(oneOnOne != nil)
+        #expect(cal.component(.day, from: oneOnOne!.startDate) == 2)
+    }
+
+    // MARK: - 11. Unified Preview Ribbon & Preview Document Engines (4 tests)
+
+    @Test("35. PreviewUnifiedToolbar exposes Office fonts, size stepping, zoom presets, and color swatches")
+    @MainActor
+    func test35_PreviewUnifiedToolbarHelpersAndPalettes() {
+        // 1) PreviewFontFamily completeness, matching, monospace classification, and NSFont resolution
+        #expect(PreviewFontFamily.allCases.count == 12)
+        #expect(PreviewFontFamily.matching(familyName: "Georgia") == .georgia)
+        #expect(PreviewFontFamily.matching(familyName: "  helvetica neue ") == .helveticaNeue)
+        #expect(PreviewFontFamily.matching(familyName: "Sistema") == .system)
+        #expect(PreviewFontFamily.matching(familyName: ".AppleSystemUIFont") == .system)
+        #expect(PreviewFontFamily.matching(familyName: "UnknownCustomFont") == .system)
+        #expect(PreviewFontFamily.menlo.isMonospaced == true)
+        #expect(PreviewFontFamily.sfMono.isMonospaced == true)
+        #expect(PreviewFontFamily.courierNew.isMonospaced == true)
+        #expect(PreviewFontFamily.georgia.isMonospaced == false)
+        #expect(PreviewFontFamily.arial.nsFont(size: 14, weight: .bold).pointSize == 14)
+        #expect(!PreviewFontFamily.system.displayName.isEmpty)
+
+        // 2) PreviewFontControls.previousSize / nextSize stepping and clamping
+        #expect(PreviewFontControls.standardSizes.first == 8)
+        #expect(PreviewFontControls.standardSizes.last == 64)
+        #expect(PreviewFontControls.nextSize(from: 12) == 13)
+        #expect(PreviewFontControls.nextSize(from: 14) == 16)
+        #expect(PreviewFontControls.previousSize(from: 16) == 14)
+        #expect(PreviewFontControls.previousSize(from: 8, minSize: 8) == 8)
+        #expect(PreviewFontControls.nextSize(from: 72, maxSize: 72) == 72)
+        #expect(PreviewFontControls.previousSize(from: 15) == 14)
+        #expect(PreviewFontControls.nextSize(from: 15) == 16)
+
+        // 3) PreviewZoomControls.defaultPresets
+        #expect(PreviewZoomControls.defaultPresets == [50, 75, 100, 125, 150, 200, 250])
+
+        // 4) PreviewColorSwatch normalization & palettes
+        let custom = PreviewColorSwatch(nameES: "Azul prueba", nameEN: "Test Blue", hex: " #1d4ed8 ", alpha: 0.5)
+        #expect(custom.hex == "1D4ED8")
+        #expect(custom.alpha == 0.5)
+        #expect(abs(custom.nsColor.alphaComponent - 0.5) < 0.02)
+        #expect(PreviewColorSwatch.textPalette.count >= 12)
+        #expect(PreviewColorSwatch.highlightPalette.count >= 6)
+        #expect(PreviewColorSwatch.fillPalette.count >= 8)
+        #expect(PreviewColorSwatch.highlightPalette.allSatisfy { $0.alpha < 1.0 })
+
+        // 5) Unified identifying edit accent color shared across all 8 preview types
+        let unified = PreviewRibbonPalette.unifiedEditAccent
+        #expect(PreviewRibbonPalette.pdfAccent == unified)
+        #expect(PreviewRibbonPalette.imageAccent == unified)
+        #expect(PreviewRibbonPalette.wordAccent == unified)
+        #expect(PreviewRibbonPalette.excelAccent == unified)
+        #expect(PreviewRibbonPalette.powerPointAccent == unified)
+        #expect(PreviewRibbonPalette.csvAccent == unified)
+        #expect(PreviewRibbonPalette.markdownAccent == unified)
+        #expect(PreviewRibbonPalette.jsonAccent == unified)
+    }
+
+    @Test("36. CSVDocumentEngine & XLSXDocumentEngine re-index styles/formulas, evaluate formulas, and persist xl/styles.xml")
+    func test36_SpreadsheetEnginesReindexingFormulasAndXLSXStyleRoundTrip() throws {
+        let sandbox = try makeSandbox()
+        defer { try? FileManager.default.removeItem(at: sandbox) }
+
+        // 1) Structural mutations re-indexing styles & formulas + cleanup/transpose/formulas
+        let headerStyle = SpreadsheetCellStyle(
+            isBold: true,
+            isItalic: false,
+            isUnderline: true,
+            alignment: .center,
+            textColorHex: "FFFFFF",
+            fillColorHex: "1D4ED8",
+            fontFamily: "Georgia",
+            fontSize: 13
+        )
+        let currencyStyle = SpreadsheetCellStyle(
+            isBold: false,
+            isItalic: true,
+            alignment: .trailing,
+            textColorHex: "15803D",
+            fillColorHex: "DCFCE7",
+            fontFamily: "Helvetica Neue",
+            fontSize: 12,
+            numberFormat: .currency
+        )
+
+        var table = SpreadsheetTableData(
+            sheetName: "Sales",
+            rows: [
+                ["  Item  ", " Amount "],
+                ["  Zebra ", "30"],
+                ["  Alpha ", "10"],
+                ["  Alpha ", "10"],
+                ["  Beta  ", "20"]
+            ],
+            formulas: [SpreadsheetCellCoord(row: 4, col: 1): "=SUM(B2:B3)"],
+            styles: [
+                SpreadsheetCellCoord(row: 0, col: 0): headerStyle,
+                SpreadsheetCellCoord(row: 1, col: 1): currencyStyle
+            ]
+        )
+
+        let trimmedCount = table.trimAllWhitespace()
+        #expect(trimmedCount >= 5)
+        #expect(table.value(at: 0, col: 0) == "Item")
+        #expect(table.value(at: 1, col: 0) == "Zebra")
+
+        // Remove duplicate row (row 3 duplicates row 2) -> row 4 ("Beta") shifts up to row 3 along with its formula
+        let removed = table.removeDuplicateRows(startRow: 1)
+        #expect(removed == 1)
+        #expect(table.rows.count == 4)
+        #expect(table.value(at: 3, col: 0) == "Beta")
+        #expect(table.formulas[SpreadsheetCellCoord(row: 3, col: 1)] == "=SUM(B2:B3)")
+        #expect(table.styles[SpreadsheetCellCoord(row: 1, col: 1)] == currencyStyle)
+
+        // Insert row at index 1 -> row 1 style shifts to row 2, row 3 formula shifts to row 4
+        table.insertRow(at: 1, values: ["Delta", "40"])
+        #expect(table.styles[SpreadsheetCellCoord(row: 2, col: 1)] == currencyStyle)
+        #expect(table.formulas[SpreadsheetCellCoord(row: 4, col: 1)] == "=SUM(B2:B3)")
+
+        // Delete inserted row at index 1 -> shifts back to row 1 and row 3
+        table.deleteRow(at: 1)
+        #expect(table.styles[SpreadsheetCellCoord(row: 1, col: 1)] == currencyStyle)
+        #expect(table.formulas[SpreadsheetCellCoord(row: 3, col: 1)] == "=SUM(B2:B3)")
+
+        // Sort ascending by column 0 starting at row 1: Alpha(10), Beta(20), Zebra(30)
+        // Zebra's currencyStyle moves from row 1 -> row 3; Beta's formula moves from row 3 -> row 2
+        table.sortRows(byColumn: 0, direction: .ascending, startRow: 1)
+        #expect(table.value(at: 1, col: 0) == "Alpha")
+        #expect(table.value(at: 2, col: 0) == "Beta")
+        #expect(table.value(at: 3, col: 0) == "Zebra")
+        #expect(table.styles[SpreadsheetCellCoord(row: 3, col: 1)] == currencyStyle)
+        #expect(table.formulas[SpreadsheetCellCoord(row: 2, col: 1)] == "=SUM(B2:B3)")
+
+        // Evaluate SUM & AVERAGE formulas against rows 1..3 (10, 20, 30)
+        #expect(table.evaluateSimpleFormula("=SUM(B2:B4)") == "60")
+        #expect(table.evaluateSimpleFormula("=AVERAGE(B2:B4)") == "20")
+        #expect(table.evaluateSimpleFormula("=MIN(B2:B4)") == "10")
+        #expect(table.evaluateSimpleFormula("=MAX(B2:B4)") == "30")
+        #expect(table.evaluateSimpleFormula("=COUNT(B2:B4)") == "3")
+
+        // Transpose swaps (row, col) -> (col, row) for values and styles
+        var transposeTable = table
+        transposeTable.transpose()
+        #expect(transposeTable.rows.count == 2)
+        #expect(transposeTable.columnCount == 4)
+        #expect(transposeTable.value(at: 0, col: 1) == "Alpha")
+        #expect(transposeTable.styles[SpreadsheetCellCoord(row: 1, col: 3)] == currencyStyle)
+
+        // 2) Real .xlsx createNew -> load -> modify -> save -> load style round-trip into xl/styles.xml
+        let xlsxURL = sandbox.appendingPathComponent("styled_workbook.xlsx")
+        var exportTable = SpreadsheetTableData(
+            sheetName: "Budget",
+            rows: [
+                ["Category", "Total", "Share"],
+                ["Hosting", "1250.5", "0.25"],
+                ["Summary", "1250.5", ""]
+            ],
+            formulas: [SpreadsheetCellCoord(row: 2, col: 1): "=SUM(B2:B2)"],
+            styles: [
+                SpreadsheetCellCoord(row: 0, col: 0): headerStyle,
+                SpreadsheetCellCoord(row: 1, col: 1): currencyStyle,
+                SpreadsheetCellCoord(row: 1, col: 2): SpreadsheetCellStyle(
+                    isBold: true,
+                    alignment: .center,
+                    numberFormat: .percent
+                )
+            ]
+        )
+        let workbook = XLSXWorkbookModel(
+            sourceURL: xlsxURL,
+            sheets: [
+                XLSXSheetModel(
+                    name: "Budget",
+                    archivePath: "xl/worksheets/sheet1.xml",
+                    table: exportTable,
+                    isModified: true
+                )
+            ]
+        )
+        try XLSXDocumentEngine.createNew(workbook: workbook, to: xlsxURL)
+
+        // Verify xl/styles.xml was created inside the package
+        let inspectDir = sandbox.appendingPathComponent("inspect_xlsx", isDirectory: true)
+        try OOXMLArchiveUtility.unzip(archiveURL: xlsxURL, to: inspectDir)
+        let stylesXMLPath = inspectDir.appendingPathComponent("xl/styles.xml").path(percentEncoded: false)
+        #expect(FileManager.default.fileExists(atPath: stylesXMLPath))
+
+        // Reload and verify styles persisted
+        var reloaded = try XLSXDocumentEngine.load(from: xlsxURL)
+        #expect(reloaded.sheets.count == 1)
+        let loadedHeader = reloaded.sheets[0].table.styles[SpreadsheetCellCoord(row: 0, col: 0)]
+        #expect(loadedHeader?.isBold == true)
+        #expect(loadedHeader?.isUnderline == true)
+        #expect(loadedHeader?.alignment == .center)
+        #expect(loadedHeader?.textColorHex == "FFFFFF")
+        #expect(loadedHeader?.fillColorHex == "1D4ED8")
+        #expect(loadedHeader?.fontFamily == "Georgia")
+        #expect(loadedHeader?.fontSize == 13)
+
+        let loadedCurrency = reloaded.sheets[0].table.styles[SpreadsheetCellCoord(row: 1, col: 1)]
+        #expect(loadedCurrency?.isItalic == true)
+        #expect(loadedCurrency?.alignment == .trailing)
+        #expect(loadedCurrency?.numberFormat == .currency)
+
+        // Mutate a cell style and test XLSXDocumentEngine.save(workbook:to:)
+        let editedStyle = SpreadsheetCellStyle(
+            isBold: true,
+            isUnderline: true,
+            alignment: .trailing,
+            textColorHex: "DC2626",
+            fillColorHex: "FEE2E2",
+            fontFamily: "Arial",
+            fontSize: 15
+        )
+        reloaded.sheets[0].table.styles[SpreadsheetCellCoord(row: 2, col: 0)] = editedStyle
+        reloaded.sheets[0].isModified = true
+        let resavedURL = sandbox.appendingPathComponent("styled_workbook_resaved.xlsx")
+        try XLSXDocumentEngine.save(workbook: reloaded, to: resavedURL)
+
+        let reloadedAgain = try XLSXDocumentEngine.load(from: resavedURL)
+        let persistedEdited = reloadedAgain.sheets[0].table.styles[SpreadsheetCellCoord(row: 2, col: 0)]
+        #expect(persistedEdited?.isBold == true)
+        #expect(persistedEdited?.isUnderline == true)
+        #expect(persistedEdited?.textColorHex == "DC2626")
+        #expect(persistedEdited?.fillColorHex == "FEE2E2")
+        #expect(persistedEdited?.fontFamily == "Arial")
+        #expect(persistedEdited?.fontSize == 15)
+
+        // Verify Markdown/JSON/HTML/CSV serializers work cleanly
+        exportTable.normalizeDimensions()
+        let mdOut = CSVDocumentEngine.formatAsMarkdownTable(rows: exportTable.rows, firstRowIsHeader: true)
+        let jsonOut = CSVDocumentEngine.formatAsJSON(rows: exportTable.rows, firstRowIsHeader: true)
+        let htmlOut = CSVDocumentEngine.formatAsHTMLTable(
+            rows: exportTable.rows,
+            title: "Budget",
+            firstRowIsHeader: true,
+            styles: exportTable.styles
+        )
+        let quotedCSV = CSVDocumentEngine.serialize(rows: exportTable.rows, delimiter: ",", alwaysQuote: true)
+        #expect(mdOut.contains("| Category | Total | Share |"))
+        #expect(jsonOut.contains("\"Category\""))
+        #expect(htmlOut.contains("font-weight:700"))
+        #expect(quotedCSV.contains("\"Category\",\"Total\",\"Share\""))
+    }
+
+    @Test("37. PPTXDocumentEngine persists fontFamily, strikethrough, slide background, speaker notes, and slide reorder")
+    func test37_PPTXDocumentEngineRoundTripOnTempArchive() throws {
+        let sandbox = try makeSandbox()
+        defer { try? FileManager.default.removeItem(at: sandbox) }
+
+        // Build a minimal valid 2-slide .pptx archive on disk
+        let rawDir = sandbox.appendingPathComponent("raw_pptx", isDirectory: true)
+        let fm = FileManager.default
+        func writePart(_ relPath: String, _ xml: String) throws {
+            let url = rawDir.appendingPathComponent(relPath)
+            try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(xml.utf8).write(to: url, options: .atomic)
+        }
+
+        try writePart("[Content_Types].xml", """
+        <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+        <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+          <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+          <Default Extension="xml" ContentType="application/xml"/>
+          <Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/>
+          <Override PartName="/ppt/slides/slide1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>
+          <Override PartName="/ppt/slides/slide2.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>
+        </Types>
+        """)
+        try writePart("_rels/.rels", """
+        <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+        <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+          <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="ppt/presentation.xml"/>
+        </Relationships>
+        """)
+        try writePart("ppt/presentation.xml", """
+        <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+        <p:presentation xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
+          <p:sldIdLst>
+            <p:sldId id="256" r:id="rId1"/>
+            <p:sldId id="257" r:id="rId2"/>
+          </p:sldIdLst>
+          <p:sldSz cx="9144000" cy="5143500"/>
+        </p:presentation>
+        """)
+        try writePart("ppt/_rels/presentation.xml.rels", """
+        <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+        <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+          <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/>
+          <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide2.xml"/>
+        </Relationships>
+        """)
+
+        func minimalSlide(title: String) -> String {
+            """
+            <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+            <p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
+              <p:cSld>
+                <p:spTree>
+                  <p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>
+                  <p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>
+                  <p:sp>
+                    <p:nvSpPr><p:cNvPr id="2" name="Title 1"/><p:cNvSpPr/><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>
+                    <p:spPr><a:xfrm><a:off x="457200" y="274638"/><a:ext cx="8229600" cy="1143000"/></a:xfrm></p:spPr>
+                    <p:txBody>
+                      <a:bodyPr/>
+                      <a:lstStyle/>
+                      <a:p><a:r><a:rPr lang="en-US" sz="2800"/><a:t>\(title)</a:t></a:r></a:p>
+                    </p:txBody>
+                  </p:sp>
+                </p:spTree>
+              </p:cSld>
+            </p:sld>
+            """
+        }
+        try writePart("ppt/slides/slide1.xml", minimalSlide(title: "First Slide"))
+        try writePart("ppt/slides/slide2.xml", minimalSlide(title: "Second Slide"))
+
+        let sourcePPTX = sandbox.appendingPathComponent("deck_source.pptx")
+        try OOXMLArchiveUtility.zip(directory: rawDir, to: sourcePPTX)
+
+        // Load deck and verify initial order
+        var deck = try PPTXDocumentEngine.load(from: sourcePPTX)
+        #expect(deck.slides.count == 2)
+        #expect(deck.slides[0].summaryTitle == "First Slide")
+        #expect(deck.slides[1].summaryTitle == "Second Slide")
+
+        // Mutate slide 0 typography, background, speaker notes, then reorder slides [0, 1] -> [1, 0]
+        deck.slides[0].textBoxes[0].text = "Updated First Slide"
+        deck.slides[0].textBoxes[0].fontFamily = "Georgia"
+        deck.slides[0].textBoxes[0].isStrikethrough = true
+        deck.slides[0].textBoxes[0].isBold = true
+        deck.slides[0].textBoxes[0].fontSizePt = 32
+        deck.slides[0].backgroundColorHex = "1E3A8A"
+        deck.slides[0].didModifyBackground = true
+        deck.slides[0].speakerNotes = "Explain roadmap milestones clearly."
+        deck.slides[0].isModified = true
+        deck.slides.swapAt(0, 1)
+
+        let savedPPTX = sandbox.appendingPathComponent("deck_saved.pptx")
+        try PPTXDocumentEngine.save(presentation: deck, to: savedPPTX)
+
+        // Reload and verify every single persisted field + slide reorder
+        let reloaded = try PPTXDocumentEngine.load(from: savedPPTX)
+        #expect(reloaded.slides.count == 2)
+        #expect(reloaded.slides[0].summaryTitle == "Second Slide")
+        #expect(reloaded.slides[1].summaryTitle == "Updated First Slide")
+
+        let reloadedBox = try #require(reloaded.slides[1].textBoxes.first)
+        #expect(reloadedBox.fontFamily == "Georgia")
+        #expect(reloadedBox.isStrikethrough == true)
+        #expect(reloadedBox.isBold == true)
+        #expect(abs(reloadedBox.fontSizePt - 32.0) < 0.5)
+        #expect(reloaded.slides[1].backgroundColorHex?.uppercased() == "1E3A8A")
+        #expect(reloaded.slides[1].speakerNotes.contains("Explain roadmap milestones clearly."))
+    }
+
+    @Test("38. ImagePreviewSupport, RichCodePreviewSupport, ReleaseNotes, and zero @State architecture rule")
+    @MainActor
+    func test38_PreviewFormatSupportReleaseNotesAndZeroStateRule() throws {
+        // 1) ImagePreviewSupport coverage
+        for ext in ["png", "jpg", "JPEG", "gif", "webp", "heic", "heif", "tiff", "tif", "bmp", "avif"] {
+            let url = URL(fileURLWithPath: "/tmp/sample.\(ext)")
+            #expect(ImagePreviewSupport.supportsNativeImagePreview(for: url), "Expected native image preview for .\(ext)")
+        }
+        for nonImageExt in ["pdf", "mp4", "docx", "xlsx", "md", "json"] {
+            let url = URL(fileURLWithPath: "/tmp/sample.\(nonImageExt)")
+            #expect(!ImagePreviewSupport.supportsNativeImagePreview(for: url), "Did not expect native image preview for .\(nonImageExt)")
+        }
+        #expect(ImageExportFormat.from(url: URL(fileURLWithPath: "/tmp/a.jpg")) == .jpeg)
+        #expect(ImageExportFormat.jpeg.supportsLossyQuality == true)
+        #expect(ImageExportFormat.png.supportsLossyQuality == false)
+
+        // 2) RichCodePreviewSupport coverage
+        for ext in ["md", "MARKDOWN", "json", "swift", "py", "ts", "yaml", "sql"] {
+            let url = URL(fileURLWithPath: "/tmp/code.\(ext)")
+            #expect(RichCodePreviewSupport.supportsRichPreview(for: url), "Expected rich preview for .\(ext)")
+        }
+        for unsupportedExt in ["png", "pdf", "xlsx", "pptx", "mp4"] {
+            let url = URL(fileURLWithPath: "/tmp/file.\(unsupportedExt)")
+            #expect(!RichCodePreviewSupport.supportsRichPreview(for: url), "Did not expect rich preview for .\(unsupportedExt)")
+        }
+
+        // 3) OfficePreferences defaults to interactive Editor mode so .docx/.xlsx/.pptx open with the unified ribbon
+        let isolatedSuiteName = "com.macfileexplorer.test.officeprefs.\(UUID().uuidString)"
+        let isolatedDefaults = try #require(UserDefaults(suiteName: isolatedSuiteName))
+        defer { isolatedDefaults.removePersistentDomain(forName: isolatedSuiteName) }
+        let freshOfficePrefs = OfficePreferences(defaults: isolatedDefaults)
+        #expect(freshOfficePrefs.defaultOpenMode == .editor)
+        #expect(freshOfficePrefs.shouldOpenInOriginalView == false)
+        #expect(freshOfficePrefs.isDefaultConfiguration == true)
+        freshOfficePrefs.defaultOpenMode = .originalView
+        #expect(freshOfficePrefs.shouldOpenInOriginalView == true)
+        freshOfficePrefs.resetToDefaults()
+        #expect(freshOfficePrefs.defaultOpenMode == .editor)
+        #expect(freshOfficePrefs.shouldOpenInOriginalView == false)
+
+        // 4) ReleaseNotesCatalog includes the unified Quick Look ribbon update in ES & EN
+        let latestSection = try #require(ReleaseNotesCatalog.sections.first)
+        #expect(latestSection.semanticVersion == "3.0.2")
+        #expect(latestSection.items.contains { $0.id == "quicklook-unified-office-ribbon" })
+        #expect(latestSection.items.contains { $0.id == "quicklook-native-image-editor" })
+
+        // 5) Zero @State rule across all Swift sources under Sources/
+        let sourcesDir = repoRootURL.appendingPathComponent("Sources", isDirectory: true)
+        let enumerator = FileManager.default.enumerator(
+            at: sourcesDir,
+            includingPropertiesForKeys: [.isRegularFileKey],
+            options: [.skipsHiddenFiles]
+        )
+        let stateRegex = try NSRegularExpression(pattern: #"@State\b"#)
+        var violations: [String] = []
+        while let fileURL = enumerator?.nextObject() as? URL {
+            guard fileURL.pathExtension == "swift" else { continue }
+            let contents = try String(contentsOf: fileURL, encoding: .utf8)
+            let range = NSRange(contents.startIndex..<contents.endIndex, in: contents)
+            if stateRegex.firstMatch(in: contents, options: [], range: range) != nil {
+                violations.append(fileURL.lastPathComponent)
+            }
+        }
+        #expect(violations.isEmpty, "Found forbidden @State usage in: \(violations.joined(separator: ", "))")
+    }
+
+    @Test("39. Spreadsheet virtual empty bounds, trimmed export, and lossless .xlsx theme/date/border/style round-trip")
+    func test39_SpreadsheetEmptyBoundsAndLosslessXLSXFidelityRoundTrip() throws {
+        let sandbox = try makeSandbox()
+        defer { try? FileManager.default.removeItem(at: sandbox) }
+
+        // 1) Virtual empty-cell expansion via ensureBounds / setValue and clean trimming via trimmedForExport()
+        var scratchTable = SpreadsheetTableData(
+            sheetName: "Scratch",
+            rows: [
+                ["Name", "Score"],
+                ["Ada", "100"]
+            ]
+        )
+        #expect(scratchTable.rows.count == 2)
+        #expect(scratchTable.columnCount == 2)
+
+        scratchTable.ensureBounds(row: 12, col: 18)
+        #expect(scratchTable.rows.count == 13)
+        #expect(scratchTable.columnCount == 19)
+
+        // Write into row 7, col 14 (0-based) and leave rows 8..12 & cols 15..18 empty
+        scratchTable.setValue("RemoteCell", at: 7, col: 14)
+        let styledOnlyCoord = SpreadsheetCellCoord(row: 8, col: 3)
+        scratchTable.styles[styledOnlyCoord] = SpreadsheetCellStyle(fillColorHex: "FEF3C7")
+
+        let trimmed = scratchTable.trimmedForExport()
+        #expect(trimmed.rows.count == 9)        // keeps up through row 8 (styledOnlyCoord)
+        #expect(trimmed.columnCount == 15)      // keeps up through col 14 ("RemoteCell")
+        #expect(trimmed.value(at: 7, col: 14) == "RemoteCell")
+        #expect(trimmed.styles[styledOnlyCoord]?.fillColorHex == "FEF3C7")
+
+        // 2) Real .xlsx archive with xl/theme/theme1.xml, theme colors, borders, Excel serial date, col widths & row heights
+        let rawDir = sandbox.appendingPathComponent("raw_fidelity_xlsx", isDirectory: true)
+        let fm = FileManager.default
+        func writePart(_ relPath: String, _ xml: String) throws {
+            let url = rawDir.appendingPathComponent(relPath)
+            try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(xml.utf8).write(to: url, options: .atomic)
+        }
+
+        try writePart("[Content_Types].xml", """
+        <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+        <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+          <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+          <Default Extension="xml" ContentType="application/xml"/>
+          <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+          <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+          <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
+          <Override PartName="/xl/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/>
+        </Types>
+        """)
+        try writePart("_rels/.rels", """
+        <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+        <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+          <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+        </Relationships>
+        """)
+        try writePart("xl/workbook.xml", """
+        <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+        <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+          <sheets>
+            <sheet name="Roadmap" sheetId="1" r:id="rId1"/>
+          </sheets>
+        </workbook>
+        """)
+        try writePart("xl/_rels/workbook.xml.rels", """
+        <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+        <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+          <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+          <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+          <Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme" Target="theme/theme1.xml"/>
+        </Relationships>
+        """)
+        try writePart("xl/theme/theme1.xml", """
+        <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+        <a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="Office Theme">
+          <a:themeElements>
+            <a:clrScheme name="Office">
+              <a:dk1><a:srgbClr val="000000"/></a:dk1>
+              <a:lt1><a:srgbClr val="FFFFFF"/></a:lt1>
+              <a:dk2><a:srgbClr val="44546A"/></a:dk2>
+              <a:lt2><a:srgbClr val="E7E6E6"/></a:lt2>
+              <a:accent1><a:srgbClr val="4472C4"/></a:accent1>
+              <a:accent2><a:srgbClr val="ED7D31"/></a:accent2>
+              <a:accent3><a:srgbClr val="A5A5A5"/></a:accent3>
+              <a:accent4><a:srgbClr val="FFC000"/></a:accent4>
+              <a:accent5><a:srgbClr val="5B9BD5"/></a:accent5>
+              <a:accent6><a:srgbClr val="70AD47"/></a:accent6>
+            </a:clrScheme>
+          </a:themeElements>
+        </a:theme>
+        """)
+        try writePart("xl/styles.xml", """
+        <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+        <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+          <fonts count="3">
+            <font><sz val="11"/><name val="Calibri"/></font>
+            <font><b/><sz val="14"/><color theme="0"/><name val="Verdana"/></font>
+            <font><sz val="12"/><color rgb="FF1F2937"/><name val="Georgia"/></font>
+          </fonts>
+          <fills count="3">
+            <fill><patternFill patternType="none"/></fill>
+            <fill><patternFill patternType="gray125"/></fill>
+            <fill><patternFill patternType="solid"><fgColor theme="4"/><bgColor indexed="64"/></patternFill></fill>
+          </fills>
+          <borders count="2">
+            <border><left/><right/><top/><bottom/><diagonal/></border>
+            <border><left style="thin"/><right style="thin"/><top style="thin"/><bottom style="thin"/><diagonal/></border>
+          </borders>
+          <cellXfs count="3">
+            <xf numFmtId="0" fontId="0" fillId="0" borderId="0"/>
+            <xf numFmtId="0" fontId="1" fillId="2" borderId="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center"/></xf>
+            <xf numFmtId="14" fontId="2" fillId="0" borderId="1" applyNumberFormat="1" applyFont="1" applyBorder="1"/>
+          </cellXfs>
+        </styleSheet>
+        """)
+        try writePart("xl/worksheets/sheet1.xml", """
+        <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+        <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+          <cols>
+            <col min="1" max="1" width="24" customWidth="1"/>
+          </cols>
+          <sheetData>
+            <row r="1" ht="26" customHeight="1">
+              <c r="A1" s="1" t="inlineStr"><is><t>Header</t></is></c>
+              <c r="B1" s="1" t="inlineStr"><is><t>Due Date</t></is></c>
+            </row>
+            <row r="2">
+              <c r="A2" t="inlineStr"><is><t>Task A</t></is></c>
+              <c r="B2" s="2"><v>46213</v></c>
+            </row>
+          </sheetData>
+        </worksheet>
+        """)
+
+        let sourceURL = sandbox.appendingPathComponent("fidelity_source.xlsx")
+        try OOXMLArchiveUtility.zip(directory: rawDir, to: sourceURL)
+
+        var workbook = try XLSXDocumentEngine.load(from: sourceURL)
+        #expect(workbook.sheets.count == 1)
+        let loadedTable = workbook.sheets[0].table
+
+        // Verify initial theme colors, borders, font, date display, column width & row height
+        let headerStyle = try #require(loadedTable.styles[SpreadsheetCellCoord(row: 0, col: 0)])
+        #expect(headerStyle.isBold == true)
+        #expect(headerStyle.fontFamily == "Verdana")
+        #expect(headerStyle.fontSize == 14)
+        #expect(headerStyle.textColorHex?.uppercased() == "FFFFFF")
+        #expect(headerStyle.fillColorHex?.uppercased() == "4472C4")
+        #expect(headerStyle.hasBorders == true)
+        #expect(headerStyle.alignment == .center)
+        #expect(loadedTable.originalStyleIndices[SpreadsheetCellCoord(row: 0, col: 0)] == 1)
+
+        let dateStyle = try #require(loadedTable.styles[SpreadsheetCellCoord(row: 1, col: 1)])
+        #expect(dateStyle.numberFormat == .date)
+        #expect(dateStyle.fontFamily == "Georgia")
+        #expect(dateStyle.fontSize == 12)
+        #expect(dateStyle.hasBorders == true)
+        #expect(loadedTable.originalStyleIndices[SpreadsheetCellCoord(row: 1, col: 1)] == 2)
+        #expect(loadedTable.value(at: 1, col: 1) == "2026-07-10")
+        #expect(loadedTable.columnWidths[0] != nil)
+        #expect(loadedTable.rowHeights[0] != nil)
+
+        // Edit: write into previously empty Row 5 (row index 4), and restyle A2 (row 1, col 0)
+        workbook.sheets[0].table.setValue("Added Row 5", at: 4, col: 0)
+        workbook.sheets[0].table.styles[SpreadsheetCellCoord(row: 1, col: 0)] = SpreadsheetCellStyle(
+            isBold: true,
+            textColorHex: "DC2626",
+            fillColorHex: "FEF3C7",
+            fontFamily: "Arial",
+            fontSize: 13
+        )
+        workbook.sheets[0].isModified = true
+
+        let savedURL = sandbox.appendingPathComponent("fidelity_saved.xlsx")
+        try XLSXDocumentEngine.save(workbook: workbook, to: savedURL)
+
+        // Reload and verify (a) new row persisted, (b) untouched cells kept exact original s="..." & styles, (c) newly styled cell persisted
+        let reloaded = try XLSXDocumentEngine.load(from: savedURL)
+        let savedTable = reloaded.sheets[0].table
+
+        #expect(savedTable.rows.count == 5)
+        #expect(savedTable.value(at: 4, col: 0) == "Added Row 5")
+
+        // Untouched A1 & B2 keep exact original style indices and fidelity
+        #expect(savedTable.originalStyleIndices[SpreadsheetCellCoord(row: 0, col: 0)] == 1)
+        let savedHeader = try #require(savedTable.styles[SpreadsheetCellCoord(row: 0, col: 0)])
+        #expect(savedHeader.textColorHex?.uppercased() == "FFFFFF")
+        #expect(savedHeader.fillColorHex?.uppercased() == "4472C4")
+        #expect(savedHeader.fontFamily == "Verdana")
+        #expect(savedHeader.fontSize == 14)
+        #expect(savedHeader.hasBorders == true)
+
+        #expect(savedTable.originalStyleIndices[SpreadsheetCellCoord(row: 1, col: 1)] == 2)
+        let savedDateStyle = try #require(savedTable.styles[SpreadsheetCellCoord(row: 1, col: 1)])
+        #expect(savedDateStyle.numberFormat == .date)
+        #expect(savedDateStyle.fontFamily == "Georgia")
+        #expect(savedDateStyle.hasBorders == true)
+        #expect(savedTable.value(at: 1, col: 1) == "2026-07-10")
+
+        // Newly styled A2 persisted via appended xl/styles.xml entries
+        let savedEdited = try #require(savedTable.styles[SpreadsheetCellCoord(row: 1, col: 0)])
+        #expect(savedEdited.isBold == true)
+        #expect(savedEdited.textColorHex?.uppercased() == "DC2626")
+        #expect(savedEdited.fillColorHex?.uppercased() == "FEF3C7")
+        #expect(savedEdited.fontFamily == "Arial")
+        #expect(savedEdited.fontSize == 13)
+    }
+
+    @Test("40. DOCXDocumentEngine preserves theme fonts/colors, asymmetric margins, dark tables, lists, images, and nested TOC fields on round-trip")
+    @MainActor
+    func test40_DOCXDocumentEngineFullFidelityLoadAndSaveRoundTrip() throws {
+        let sandbox = try makeSandbox()
+        defer { try? FileManager.default.removeItem(at: sandbox) }
+
+        // Create a real valid 4x4 PNG in memory for word/media/badge.png
+        let rep = try #require(NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: 4,
+            pixelsHigh: 4,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ))
+        NSGraphicsContext.saveGraphicsState()
+        if let ctx = NSGraphicsContext(bitmapImageRep: rep) {
+            NSGraphicsContext.current = ctx
+            NSColor.systemBlue.setFill()
+            NSRect(x: 0, y: 0, width: 4, height: 4).fill()
+        }
+        NSGraphicsContext.restoreGraphicsState()
+        let pngData = try #require(rep.representation(using: .png, properties: [:]))
+
+        let rawDir = sandbox.appendingPathComponent("raw_fidelity_docx", isDirectory: true)
+        let fm = FileManager.default
+        func writePart(_ relPath: String, _ xml: String) throws {
+            let url = rawDir.appendingPathComponent(relPath)
+            try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(xml.utf8).write(to: url, options: .atomic)
+        }
+        let imgURL = rawDir.appendingPathComponent("word/media/badge.png")
+        try fm.createDirectory(at: imgURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try pngData.write(to: imgURL, options: .atomic)
+
+        try writePart("[Content_Types].xml", """
+        <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+        <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+          <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+          <Default Extension="xml" ContentType="application/xml"/>
+          <Default Extension="png" ContentType="image/png"/>
+          <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+          <Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>
+          <Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/>
+          <Override PartName="/word/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/>
+        </Types>
+        """)
+        try writePart("_rels/.rels", """
+        <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+        <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+          <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+        </Relationships>
+        """)
+        try writePart("word/_rels/document.xml.rels", """
+        <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+        <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+          <Relationship Id="rIdStyles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+          <Relationship Id="rIdNum" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/>
+          <Relationship Id="rIdTheme" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme" Target="theme/theme1.xml"/>
+          <Relationship Id="rIdImg" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/badge.png"/>
+        </Relationships>
+        """)
+        try writePart("word/theme/theme1.xml", """
+        <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+        <a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="Custom Theme">
+          <a:themeElements>
+            <a:clrScheme name="CustomColors">
+              <a:dk1><a:srgbClr val="000000"/></a:dk1>
+              <a:lt1><a:srgbClr val="FFFFFF"/></a:lt1>
+              <a:dk2><a:srgbClr val="334155"/></a:dk2>
+              <a:lt2><a:srgbClr val="F1F5F9"/></a:lt2>
+              <a:accent1><a:srgbClr val="1B4F72"/></a:accent1>
+              <a:accent2><a:srgbClr val="B91C1C"/></a:accent2>
+              <a:accent3><a:srgbClr val="64748B"/></a:accent3>
+              <a:accent4><a:srgbClr val="D97706"/></a:accent4>
+              <a:accent5><a:srgbClr val="0284C7"/></a:accent5>
+              <a:accent6><a:srgbClr val="15803D"/></a:accent6>
+              <a:hlink><a:srgbClr val="0563C1"/></a:hlink>
+              <a:folHlink><a:srgbClr val="954F72"/></a:folHlink>
+            </a:clrScheme>
+            <a:fontScheme name="CustomFonts">
+              <a:majorFont><a:latin typeface="Georgia"/></a:majorFont>
+              <a:minorFont><a:latin typeface="Verdana"/></a:minorFont>
+            </a:fontScheme>
+          </a:themeElements>
+        </a:theme>
+        """)
+        try writePart("word/styles.xml", """
+        <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+        <w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+          <w:docDefaults>
+            <w:rPrDefault>
+              <w:rPr>
+                <w:rFonts w:asciiTheme="minorHAnsi" w:hAnsiTheme="minorHAnsi"/>
+                <w:sz w:val="22"/>
+              </w:rPr>
+            </w:rPrDefault>
+          </w:docDefaults>
+          <w:style w:type="paragraph" w:default="1" w:styleId="Normal">
+            <w:name w:val="Normal"/>
+          </w:style>
+          <w:style w:type="paragraph" w:styleId="Heading1">
+            <w:name w:val="heading 1"/>
+            <w:basedOn w:val="Normal"/>
+            <w:rPr>
+              <w:rFonts w:ascii="+mj-lt" w:hAnsi="+mj-lt"/>
+              <w:b/>
+              <w:color w:themeColor="accent1"/>
+              <w:sz w:val="36"/>
+            </w:rPr>
+          </w:style>
+        </w:styles>
+        """)
+        try writePart("word/numbering.xml", """
+        <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+        <w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+          <w:abstractNum w:abstractNumId="1">
+            <w:lvl w:ilvl="0">
+              <w:start w:val="1"/>
+              <w:numFmt w:val="bullet"/>
+              <w:lvlText w:val="•"/>
+              <w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr>
+            </w:lvl>
+          </w:abstractNum>
+          <w:num w:numId="1">
+            <w:abstractNumId w:val="1"/>
+          </w:num>
+        </w:numbering>
+        """)
+        try writePart("word/document.xml", """
+        <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+        <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+                    xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+                    xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+                    xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+                    xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">
+          <w:body>
+            <w:p>
+              <w:pPr><w:pStyle w:val="Heading1"/></w:pPr>
+              <w:r><w:t>Architecture Review</w:t></w:r>
+            </w:p>
+            <w:p>
+              <w:pPr>
+                <w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>
+              </w:pPr>
+              <w:r><w:t>Bullet Item One</w:t></w:r>
+            </w:p>
+            <w:p>
+              <w:r><w:fldChar w:fldCharType="begin"/></w:r>
+              <w:r><w:instrText xml:space="preserve"> HYPERLINK "https://example.com/section-1" </w:instrText></w:r>
+              <w:r><w:fldChar w:fldCharType="separate"/></w:r>
+              <w:r><w:t>Section One Title</w:t></w:r>
+              <w:r><w:tab/></w:r>
+              <w:r><w:fldChar w:fldCharType="begin"/></w:r>
+              <w:r><w:instrText xml:space="preserve"> PAGEREF _Toc123 \\h </w:instrText></w:r>
+              <w:r><w:fldChar w:fldCharType="separate"/></w:r>
+              <w:r><w:t>12</w:t></w:r>
+              <w:r><w:fldChar w:fldCharType="end"/></w:r>
+              <w:r><w:fldChar w:fldCharType="end"/></w:r>
+            </w:p>
+            <w:tbl>
+              <w:tblPr>
+                <w:tblBorders>
+                  <w:top w:val="single" w:sz="8" w:color="CBD5E1"/>
+                  <w:left w:val="single" w:sz="8" w:color="CBD5E1"/>
+                  <w:bottom w:val="single" w:sz="8" w:color="CBD5E1"/>
+                  <w:right w:val="single" w:sz="8" w:color="CBD5E1"/>
+                  <w:insideH w:val="single" w:sz="4" w:color="CBD5E1"/>
+                  <w:insideV w:val="single" w:sz="4" w:color="CBD5E1"/>
+                </w:tblBorders>
+              </w:tblPr>
+              <w:tblGrid>
+                <w:gridCol w:w="4500"/>
+                <w:gridCol w:w="4500"/>
+              </w:tblGrid>
+              <w:tr>
+                <w:tc>
+                  <w:tcPr><w:shd w:val="clear" w:fill="1E293B"/></w:tcPr>
+                  <w:p><w:r><w:t>Dark Header</w:t></w:r></w:p>
+                </w:tc>
+                <w:tc>
+                  <w:tcPr><w:shd w:val="clear" w:fill="FFFFFF"/></w:tcPr>
+                  <w:p><w:r><w:t>Metric 99</w:t></w:r></w:p>
+                </w:tc>
+              </w:tr>
+            </w:tbl>
+            <w:p>
+              <w:r>
+                <w:drawing>
+                  <wp:inline>
+                    <wp:extent cx="914400" cy="457200"/>
+                    <a:graphic>
+                      <a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">
+                        <pic:pic>
+                          <pic:blipFill><a:blip r:embed="rIdImg"/></pic:blipFill>
+                        </pic:pic>
+                      </a:graphicData>
+                    </a:graphic>
+                  </wp:inline>
+                </w:drawing>
+              </w:r>
+            </w:p>
+            <w:sectPr>
+              <w:pgSz w:w="11906" w:h="16838"/>
+              <w:pgMar w:top="1080" w:right="720" w:bottom="1440" w:left="1800"/>
+            </w:sectPr>
+          </w:body>
+        </w:document>
+        """)
+
+        let sourceURL = sandbox.appendingPathComponent("fidelity_source.docx")
+        try OOXMLArchiveUtility.zip(directory: rawDir, to: sourceURL)
+
+        // 1) Load and verify exact page layout, themes, styles, dark-cell ink, list, image, and nested TOC field
+        let loaded = try DOCXDocumentEngine.load(url: sourceURL)
+        #expect(abs(loaded.pageLayout.pageWidthPt - 595.3) < 0.2)
+        #expect(abs(loaded.pageLayout.pageHeightPt - 841.9) < 0.2)
+        #expect(abs(loaded.pageLayout.marginTopPt - 54.0) < 0.2)
+        #expect(abs(loaded.pageLayout.marginRightPt - 36.0) < 0.2)
+        #expect(abs(loaded.pageLayout.marginBottomPt - 72.0) < 0.2)
+        #expect(abs(loaded.pageLayout.marginLeftPt - 90.0) < 0.2)
+        #expect(loaded.themeFonts.majorLatin == "Georgia")
+        #expect(loaded.themeFonts.minorLatin == "Verdana")
+
+        let text = loaded.attributedString.string as NSString
+        // Heading1: +mj-lt -> Georgia, 18pt, accent1 -> 1B4F72
+        let headingRange = text.range(of: "Architecture Review")
+        #expect(headingRange.location != NSNotFound)
+        let headingAttrs = loaded.attributedString.attributes(at: headingRange.location, effectiveRange: nil)
+        #expect((headingAttrs[.docxOriginalFontFamily] as? String) == "Georgia")
+        let headingFont = try #require(headingAttrs[.font] as? NSFont)
+        #expect(abs(headingFont.pointSize - 18.0) < 0.5)
+        let headingColor = try #require(headingAttrs[.foregroundColor] as? NSColor)
+        #expect(DOCXDocumentEngine.hexRGBCompositedOverWhite(from: headingColor)?.uppercased() == "1B4F72")
+
+        // List item prefix
+        #expect(loaded.attributedString.string.contains("•"))
+        #expect(loaded.attributedString.string.contains("Bullet Item One"))
+
+        // Nested TOC HYPERLINK + PAGEREF field: instrText hidden, display text & link preserved across both runs
+        #expect(!loaded.attributedString.string.contains("HYPERLINK"))
+        #expect(!loaded.attributedString.string.contains("PAGEREF"))
+        #expect(!loaded.attributedString.string.contains("_Toc123"))
+        let tocTitleRange = text.range(of: "Section One Title")
+        let tocPageRange = text.range(of: "12")
+        #expect(tocTitleRange.location != NSNotFound)
+        #expect(tocPageRange.location != NSNotFound)
+        let tocTitleLink = loaded.attributedString.attribute(.link, at: tocTitleRange.location, effectiveRange: nil)
+        let tocPageLink = loaded.attributedString.attribute(.link, at: tocPageRange.location, effectiveRange: nil)
+        #expect((tocTitleLink as? URL)?.absoluteString == "https://example.com/section-1" || (tocTitleLink as? String) == "https://example.com/section-1")
+        #expect((tocPageLink as? URL)?.absoluteString == "https://example.com/section-1" || (tocPageLink as? String) == "https://example.com/section-1")
+
+        // Dark table cell: NSTextTableBlock present, dark background 1E293B, auto contrast light ink (luminance > 0.7)
+        let darkCellRange = text.range(of: "Dark Header")
+        #expect(darkCellRange.location != NSNotFound)
+        let darkCellAttrs = loaded.attributedString.attributes(at: darkCellRange.location, effectiveRange: nil)
+        let darkParagraph = try #require(darkCellAttrs[.paragraphStyle] as? NSParagraphStyle)
+        let darkBlock = try #require(darkParagraph.textBlocks.first as? NSTextTableBlock)
+        let darkBg = try #require(darkBlock.backgroundColor)
+        #expect(DOCXDocumentEngine.hexRGBCompositedOverWhite(from: darkBg)?.uppercased() == "1E293B")
+        let darkInk = try #require(darkCellAttrs[.foregroundColor] as? NSColor)
+        let darkInkLum = try #require(DOCXDocumentEngine.perceivedLuminance(of: darkInk))
+        #expect(darkInkLum > 0.7, "Expected light contrast ink on dark table cell, got luminance \(darkInkLum)")
+
+        // Embedded NSTextAttachment image
+        var loadedAttachmentCount = 0
+        loaded.attributedString.enumerateAttribute(.attachment, in: NSRange(location: 0, length: loaded.attributedString.length)) { value, _, _ in
+            if let att = value as? NSTextAttachment, att.image != nil || att.fileWrapper?.regularFileContents != nil {
+                loadedAttachmentCount += 1
+            }
+        }
+        #expect(loadedAttachmentCount >= 1)
+
+        // 2) Lossless save -> reload round-trip preserving margins, fonts, colors, table, hyperlink, and image
+        let savedURL = sandbox.appendingPathComponent("fidelity_saved.docx")
+        try DOCXDocumentEngine.save(
+            attributedString: loaded.attributedString,
+            pageLayout: loaded.pageLayout,
+            themeFonts: loaded.themeFonts,
+            sourceURL: sourceURL,
+            to: savedURL
+        )
+
+        let reloaded = try DOCXDocumentEngine.load(url: savedURL)
+        #expect(abs(reloaded.pageLayout.pageWidthPt - 595.3) < 0.5)
+        #expect(abs(reloaded.pageLayout.marginTopPt - 54.0) < 0.5)
+        #expect(abs(reloaded.pageLayout.marginRightPt - 36.0) < 0.5)
+        #expect(abs(reloaded.pageLayout.marginBottomPt - 72.0) < 0.5)
+        #expect(abs(reloaded.pageLayout.marginLeftPt - 90.0) < 0.5)
+
+        let reloadedText = reloaded.attributedString.string as NSString
+        let reloadedHeadingRange = reloadedText.range(of: "Architecture Review")
+        #expect(reloadedHeadingRange.location != NSNotFound)
+        let reloadedHeadingAttrs = reloaded.attributedString.attributes(at: reloadedHeadingRange.location, effectiveRange: nil)
+        #expect((reloadedHeadingAttrs[.docxOriginalFontFamily] as? String) == "Georgia")
+        let reloadedHeadingColor = try #require(reloadedHeadingAttrs[.foregroundColor] as? NSColor)
+        #expect(DOCXDocumentEngine.hexRGBCompositedOverWhite(from: reloadedHeadingColor)?.uppercased() == "1B4F72")
+
+        let reloadedDarkRange = reloadedText.range(of: "Dark Header")
+        #expect(reloadedDarkRange.location != NSNotFound)
+        let reloadedDarkAttrs = reloaded.attributedString.attributes(at: reloadedDarkRange.location, effectiveRange: nil)
+        let reloadedDarkPara = try #require(reloadedDarkAttrs[.paragraphStyle] as? NSParagraphStyle)
+        let reloadedDarkBlock = try #require(reloadedDarkPara.textBlocks.first as? NSTextTableBlock)
+        let reloadedDarkBg = try #require(reloadedDarkBlock.backgroundColor)
+        #expect(DOCXDocumentEngine.hexRGBCompositedOverWhite(from: reloadedDarkBg)?.uppercased() == "1E293B")
+        let reloadedDarkInk = try #require(reloadedDarkAttrs[.foregroundColor] as? NSColor)
+        #expect((DOCXDocumentEngine.perceivedLuminance(of: reloadedDarkInk) ?? 0) > 0.7)
+
+        let reloadedTocRange = reloadedText.range(of: "Section One Title")
+        #expect(reloadedTocRange.location != NSNotFound)
+        let reloadedTocLink = reloaded.attributedString.attribute(.link, at: reloadedTocRange.location, effectiveRange: nil)
+        #expect((reloadedTocLink as? URL)?.absoluteString == "https://example.com/section-1" || (reloadedTocLink as? String) == "https://example.com/section-1")
+
+        var reloadedAttachmentCount = 0
+        reloaded.attributedString.enumerateAttribute(.attachment, in: NSRange(location: 0, length: reloaded.attributedString.length)) { value, _, _ in
+            if let att = value as? NSTextAttachment, att.image != nil || att.fileWrapper?.regularFileContents != nil {
+                reloadedAttachmentCount += 1
+            }
+        }
+        #expect(reloadedAttachmentCount >= 1)
     }
 }

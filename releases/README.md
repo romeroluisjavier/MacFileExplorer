@@ -2,7 +2,24 @@
 
 > ☕ **MacFileExplorer es 100% gratis y sin anuncios.** Si te resulta útil y querés colaborar con una **propina opcional** para apoyar el desarrollo, podés invitar un café en [**ko-fi.com/luisjavierromero**](https://ko-fi.com/luisjavierromero) *(o escanear el código QR desde *Acerca de MacFileExplorer* o *Ayuda → Historial de releases* dentro de la app)*.
 
-## Versión 3.0.1 (Versión Actual)
+## Versión 3.0.2 (Versión Actual)
+
+- **Instalador (GitHub Releases):** [`MacFileExplorer-3.0.2.dmg`](https://github.com/romeroluisjavier/MacFileExplorer/releases/download/v3.0.2/MacFileExplorer-3.0.2.dmg) *(copia local: [`./MacFileExplorer-3.0.2.dmg`](./MacFileExplorer-3.0.2.dmg))*
+- **Tamaño:** ~35 MB
+- **Arquitectura:** Binario Universal (`arm64` Apple Silicon + `x86_64` Intel)
+- **Requisitos del sistema:** macOS 14.0 (Sonoma) o posterior
+
+### Novedades principales en la v3.0.2:
+1. **Cinta unificada estilo Office y 20+ herramientas en los 8 previews**:
+   - PDF, Imágenes, Word, Excel, PowerPoint, Markdown, JSON y CSV comparten la misma ubicación y color identificador para **Guardar**, **Guardar como…**, **Copiar**, **Fuente**, **Tamaño** y **Zoom**, con hoja blanca al editar incluso en Modo Oscuro.
+2. **Fidelidad `.docx` y `.xlsx` + edición en filas/columnas vacías**:
+   - Motor nativo OOXML para Word (márgenes, fuentes, colores, tablas, listas, imágenes y enlaces TOC) y edición libre en cualquier celda vacía de Excel/CSV conservando colores de tema, bordes y fechas reales.
+3. **Google Calendar día a día y sonido de tapa por ángulo**:
+   - Sincronización automática al cambiar de día o despertar de reposo, y sonido de puerta modulado en vivo por el ángulo de la pantalla.
+
+---
+
+## Versión 3.0.1
 
 - **Instalador (GitHub Releases):** [`MacFileExplorer-3.0.1.dmg`](https://github.com/romeroluisjavier/MacFileExplorer/releases/download/v3.0.1/MacFileExplorer-3.0.1.dmg) *(copia local: [`./MacFileExplorer-3.0.1.dmg`](./MacFileExplorer-3.0.1.dmg))*
 - **Tamaño:** ~34 MB

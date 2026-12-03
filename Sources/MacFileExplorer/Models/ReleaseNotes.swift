@@ -95,6 +95,64 @@ public enum ReleaseNotesCatalog {
 
     public static let sections: [ReleaseNoteSection] = [
         ReleaseNoteSection(
+            id: "v3.0.2-calendar-day-to-day-auto-sync",
+            semanticVersion: "3.0.2",
+            versionLabelES: "Versión 3.0.2 — Nueva barra unificada en Vista Rápida y mejoras de calendario",
+            versionLabelEN: "Version 3.0.2 — Unified Quick Look Ribbon & Calendar Improvements",
+            dateLabelES: "2 dic 2026",
+            dateLabelEN: "Dec 2, 2026",
+            items: [
+                ReleaseNoteItem(
+                    id: "quicklook-unified-office-ribbon",
+                    icon: "menubar.rectangle",
+                    titleES: "Nueva barra unificada estilo Office y hoja blanca en todas las vistas previas",
+                    titleEN: "Unified Office-Style Ribbon & Crisp White Paper Across All Quick Previews",
+                    summaryES: "Al abrir cualquier archivo con Espacio (PDF, imágenes, Word, Excel, PowerPoint, Markdown, JSON o CSV), ahora encontrás Guardar, Guardar como…, Deshacer/Rehacer, Copiar, Zoom, Tipografía y Tamaño en exactamente la misma posición y con un mismo color identificador de edición. Además, los documentos de Word, Excel, CSV y PowerPoint se muestran siempre sobre papel blanco nítido incluso en Modo Oscuro.",
+                    summaryEN: "When previewing any file with Space (PDF, images, Word, Excel, PowerPoint, Markdown, JSON, or CSV), Save, Save As…, Undo/Redo, Copy, Zoom, Font, and Size now stay in the exact same position with one unified editing accent color. Word, Excel, CSV, and PowerPoint documents also always open on crisp white paper—even in Dark Mode."
+                ),
+                ReleaseNoteItem(
+                    id: "quicklook-native-image-editor",
+                    icon: "photo.on.rectangle.angled",
+                    titleES: "Editor de imágenes completo integrado en Vista Rápida",
+                    titleEN: "Full Built-In Image Viewer & Editor in Quick Look",
+                    summaryES: "Rotá, volteá, recortá en proporciones listas, cambiá tamaño, ajustá brillo y color, aplicá filtros, agregá texto o marcas de agua, quitá el fondo o extraé texto de la foto con deshacer/rehacer y sin sobrescribir tu archivo hasta que elijas Guardar o Guardar como…",
+                    summaryEN: "Rotate, flip, crop to ready-made ratios, resize, adjust brightness and color, apply filters, add text or watermarks, remove backgrounds, or extract text from photos — with full Undo/Redo and without touching the original file until you choose Save or Save As…"
+                ),
+                ReleaseNoteItem(
+                    id: "quicklook-pdf-word-pro-tools",
+                    icon: "doc.richtext",
+                    titleES: "Word fiel al original y más de 20 herramientas nuevas para PDF y Word",
+                    titleEN: "True-to-Original Word Preview & 20+ New Editing Tools for PDF and Word",
+                    summaryES: "En Word incorporamos un nuevo lector y editor de alta fidelidad que respeta fuentes, colores, márgenes reales de página, tablas, listas, enlaces e imágenes incrustadas al abrir y guardar, además de estilos de títulos, buscar y reemplazar, interlineado, cambio de mayúsculas, zoom real y exportación a PDF, HTML o Markdown. En PDF podés deshacer y rehacer cambios, agregar notas, sellos, recuadros y censura, gestionar páginas, ver marcadores y leer en modo noche o sepia.",
+                    summaryEN: "Word now features a high-fidelity reader and editor that preserves original fonts, colors, exact page margins, tables, lists, hyperlinks, and embedded images when opening and saving—plus heading styles, find & replace, line spacing, text case transforms, smooth zoom, and export to PDF, HTML, or Markdown. In PDF you can undo/redo edits, add notes, stamps, boxes, and redactions, manage pages, browse bookmarks, and switch to night or sepia reading modes."
+                ),
+                ReleaseNoteItem(
+                    id: "quicklook-excel-ppt-md-json-tools",
+                    icon: "tablecells.badge.ellipsis",
+                    titleES: "Edición avanzada para Excel, CSV, PowerPoint, Markdown y JSON",
+                    titleEN: "Upgraded Editing for Excel, CSV, PowerPoint, Markdown, and JSON",
+                    summaryES: "En Excel y CSV ahora podés hacer clic y escribir libremente en filas y columnas vacías, conservar fielmente colores, fuentes, tamaños, anchos, bordes y fechas originales al abrir y guardar, evaluar fórmulas rápidas (Suma, Promedio, Mín, Máx), limpiar duplicados y transponer tablas. PowerPoint suma modo presentación, notas del orador, temas, fondos y reordenar diapositivas. Markdown y JSON incorporan vista dividida en vivo, tabla interactiva, validación, comparación con portapapeles y exportación a múltiples formatos.",
+                    summaryEN: "In Excel and CSV you can now click and type freely into empty rows and columns while preserving original colors, fonts, sizes, column widths, borders, and dates when viewing and saving—plus calculate quick formulas (Sum, Average, Min, Max), clean duplicates, and transpose tables. PowerPoint adds slideshow mode, speaker notes, themes, slide backgrounds, and slide reordering. Markdown and JSON gain live split preview, table view, validation, clipboard comparison, and multi-format export."
+                ),
+                ReleaseNoteItem(
+                    id: "tap-lid-angle-modulated-door-audio",
+                    icon: "door.left.hand.open",
+                    titleES: "Sonido de puerta realista modulado en vivo por el ángulo de la pantalla",
+                    titleEN: "Angle-Modulated Realistic Door Sound for Your MacBook Lid",
+                    summaryES: "Al abrir o cerrar la tapa de tu MacBook, el chirrido y la resonancia cambian continuamente según el ángulo y la velocidad del movimiento — suena grave al cerrar y más agudo al abrir, igual que una puerta real.",
+                    summaryEN: "As you open or close your MacBook lid, the door creak pitch and resonance continuously glide with your exact hinge angle and speed — deeper near closed and brighter as it opens, just like a real door."
+                ),
+                ReleaseNoteItem(
+                    id: "notch-calendar-daily-rollover-wake-and-sync-fix",
+                    icon: "calendar.badge.clock",
+                    titleES: "Sincronización automática día a día y al despertar de reposo en Google Calendar",
+                    titleEN: "Automatic Day-to-Day & Wake-From-Sleep Sync for Google Calendar",
+                    summaryES: "El calendario del Notch ahora detecta automáticamente el cambio de día a medianoche y el despertar de tu Mac para actualizar tus eventos sin tocar nada. Además, evita quedarse tildado en «Sincronizando Google Calendar…», conserva tus eventos vigentes ante microcortes de red y te avisa con un botón directo si necesitás renovar sesión en MacFileExplorer.",
+                    summaryEN: "Notch Calendar now automatically detects midnight day rollovers and Mac wake-from-sleep to refresh your events hands-free. It also prevents getting stuck on \"Syncing Google Calendar…\", preserves today's schedule through brief network hiccups, and shows a direct sign-in button if your Google session in MacFileExplorer needs refreshing."
+                )
+            ]
+        ),
+        ReleaseNoteSection(
             id: "v3.0.1-wake-stability-and-github-diagnostics",
             semanticVersion: "3.0.1",
             versionLabelES: "Versión 3.0.1 — Estabilidad al despertar sin batería y reportes de diagnóstico completos",

@@ -17,7 +17,10 @@ public final class NotchCalendarService: NSObject {
     public private(set) var isSyncing: Bool = false
     public private(set) var lastSyncedAt: Date?
     public private(set) var lastSyncStatusMessage: String?
+    public private(set) var lastSyncNeedsAuth: Bool = false
     public private(set) var eventKitAuthorized: Bool = false
+    /// Clave `YYYY-MM-DD` del día actual observada por SwiftUI para actualizar el Notch automáticamente al cambiar de día.
+    public private(set) var currentDayKey: String = NotchCalendarService.dayKey(for: Date())
 
     /// Reunión inminente (o de prueba) activa para mostrar aviso superior en el Notch y botón «Unirse a Meet».
     public private(set) var activeAlertEvent: NotchCalendarEvent?
@@ -25,12 +28,22 @@ public final class NotchCalendarService: NSObject {
     private let eventStore = EKEventStore()
     private var refreshLoopTask: Task<Void, Never>?
     private var alertTickTask: Task<Void, Never>?
+    private var wakeRecoveryTask: Task<Void, Never>?
+    private var transientRetryTask: Task<Void, Never>?
+    private var wakeObserver: NSObjectProtocol?
+    private var dayChangeObserver: NSObjectProtocol?
+    private var consecutiveTransientFailures: Int = 0
     private var activeGoogleScrapers: [UUID: HeadlessGoogleCalendarScraper] = [:]
     private var googleEventsByAccountID: [UUID: [NotchCalendarEvent]] = [:]
     private var macOSEvents: [NotchCalendarEvent] = []
     private var alertedEventIDs: Set<String> = []
     private var testAlertDismissTask: Task<Void, Never>?
     private var isMonitoring = false
+
+    public static func dayKey(for date: Date, calendar: Calendar = .current) -> String {
+        let c = calendar.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
+    }
 
     private override init() {
         super.init()
@@ -45,25 +58,32 @@ public final class NotchCalendarService: NSObject {
             return
         }
         guard !isMonitoring else {
-            refreshNow()
+            _ = handleCalendarDayChangeIfNeeded(triggerSyncIfChanged: false)
+            refreshNow(force: false)
             return
         }
         isMonitoring = true
-        refreshNow()
+        currentDayKey = Self.dayKey(for: Date())
+        installSystemLifecycleObservers()
+        refreshNow(force: true)
 
         refreshLoopTask?.cancel()
         refreshLoopTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(180))
-                guard !Task.isCancelled else { break }
-                self?.refreshNow()
+                guard !Task.isCancelled, let self else { break }
+                _ = self.handleCalendarDayChangeIfNeeded(triggerSyncIfChanged: false)
+                self.refreshNow(force: false)
             }
         }
 
         alertTickTask?.cancel()
         alertTickTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
-                self?.evaluateImminentMeetingAlert()
+                if let self {
+                    _ = self.handleCalendarDayChangeIfNeeded(triggerSyncIfChanged: true)
+                    self.evaluateImminentMeetingAlert()
+                }
                 try? await Task.sleep(for: .seconds(20))
             }
         }
@@ -75,13 +95,87 @@ public final class NotchCalendarService: NSObject {
         refreshLoopTask = nil
         alertTickTask?.cancel()
         alertTickTask = nil
+        wakeRecoveryTask?.cancel()
+        wakeRecoveryTask = nil
+        transientRetryTask?.cancel()
+        transientRetryTask = nil
         testAlertDismissTask?.cancel()
         testAlertDismissTask = nil
+        removeSystemLifecycleObservers()
         for scraper in activeGoogleScrapers.values {
             scraper.teardown()
         }
         activeGoogleScrapers.removeAll()
+        isSyncing = false
         activeAlertEvent = nil
+    }
+
+    private func installSystemLifecycleObservers() {
+        removeSystemLifecycleObservers()
+        let workspaceNC = NSWorkspace.shared.notificationCenter
+        wakeObserver = workspaceNC.addObserver(
+            forName: NSWorkspace.didWakeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.handleSystemWake()
+            }
+        }
+
+        let defaultNC = NotificationCenter.default
+        dayChangeObserver = defaultNC.addObserver(
+            forName: NSNotification.Name.NSCalendarDayChanged,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                _ = self?.handleCalendarDayChangeIfNeeded(triggerSyncIfChanged: true)
+            }
+        }
+    }
+
+    private func removeSystemLifecycleObservers() {
+        if let wakeObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
+            self.wakeObserver = nil
+        }
+        if let dayChangeObserver {
+            NotificationCenter.default.removeObserver(dayChangeObserver)
+            self.dayChangeObserver = nil
+        }
+    }
+
+    /// Detecta transición de medianoche / nuevo día calendario, actualiza `currentDayKey` para refrescar el Notch
+    /// y dispara una sincronización limpia para el nuevo día.
+    @discardableResult
+    public func handleCalendarDayChangeIfNeeded(
+        now: Date = Date(),
+        calendar: Calendar = .current,
+        triggerSyncIfChanged: Bool = true
+    ) -> Bool {
+        let newKey = Self.dayKey(for: now, calendar: calendar)
+        guard newKey != currentDayKey else { return false }
+        currentDayKey = newKey
+        alertedEventIDs.removeAll()
+        consecutiveTransientFailures = 0
+        if triggerSyncIfChanged && isMonitoring {
+            refreshNow(force: true)
+        }
+        return true
+    }
+
+    /// Tras despertar de reposo/hibernación, espera brevemente a que macOS recupere Wi-Fi/DNS y sincroniza automáticamente.
+    public func handleSystemWake(retryDelaySeconds: Double = 4.0) {
+        guard isMonitoring, NotchPreferences.shared.isEnabled, NotchPreferences.shared.calendarEnabled else { return }
+        _ = handleCalendarDayChangeIfNeeded(triggerSyncIfChanged: false)
+        consecutiveTransientFailures = 0
+        wakeRecoveryTask?.cancel()
+        wakeRecoveryTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(max(0.1, retryDelaySeconds)))
+            guard !Task.isCancelled, let self, self.isMonitoring else { return }
+            self.refreshNow(force: true)
+        }
     }
 
     // MARK: - Consultas de Eventos Filtrados (Diario / Semanal)
@@ -117,17 +211,42 @@ public final class NotchCalendarService: NSObject {
 
     // MARK: - Sincronización en Vivo
 
-    public func refreshNow() {
+    public func refreshNow(force: Bool = false) {
         let prefs = NotchPreferences.shared
         guard prefs.calendarEnabled else { return }
+
+        _ = handleCalendarDayChangeIfNeeded(triggerSyncIfChanged: false)
+
+        if !force {
+            // Si ya hay un scraper en vuelo para no interrumpirlo ni reiniciar el reloj al abrir el panel
+            if !activeGoogleScrapers.isEmpty {
+                return
+            }
+            // Si ya sincronizamos hoy hace menos de 25 s y sin errores pendientes, evitar recargar innecesariamente
+            if let lastSyncedAt,
+               Self.dayKey(for: lastSyncedAt) == currentDayKey,
+               lastSyncStatusMessage == nil,
+               !lastSyncNeedsAuth,
+               !events.isEmpty,
+               Date().timeIntervalSince(lastSyncedAt) < 25 {
+                return
+            }
+        }
+
+        if force {
+            transientRetryTask?.cancel()
+            transientRetryTask = nil
+        }
 
         isSyncing = true
         let source = prefs.calendarSource
 
         if source == .googleCalendar || source == .both {
-            syncGoogleCalendarsFromLoggedInAccounts()
+            syncGoogleCalendarsFromLoggedInAccounts(force: force)
         } else {
             googleEventsByAccountID.removeAll()
+            lastSyncNeedsAuth = false
+            lastSyncStatusMessage = nil
         }
 
         if source == .macOSCalendar || source == .both {
@@ -137,6 +256,22 @@ public final class NotchCalendarService: NSObject {
         }
 
         rebuildMergedEvents()
+    }
+
+    /// Abre Google Calendar dentro de una pestaña nativa de MacFileExplorer para iniciar o renovar la sesión de sincronización.
+    public func openInAppCalendarLogin() {
+        let manager = GoogleAccountsManager.shared
+        NSApplication.shared.activate(ignoringOtherApps: true)
+        let preferredID = UUID(uuidString: NotchPreferences.shared.calendarSelectedGoogleAccountID)
+        let targetAccount = manager.accounts.first(where: { $0.id == preferredID })
+            ?? manager.accounts.first(where: { $0.isAuthenticated })
+            ?? manager.accounts.first
+        if let account = targetAccount,
+           let url = URL(string: "https://calendar.google.com/calendar/u/0/r") {
+            _ = manager.openURLInAccountTab(url, for: account.id, service: .calendar)
+        } else {
+            manager.startAddGoogleAccount()
+        }
     }
 
     /// Solicita permiso de Calendario de macOS (`EventKit`) si el usuario eligió macOS Calendar o Ambos.
@@ -200,7 +335,7 @@ public final class NotchCalendarService: NSObject {
         }
     }
 
-    private func syncGoogleCalendarsFromLoggedInAccounts() {
+    private func syncGoogleCalendarsFromLoggedInAccounts(force: Bool = false) {
         let prefs = NotchPreferences.shared
         let allAuthenticated = GoogleAccountsManager.shared.accounts.filter { $0.isAuthenticated }
         let selectedID = prefs.calendarSelectedGoogleAccountID
@@ -213,10 +348,15 @@ public final class NotchCalendarService: NSObject {
         }
 
         guard !targets.isEmpty else {
+            for scraper in activeGoogleScrapers.values {
+                scraper.teardown()
+            }
+            activeGoogleScrapers.removeAll()
             googleEventsByAccountID.removeAll()
+            lastSyncNeedsAuth = true
             lastSyncStatusMessage = LocalizationManager.shared.text(
-                es: "Iniciá sesión en tu cuenta de Gmail desde MacFileExplorer para ver tu Google Calendar.",
-                en: "Sign in to your Gmail account in MacFileExplorer to sync Google Calendar."
+                es: "Iniciá sesión en tu cuenta de Google dentro de MacFileExplorer para sincronizar el calendario.",
+                en: "Sign in to your Google account inside MacFileExplorer to sync Calendar."
             )
             isSyncing = false
             return
@@ -227,25 +367,90 @@ public final class NotchCalendarService: NSObject {
         for key in Array(googleEventsByAccountID.keys) where !targetIDs.contains(key) {
             googleEventsByAccountID.removeValue(forKey: key)
         }
+        for key in Array(activeGoogleScrapers.keys) where !targetIDs.contains(key) {
+            activeGoogleScrapers.removeValue(forKey: key)?.teardown()
+        }
 
         for account in targets {
+            if !force && activeGoogleScrapers[account.id] != nil {
+                continue
+            }
             activeGoogleScrapers[account.id]?.teardown()
-            let scraper = HeadlessGoogleCalendarScraper(account: account) { [weak self] accountID, parsedEvents, errorMsg in
+            let scraper = HeadlessGoogleCalendarScraper(account: account) { [weak self] accountID, parsedEvents, errorMsg, needsAuth in
                 Task { @MainActor in
                     guard let self else { return }
                     self.activeGoogleScrapers.removeValue(forKey: accountID)
-                    if let parsedEvents {
-                        self.googleEventsByAccountID[accountID] = parsedEvents
-                        self.lastSyncStatusMessage = nil
-                    } else if let errorMsg {
-                        self.lastSyncStatusMessage = errorMsg
-                    }
-                    self.rebuildMergedEvents()
+                    self.applyGoogleSyncOutcome(
+                        accountID: accountID,
+                        parsedEvents: parsedEvents,
+                        errorMessage: errorMsg,
+                        needsAuth: needsAuth
+                    )
                 }
             }
             activeGoogleScrapers[account.id] = scraper
             scraper.start()
         }
+    }
+
+    /// Aplica el resultado de sincronización preservando eventos vigentes ante fallos transitorios y programando reintento automático.
+    public func applyGoogleSyncOutcome(
+        accountID: UUID,
+        parsedEvents: [NotchCalendarEvent]?,
+        errorMessage: String?,
+        needsAuth: Bool,
+        now: Date = Date(),
+        calendar: Calendar = .current
+    ) {
+        if let parsedEvents {
+            googleEventsByAccountID[accountID] = parsedEvents
+            lastSyncStatusMessage = nil
+            lastSyncNeedsAuth = false
+            consecutiveTransientFailures = 0
+            transientRetryTask?.cancel()
+            transientRetryTask = nil
+        } else {
+            // Preservar eventos de hoy/futuros si ya existían; podar únicamente días pasados
+            let startOfToday = calendar.startOfDay(for: now)
+            if let existing = googleEventsByAccountID[accountID] {
+                googleEventsByAccountID[accountID] = existing.filter { $0.endDate >= startOfToday }
+            }
+            lastSyncNeedsAuth = needsAuth
+            if let errorMessage, !errorMessage.isEmpty {
+                lastSyncStatusMessage = errorMessage
+            } else {
+                lastSyncStatusMessage = LocalizationManager.shared.text(
+                    es: "No se pudo sincronizar Google Calendar todavía. Reintentando automáticamente…",
+                    en: "Couldn't sync Google Calendar yet. Retrying automatically…"
+                )
+            }
+            if !needsAuth {
+                scheduleTransientRetryIfNeeded()
+            }
+        }
+        rebuildMergedEvents()
+    }
+
+    private func scheduleTransientRetryIfNeeded() {
+        guard isMonitoring, consecutiveTransientFailures < 2 else { return }
+        consecutiveTransientFailures += 1
+        let delaySeconds = (consecutiveTransientFailures == 1) ? 8.0 : 20.0
+        transientRetryTask?.cancel()
+        transientRetryTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(delaySeconds))
+            guard !Task.isCancelled, let self, self.isMonitoring else { return }
+            self.refreshNow(force: true)
+        }
+    }
+
+    /// Acceso de pruebas para validar parsing de items DOM de Google Calendar en cualquier fecha/idioma.
+    public static func parseGoogleCalendarItemsForTesting(
+        _ items: [[String: Any]],
+        account: GoogleAccount = GoogleAccount(id: UUID(), email: "test@example.com", displayName: "Test", isAuthenticated: true, colorIndex: 0),
+        now: Date = Date(),
+        calendar: Calendar = .current
+    ) -> [NotchCalendarEvent] {
+        HeadlessGoogleCalendarScraper.parseExtractedItems(items, account: account, now: now, calendar: calendar)
     }
 
     private func rebuildMergedEvents() {
@@ -266,8 +471,10 @@ public final class NotchCalendarService: NSObject {
         }
 
         events = combined.sorted { $0.startDate < $1.startDate }
-        lastSyncedAt = Date()
         if activeGoogleScrapers.isEmpty {
+            if lastSyncStatusMessage == nil && !lastSyncNeedsAuth {
+                lastSyncedAt = Date()
+            }
             isSyncing = false
         }
         evaluateImminentMeetingAlert()
@@ -487,12 +694,13 @@ public final class NotchCalendarService: NSObject {
 @MainActor
 private final class HeadlessGoogleCalendarScraper: NSObject, WKNavigationDelegate {
     private let account: GoogleAccount
-    private let onComplete: (UUID, [NotchCalendarEvent]?, String?) -> Void
+    private let onComplete: (UUID, [NotchCalendarEvent]?, String?, Bool) -> Void
     private var webView: WKWebView?
     private var timeoutTask: Task<Void, Never>?
+    private var extractionTask: Task<Void, Never>?
     private var finished = false
 
-    init(account: GoogleAccount, onComplete: @escaping (UUID, [NotchCalendarEvent]?, String?) -> Void) {
+    init(account: GoogleAccount, onComplete: @escaping (UUID, [NotchCalendarEvent]?, String?, Bool) -> Void) {
         self.account = account
         self.onComplete = onComplete
         super.init()
@@ -503,7 +711,7 @@ private final class HeadlessGoogleCalendarScraper: NSObject, WKNavigationDelegat
         config.websiteDataStore = WKWebsiteDataStore(forIdentifier: account.id)
         let wv = WKWebView(frame: NSRect(x: 0, y: 0, width: 1024, height: 768), configuration: config)
         wv.navigationDelegate = self
-        wv.customUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Safari/605.1.15"
+        wv.customUserAgent = GoogleAccountsManager.chromeMacUserAgent
         self.webView = wv
 
         let comps = Calendar.current.dateComponents([.year, .month, .day], from: Date())
@@ -511,12 +719,23 @@ private final class HeadlessGoogleCalendarScraper: NSObject, WKNavigationDelegat
         let m = comps.month ?? 1
         let d = comps.day ?? 1
         if let url = URL(string: "https://calendar.google.com/calendar/u/0/r/agenda/\(y)/\(m)/\(d)") {
-            wv.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20))
+            wv.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 24))
+        } else {
+            finish(events: nil, error: nil, needsAuth: false)
+            return
         }
 
         timeoutTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(16))
-            self?.finish(events: nil, error: nil)
+            try? await Task.sleep(for: .seconds(28))
+            guard let self, !self.finished else { return }
+            self.finish(
+                events: nil,
+                error: LocalizationManager.shared.text(
+                    es: "Google Calendar tardó demasiado en responder. Reintentando automáticamente…",
+                    en: "Google Calendar took too long to respond. Retrying automatically…"
+                ),
+                needsAuth: false
+            )
         }
     }
 
@@ -524,28 +743,73 @@ private final class HeadlessGoogleCalendarScraper: NSObject, WKNavigationDelegat
         finished = true
         timeoutTask?.cancel()
         timeoutTask = nil
+        extractionTask?.cancel()
+        extractionTask = nil
         webView?.navigationDelegate = nil
         webView?.stopLoading()
         webView = nil
     }
 
+    private func authRequiredMessage() -> String {
+        LocalizationManager.shared.text(
+            es: "Iniciá sesión en tu cuenta de Google (\(account.displayLabel)) dentro de MacFileExplorer para sincronizar el calendario.",
+            en: "Sign in to your Google account (\(account.displayLabel)) inside MacFileExplorer to sync Calendar."
+        )
+    }
+
+    private func isAuthRedirectURL(_ url: URL?) -> Bool {
+        guard let url else { return false }
+        let host = url.host?.lowercased() ?? ""
+        let path = url.path.lowercased()
+        if host.contains("accounts.google.com") {
+            return true
+        }
+        if host.contains("workspace.google.com") && path.contains("calendar") {
+            return true
+        }
+        return false
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        handleNavigationError(error)
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        handleNavigationError(error)
+    }
+
+    private func handleNavigationError(_ error: Error) {
+        guard !finished else { return }
+        let nsErr = error as NSError
+        if nsErr.domain == NSURLErrorDomain && nsErr.code == NSURLErrorCancelled {
+            return
+        }
+        finish(
+            events: nil,
+            error: LocalizationManager.shared.text(
+                es: "Sin conexión temporal al sincronizar Google Calendar (\(error.localizedDescription)).",
+                en: "Temporary network error syncing Google Calendar (\(error.localizedDescription))."
+            ),
+            needsAuth: false
+        )
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard !finished else { return }
-        let currentHost = webView.url?.host?.lowercased() ?? ""
-        if currentHost.contains("accounts.google.com") {
-            finish(
-                events: nil,
-                error: LocalizationManager.shared.text(
-                    es: "Volvé a iniciar sesión en tu cuenta de Google (\(account.displayLabel)) para sincronizar el calendario.",
-                    en: "Sign in again to your Google account (\(account.displayLabel)) to sync Calendar."
-                )
-            )
+        if isAuthRedirectURL(webView.url) {
+            finish(events: nil, error: authRequiredMessage(), needsAuth: true)
             return
         }
 
-        Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(2.8))
-            guard let self, !self.finished, let wv = self.webView else { return }
+        extractionTask?.cancel()
+        extractionTask = Task { @MainActor [weak self] in
+            // Esperar breve hidratación inicial; el propio script hace polling activo hasta que aparezcan eventos o el DOM quede estable
+            try? await Task.sleep(for: .seconds(0.9))
+            guard let self, !self.finished, !Task.isCancelled, let wv = self.webView else { return }
+            if self.isAuthRedirectURL(wv.url) {
+                self.finish(events: nil, error: self.authRequiredMessage(), needsAuth: true)
+                return
+            }
             self.extractEventsFromDOM(in: wv)
         }
     }
@@ -582,15 +846,47 @@ private final class HeadlessGoogleCalendarScraper: NSObject, WKNavigationDelegat
                 return unwrapMeetUrl(txt);
             };
 
+            // Polling activo hasta que Google Calendar termine de hidratar eventos (hasta ~7s)
+            const findCandidates = () => {
+                let c = Array.from(document.querySelectorAll('[data-eventid]'));
+                if (c.length === 0) {
+                    c = Array.from(document.querySelectorAll('[data-eventchip], [role="button"][data-draggable-id], [role="listitem"]'));
+                }
+                return c;
+            };
+
+            let stableEmptyTicks = 0;
+            for (let poll = 0; poll < 20; poll++) {
+                const host = (location.host || '').toLowerCase();
+                if (host.includes('accounts.google.com') || (host.includes('workspace.google.com') && (location.pathname || '').toLowerCase().includes('calendar'))) {
+                    return JSON.stringify({ authRequired: true, items: [] });
+                }
+                const loginLink = document.querySelector('a[href*="accounts.google.com/ServiceLogin"], a[href*="accounts.google.com/v3/signin"]');
+                const hasCalendarShell = Boolean(document.querySelector('[data-datekey], [data-date], [data-viewkey]'));
+                if (loginLink && !hasCalendarShell && findCandidates().length === 0) {
+                    return JSON.stringify({ authRequired: true, items: [] });
+                }
+
+                const cands = findCandidates();
+                if (cands.length > 0) break;
+
+                const hasSpinner = Boolean(document.querySelector('[role="progressbar"]'));
+                const hasMain = Boolean(document.querySelector('[role="main"]'));
+                if (hasMain && !hasSpinner) {
+                    stableEmptyTicks++;
+                    if (stableEmptyTicks >= 6) break;
+                } else {
+                    stableEmptyTicks = 0;
+                }
+                await delay(350);
+            }
+
             const results = [];
             const seenEventIds = new Set();
             const seenTextKeys = new Set();
             const elementsForPopupEnrichment = [];
 
-            let candidates = Array.from(document.querySelectorAll('[data-eventid]'));
-            if (candidates.length === 0) {
-                candidates = Array.from(document.querySelectorAll('[data-eventchip], [role="button"][data-draggable-id], [role="listitem"]'));
-            }
+            let candidates = findCandidates();
 
             candidates.forEach((el) => {
                 if (el.querySelector && el.querySelector('[data-eventid]')) return;
@@ -620,11 +916,11 @@ private final class HeadlessGoogleCalendarScraper: NSObject, WKNavigationDelegat
 
                 const meetUrl = findMeetInRoot(el);
 
-                let dateKey = null;
-                let dataDate = null;
+                let dateKey = el.closest ? (el.closest('[data-datekey]')?.getAttribute('data-datekey')?.trim() || null) : null;
+                let dataDate = el.closest ? (el.closest('[data-date]')?.getAttribute('data-date')?.trim() || null) : null;
                 let dayHeaderText = null;
                 let parent = el;
-                for (let depth = 0; depth < 12 && parent; depth++) {
+                for (let depth = 0; depth < 24 && parent; depth++) {
                     if (!dateKey && parent.getAttribute) {
                         const dk = parent.getAttribute('data-datekey');
                         if (dk) dateKey = dk.trim();
@@ -635,8 +931,17 @@ private final class HeadlessGoogleCalendarScraper: NSObject, WKNavigationDelegat
                     }
                     if (!dayHeaderText && parent.querySelector) {
                         const heading = parent.querySelector('h2, [role="heading"]');
-                        if (heading && heading.innerText && heading.innerText.trim().length <= 48) {
+                        if (heading && heading.innerText && heading.innerText.trim().length <= 64) {
                             dayHeaderText = heading.innerText.trim();
+                        }
+                    }
+                    if (!dayHeaderText && parent.previousElementSibling) {
+                        const prev = parent.previousElementSibling;
+                        const prevHeading = (prev.matches && prev.matches('h2, [role="heading"]'))
+                            ? prev
+                            : (prev.querySelector ? prev.querySelector('h2, [role="heading"]') : null);
+                        if (prevHeading && prevHeading.innerText && prevHeading.innerText.trim().length <= 64) {
+                            dayHeaderText = prevHeading.innerText.trim();
                         }
                     }
                     if ((dateKey || dataDate) && dayHeaderText) break;
@@ -670,30 +975,41 @@ private final class HeadlessGoogleCalendarScraper: NSObject, WKNavigationDelegat
                 }
             });
 
-            // Priorizar eventos de HOY y próximos días (nunca gastar el cupo en días pasados)
+            // Priorizar eventos de HOY y próximos días (acotado a máx. 6 para nunca exceder el timeout)
             const nowD = new Date();
             const todayDateKey = ((nowD.getFullYear() - 1970) << 9) | ((nowD.getMonth() + 1) << 5) | nowD.getDate();
             const todayYYYYMMDD = nowD.getFullYear() * 10000 + (nowD.getMonth() + 1) * 100 + nowD.getDate();
-            const isTodayOrFuture = (rec) => {
+            const maxFutureDateKey = (() => {
+                const f = new Date(nowD.getTime() + 48 * 3600 * 1000);
+                return ((f.getFullYear() - 1970) << 9) | ((f.getMonth() + 1) << 5) | f.getDate();
+            })();
+            const maxFutureYYYYMMDD = (() => {
+                const f = new Date(nowD.getTime() + 48 * 3600 * 1000);
+                return f.getFullYear() * 10000 + (f.getMonth() + 1) * 100 + f.getDate();
+            })();
+            const isNearToday = (rec) => {
                 if (rec.dateKey && /^\\d+$/.test(rec.dateKey)) {
-                    return parseInt(rec.dateKey, 10) >= todayDateKey;
+                    const v = parseInt(rec.dateKey, 10);
+                    return v >= todayDateKey && v <= maxFutureDateKey;
                 }
                 if (rec.dataDate && /^\\d{8}$/.test(rec.dataDate)) {
-                    return parseInt(rec.dataDate, 10) >= todayYYYYMMDD;
+                    const v = parseInt(rec.dataDate, 10);
+                    return v >= todayYYYYMMDD && v <= maxFutureYYYYMMDD;
                 }
                 return true;
             };
             const prioritized = elementsForPopupEnrichment
-                .filter(e => isTodayOrFuture(e.record))
-                .slice(0, 16);
+                .filter(e => isNearToday(e.record))
+                .slice(0, 6);
 
-            // Enriquecer en vivo eventos de hoy/próximos abriendo su tarjeta emergente en segundo plano
+            // Enriquecer en vivo eventos próximos abriendo su tarjeta emergente en segundo plano (presupuesto acotado <= 2.5s)
             for (const entry of prioritized) {
                 try {
+                    if (entry.el.tagName && entry.el.tagName.toLowerCase() === 'a') continue;
                     entry.el.click();
                     let found = null;
-                    for (let attempt = 0; attempt < 6; attempt++) {
-                        await delay(80);
+                    for (let attempt = 0; attempt < 4; attempt++) {
+                        await delay(65);
                         const dialog = document.querySelector('[role="dialog"], [data-details-dialog], .pdqVLc, .RDlrG');
                         if (dialog) {
                             found = findMeetInRoot(dialog);
@@ -714,11 +1030,11 @@ private final class HeadlessGoogleCalendarScraper: NSObject, WKNavigationDelegat
                     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', keyCode: 27, bubbles: true }));
                     const closeBtn = document.querySelector('[role="dialog"] button[aria-label*="Close"], [role="dialog"] button[aria-label*="Cerrar"]');
                     if (closeBtn) closeBtn.click();
-                    await delay(50);
+                    await delay(35);
                 } catch (_) {}
             }
 
-            return JSON.stringify(results.slice(0, 80));
+            return JSON.stringify({ authRequired: false, items: results.slice(0, 80) });
         })();
         """
 
@@ -731,12 +1047,17 @@ private final class HeadlessGoogleCalendarScraper: NSObject, WKNavigationDelegat
                 }
                 guard let jsonStr = value as? String,
                       let data = jsonStr.data(using: .utf8),
-                      let rawItems = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
-                    self.finish(events: [], error: nil)
+                      let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                    self.finish(events: nil, error: nil, needsAuth: false)
                     return
                 }
+                if (payload["authRequired"] as? Bool) == true {
+                    self.finish(events: nil, error: self.authRequiredMessage(), needsAuth: true)
+                    return
+                }
+                let rawItems = payload["items"] as? [[String: Any]] ?? []
                 let parsed = Self.parseExtractedItems(rawItems, account: self.account)
-                self.finish(events: parsed, error: nil)
+                self.finish(events: parsed, error: nil, needsAuth: false)
             }
         }
     }
@@ -822,9 +1143,9 @@ private final class HeadlessGoogleCalendarScraper: NSObject, WKNavigationDelegat
             }
         }
 
-        // Patrón EN / M-D: "November 27, 2026", "Nov 27", "December 4, 2026"
+        // Patrón EN / M-D (incluyendo posible día de semana en medio, ej. "DIC, MAR 2" o "December 4, 2026")
         if let regexMD = try? NSRegularExpression(
-            pattern: #"\b([a-záéíóú]{3,11})\.?\s+(\d{1,2})(?:,?\s+(\d{4}))?\b"#,
+            pattern: #"\b([a-záéíóú]{3,11})\.?(?:[,\s·]+(?:lun|mar|mié|mie|jue|vie|sáb|sab|dom|mon|tue|wed|thu|fri|sat|sun)[a-záéíóú]*\.?)?[,\s]+(\d{1,2})(?:,?\s+(\d{4}))?\b"#,
             options: [.caseInsensitive]
         ) {
             let range = NSRange(lower.startIndex..<lower.endIndex, in: lower)
@@ -927,9 +1248,12 @@ private final class HeadlessGoogleCalendarScraper: NSObject, WKNavigationDelegat
         return resolved
     }
 
-    private static func parseExtractedItems(_ items: [[String: Any]], account: GoogleAccount) -> [NotchCalendarEvent] {
-        let now = Date()
-        let cal = Calendar.current
+    static func parseExtractedItems(
+        _ items: [[String: Any]],
+        account: GoogleAccount,
+        now: Date = Date(),
+        calendar cal: Calendar = .current
+    ) -> [NotchCalendarEvent] {
 
         var output: [NotchCalendarEvent] = []
         var dedupKeys = Set<String>()
@@ -1053,14 +1377,16 @@ private final class HeadlessGoogleCalendarScraper: NSObject, WKNavigationDelegat
         return output
     }
 
-    private func finish(events: [NotchCalendarEvent]?, error: String?) {
+    private func finish(events: [NotchCalendarEvent]?, error: String?, needsAuth: Bool) {
         guard !finished else { return }
         finished = true
         timeoutTask?.cancel()
         timeoutTask = nil
+        extractionTask?.cancel()
+        extractionTask = nil
         webView?.navigationDelegate = nil
         webView?.stopLoading()
         webView = nil
-        onComplete(account.id, events, error)
+        onComplete(account.id, events, error, needsAuth)
     }
 }
