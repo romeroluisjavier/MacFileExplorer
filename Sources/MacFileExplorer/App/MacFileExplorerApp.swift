@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+@_exported import MacFileExplorerCore
 
 /// Delegado de aplicación para garantizar que al ejecutarse desde SwiftPM (`swift run`) o como `.app`
 /// la ventana reciba foco de teclado completo, configure el icono oficial en el Dock y traduzca la barra de menús.
@@ -14,6 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSApplication.shared.applicationIconImage = icon
         }
         MouseNavigationManager.shared.installIfNeeded()
+        GoogleDriveUploadService.shared.installExternalSendToDriveObserver()
         InternalErrorLogger.shared.install()
         ClipboardHistoryManager.shared.installIfNeeded()
         ToolsShortcutManager.shared.installIfNeeded()

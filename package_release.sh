@@ -34,20 +34,49 @@ fi
 cp "$INFO_PLIST_SRC" "${RELEASE_APP}/Contents/Info.plist"
 cp "${BIN_PATH}/${APP_NAME}" "${RELEASE_APP}/Contents/MacOS/${APP_NAME}"
 chmod +x "${RELEASE_APP}/Contents/MacOS/${APP_NAME}"
+strip -x "${RELEASE_APP}/Contents/MacOS/${APP_NAME}" 2>/dev/null || true
 
-cp "Sources/MacFileExplorer/Resources/AppIcon.icns" "${RELEASE_APP}/Contents/Resources/AppIcon.icns"
-cp "Sources/MacFileExplorer/Resources/AppIcon-Light.png" "${RELEASE_APP}/Contents/Resources/AppIcon-Light.png"
-cp "Sources/MacFileExplorer/Resources/AppIcon-Dark.png" "${RELEASE_APP}/Contents/Resources/AppIcon-Dark.png"
-cp "Sources/MacFileExplorer/Resources/AppIcon-MacOS.png" "${RELEASE_APP}/Contents/Resources/AppIcon-MacOS.png"
-cp "Sources/MacFileExplorer/Resources/AppIcon-MonoDark.png" "${RELEASE_APP}/Contents/Resources/AppIcon-MonoDark.png"
-cp "Sources/MacFileExplorer/Resources/AppIcon-MonoLight.png" "${RELEASE_APP}/Contents/Resources/AppIcon-MonoLight.png"
-cp "Sources/MacFileExplorer/Resources/AppIcon-GlassLayers.png" "${RELEASE_APP}/Contents/Resources/AppIcon-GlassLayers.png"
-cp "Sources/MacFileExplorer/Resources/StartIcon-Brain.png" "${RELEASE_APP}/Contents/Resources/StartIcon-Brain.png"
-cp "Sources/MacFileExplorer/Resources/KoFi-QR.png" "${RELEASE_APP}/Contents/Resources/KoFi-QR.png"
+cp "Sources/MacFileExplorerCore/Resources/AppIcon.icns" "${RELEASE_APP}/Contents/Resources/AppIcon.icns"
+cp "Sources/MacFileExplorerCore/Resources/AppIcon-Light.png" "${RELEASE_APP}/Contents/Resources/AppIcon-Light.png"
+cp "Sources/MacFileExplorerCore/Resources/AppIcon-Dark.png" "${RELEASE_APP}/Contents/Resources/AppIcon-Dark.png"
+cp "Sources/MacFileExplorerCore/Resources/AppIcon-MacOS.png" "${RELEASE_APP}/Contents/Resources/AppIcon-MacOS.png"
+cp "Sources/MacFileExplorerCore/Resources/AppIcon-MonoDark.png" "${RELEASE_APP}/Contents/Resources/AppIcon-MonoDark.png"
+cp "Sources/MacFileExplorerCore/Resources/AppIcon-MonoLight.png" "${RELEASE_APP}/Contents/Resources/AppIcon-MonoLight.png"
+cp "Sources/MacFileExplorerCore/Resources/AppIcon-GlassLayers.png" "${RELEASE_APP}/Contents/Resources/AppIcon-GlassLayers.png"
+cp "Sources/MacFileExplorerCore/Resources/StartIcon-Brain.png" "${RELEASE_APP}/Contents/Resources/StartIcon-Brain.png"
+cp "Sources/MacFileExplorerCore/Resources/KoFi-QR.png" "${RELEASE_APP}/Contents/Resources/KoFi-QR.png"
 
-if [ -d "${BIN_PATH}/${APP_NAME}_${APP_NAME}.bundle" ]; then
-    cp -R "${BIN_PATH}/${APP_NAME}_${APP_NAME}.bundle" "${RELEASE_APP}/Contents/Resources/"
+if [ -d "${BIN_PATH}/${APP_NAME}_MacFileExplorerCore.bundle" ]; then
+    cp -R "${BIN_PATH}/${APP_NAME}_MacFileExplorerCore.bundle" "${RELEASE_APP}/Contents/Resources/"
 fi
+
+package_release_companion() {
+    local cname="$1"
+    local cbundle_id="$2"
+    local ctarget="${DIST_DIR}/${cname}.app"
+    rm -rf "$ctarget"
+    mkdir -p "${ctarget}/Contents/MacOS" "${ctarget}/Contents/Resources"
+    cp "${BIN_PATH}/${cname}" "${ctarget}/Contents/MacOS/${cname}"
+    chmod +x "${ctarget}/Contents/MacOS/${cname}"
+    strip -x "${ctarget}/Contents/MacOS/${cname}" 2>/dev/null || true
+    cp "Config/${cname}/Info.plist" "${ctarget}/Contents/Info.plist"
+    cp "Sources/MacFileExplorerCore/Resources/${cname}.icns" "${ctarget}/Contents/Resources/${cname}.icns"
+    if [ -d "${BIN_PATH}/${APP_NAME}_MacFileExplorerCore.bundle" ]; then
+        cp -R "${BIN_PATH}/${APP_NAME}_MacFileExplorerCore.bundle" "${ctarget}/Contents/Resources/"
+    fi
+    xattr -cr "$ctarget"
+    codesign --force --sign - --identifier "$cbundle_id" -r="designated => identifier \"${cbundle_id}\"" "$ctarget"
+    codesign --verify --deep --strict "$ctarget"
+}
+
+package_release_companion "MacDocs" "com.macfileexplorer.macdocs"
+package_release_companion "MacSheets" "com.macfileexplorer.macsheets"
+package_release_companion "MacSlides" "com.macfileexplorer.macslides"
+
+mkdir -p "${RELEASE_APP}/Contents/Applications"
+ditto "${DIST_DIR}/MacDocs.app" "${RELEASE_APP}/Contents/Applications/MacDocs.app"
+ditto "${DIST_DIR}/MacSheets.app" "${RELEASE_APP}/Contents/Applications/MacSheets.app"
+ditto "${DIST_DIR}/MacSlides.app" "${RELEASE_APP}/Contents/Applications/MacSlides.app"
 
 # Empaquetar helper universal Music Decoy (Apple Silicon + Intel)
 DECOY_APP="${RELEASE_APP}/Contents/Helpers/MacFileExplorerMusicDecoy.app"
@@ -111,7 +140,7 @@ hdiutil create \
     -volname "$APP_NAME" \
     -srcfolder "$STAGING_DIR" \
     -ov \
-    -format UDZO \
+    -format ULMO \
     "$DMG_PATH"
 
 rm -rf "$STAGING_DIR"

@@ -2094,11 +2094,12 @@ struct ComprehensiveValidationTests {
         #expect(freshOfficePrefs.defaultOpenMode == .editor)
         #expect(freshOfficePrefs.shouldOpenInOriginalView == false)
 
-        // 4) ReleaseNotesCatalog includes latest v3.0.3 & unified Quick Look ribbon entries in ES & EN
+        // 4) ReleaseNotesCatalog includes latest v3.1.0 & v3.0.3 unified Quick Look ribbon entries in ES & EN
         let latestSection = try #require(ReleaseNotesCatalog.sections.first)
-        #expect(latestSection.semanticVersion == "3.0.3")
-        #expect(latestSection.items.contains { $0.id == "quicklook-white-office-or-google-drive-ribbon" })
-        #expect(latestSection.items.contains { $0.id == "double-click-copy-and-open-in-google-drive" })
+        #expect(latestSection.semanticVersion == "3.1.0")
+        let v303Section = try #require(ReleaseNotesCatalog.sections.first { $0.semanticVersion == "3.0.3" })
+        #expect(v303Section.items.contains { $0.id == "quicklook-white-office-or-google-drive-ribbon" })
+        #expect(v303Section.items.contains { $0.id == "double-click-copy-and-open-in-google-drive" })
         let allItemIDs = Set(ReleaseNotesCatalog.sections.flatMap(\.items).map(\.id))
         #expect(allItemIDs.contains("quicklook-unified-office-ribbon"))
         #expect(allItemIDs.contains("quicklook-native-image-editor"))
@@ -3489,5 +3490,54 @@ struct ComprehensiveValidationTests {
         #expect(cardBox.fillColorHex == "1A73E8")
         #expect(cardBox.textColorHex == "F8F9FA")
         #expect(abs(cardBox.fontSizePt - 20.0) < 0.5)
+    }
+
+    @Test("Test 48: Aplicaciones independientes MacDocs, MacSheets y MacSlides (tipos, íconos, Info.plist y preferencia doble clic)")
+    func standaloneOfficeAppsConfigurationAndAssets() throws {
+        #expect(StandaloneOfficeAppKind.kind(for: URL(fileURLWithPath: "/tmp/a.docx")) == .macDocs)
+        #expect(StandaloneOfficeAppKind.kind(for: URL(fileURLWithPath: "/tmp/a.doc")) == .macDocs)
+        #expect(StandaloneOfficeAppKind.kind(for: URL(fileURLWithPath: "/tmp/a.rtf")) == .macDocs)
+        #expect(StandaloneOfficeAppKind.kind(for: URL(fileURLWithPath: "/tmp/a.odt")) == .macDocs)
+
+        #expect(StandaloneOfficeAppKind.kind(for: URL(fileURLWithPath: "/tmp/b.xlsx")) == .macSheets)
+        #expect(StandaloneOfficeAppKind.kind(for: URL(fileURLWithPath: "/tmp/b.xls")) == .macSheets)
+        #expect(StandaloneOfficeAppKind.kind(for: URL(fileURLWithPath: "/tmp/b.ods")) == .macSheets)
+        #expect(StandaloneOfficeAppKind.kind(for: URL(fileURLWithPath: "/tmp/b.csv")) == .macSheets)
+        #expect(StandaloneOfficeAppKind.kind(for: URL(fileURLWithPath: "/tmp/b.tsv")) == .macSheets)
+
+        #expect(StandaloneOfficeAppKind.kind(for: URL(fileURLWithPath: "/tmp/c.pptx")) == .macSlides)
+        #expect(StandaloneOfficeAppKind.kind(for: URL(fileURLWithPath: "/tmp/c.ppt")) == .macSlides)
+        #expect(StandaloneOfficeAppKind.kind(for: URL(fileURLWithPath: "/tmp/c.odp")) == .macSlides)
+
+        #expect(StandaloneOfficeAppKind.kind(for: URL(fileURLWithPath: "/tmp/d.pdf")) == nil)
+        #expect(StandaloneOfficeAppKind.kind(for: URL(fileURLWithPath: "/tmp/d.txt")) == nil)
+
+        // Íconos vectoriales de las 3 apps
+        for kind in StandaloneOfficeAppKind.allCases {
+            let icon = FileIconProvider.shared.renderGoogleWorkspaceIcon(kind: kind.googleWorkspaceIconKind, size: 64)
+            #expect(icon.size.width == 64)
+            #expect(icon.size.height == 64)
+        }
+
+        // Preferencia doble clic -> app independiente
+        let suiteName = "com.macfileexplorer.test48.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let prefs = OfficePreferences(defaults: defaults)
+        #expect(prefs.doubleClickOpensStandaloneOfficeApp == true)
+        prefs.doubleClickOpensStandaloneOfficeApp = false
+        let reloaded = OfficePreferences(defaults: defaults)
+        #expect(reloaded.doubleClickOpensStandaloneOfficeApp == false)
+        reloaded.resetToDefaults()
+        #expect(reloaded.doubleClickOpensStandaloneOfficeApp == true)
+
+        // Verificar existencia de .icns e Info.plist de las 3 apps en el repo
+        let cwd = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
+        for name in ["MacDocs", "MacSheets", "MacSlides"] {
+            let icns = cwd.appendingPathComponent("Sources/MacFileExplorerCore/Resources/\(name).icns")
+            let plist = cwd.appendingPathComponent("Config/\(name)/Info.plist")
+            #expect(FileManager.default.fileExists(atPath: icns.path(percentEncoded: false)))
+            #expect(FileManager.default.fileExists(atPath: plist.path(percentEncoded: false)))
+        }
     }
 }

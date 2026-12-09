@@ -2,7 +2,24 @@
 
 > ☕ **MacFileExplorer es 100% gratis y sin anuncios.** Si te resulta útil y querés colaborar con una **propina opcional** para apoyar el desarrollo, podés invitar un café en [**ko-fi.com/luisjavierromero**](https://ko-fi.com/luisjavierromero) *(o escanear el código QR desde *Acerca de MacFileExplorer* o *Ayuda → Historial de releases* dentro de la app)*.
 
-## Versión 3.0.3 (Versión Actual)
+## Versión 4.0.0 (Versión Actual)
+
+- **Instalador (GitHub Releases):** [`MacFileExplorer-4.0.0.dmg`](https://github.com/romeroluisjavier/MacFileExplorer/releases/download/v4.0.0/MacFileExplorer-4.0.0.dmg) *(copia local: [`./MacFileExplorer-4.0.0.dmg`](./MacFileExplorer-4.0.0.dmg))*
+- **Tamaño:** ~90 MB *(incluye MacFileExplorer + MacDocs + MacSheets + MacSlides)*
+- **Arquitectura:** Binario Universal (`arm64` Apple Silicon + `x86_64` Intel)
+- **Requisitos del sistema:** macOS 14.0 (Sonoma) o posterior
+
+### Novedades principales en la v4.0.0:
+1. **Nuevas apps independientes: MacDocs, MacSheets y MacSlides**:
+   - Se instalan junto con MacFileExplorer con barra de menú nativa de macOS (sin menús duplicados), iconografía y orden de herramientas estilo Google Workspace, menú contextual con clic derecho en cada editor y apertura en una única ventana limpia al hacer doble clic.
+2. **Autoajuste de columnas, «Abrir en Drive» con progreso en vivo y fidelidad total en Excel (`.xlsx`)**:
+   - Doble clic en el separador de columnas de MacSheets para autoajustar al contenido más largo, botón unificado «Abrir en Drive» con indicador de subida en vivo en la barra inferior (respetando Chrome o pestaña interna) y modo Editor de Excel fiel a la vista Original y a Google Sheets (cuadrícula oculta, celdas combinadas en primer plano, anchos reales, textos multilínea y bordes punteados).
+3. **Estabilidad y usabilidad**:
+   - Corrección del cierre inesperado en la acción rápida «Recortar video…» con reproductor nativo de macOS, barra de desplazamiento vertical siempre visible en el listado de archivos y nuevo video real HD con música en la web oficial.
+
+---
+
+## Versión 3.0.3
 
 - **Instalador (GitHub Releases):** [`MacFileExplorer-3.0.3.dmg`](https://github.com/romeroluisjavier/MacFileExplorer/releases/download/v3.0.3/MacFileExplorer-3.0.3.dmg) *(copia local: [`./MacFileExplorer-3.0.3.dmg`](./MacFileExplorer-3.0.3.dmg))*
 - **Tamaño:** ~41 MB

@@ -136,6 +136,31 @@ fi
 trap - ERR
 
 echo "✅ ¡MacFileExplorer instalado correctamente en /Applications!"
+
+# Instalar / actualizar MacDocs.app, MacSheets.app y MacSlides.app en /Applications
+for COMPANION in MacDocs MacSheets MacSlides; do
+    SRC_COMP="${SCRIPT_DIR}/${COMPANION}.app"
+    if [ ! -d "$SRC_COMP" ]; then
+        SRC_COMP="${DEST_APP}/Contents/Applications/${COMPANION}.app"
+    fi
+    if [ -d "$SRC_COMP" ]; then
+        DEST_COMP="/Applications/${COMPANION}.app"
+        echo "📦 Instalando ${COMPANION}.app en /Applications..."
+        if [ -w "/Applications" ] && ( [ ! -e "$DEST_COMP" ] || [ -O "$DEST_COMP" ] ); then
+            rm -rf "$DEST_COMP" 2>/dev/null || true
+            ditto "$SRC_COMP" "$DEST_COMP"
+            xattr -dr com.apple.quarantine "$DEST_COMP" >/dev/null 2>&1 || true
+        else
+            osascript - "$SRC_COMP" "$DEST_COMP" <<'APPLESCRIPT'
+on run argv
+    set srcC to quoted form of (item 1 of argv)
+    set destC to quoted form of (item 2 of argv)
+    do shell script "rm -rf " & destC & " && ditto " & srcC & " " & destC & " && (xattr -dr com.apple.quarantine " & destC & " >/dev/null 2>&1 || true)" with administrator privileges
+end run
+APPLESCRIPT
+        fi
+    fi
+done
 echo ""
 
 # 3. Abrir MacFileExplorer: en instalación desde 0 lanzar directamente con --wizard

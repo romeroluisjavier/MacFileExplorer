@@ -5,7 +5,7 @@ Un explorador de archivos nativo, ágil y moderno para macOS, inspirado en la pr
 ![macOS 14+](https://img.shields.io/badge/macOS-14.0%2B-blue?logo=apple)
 ![Swift 6](https://img.shields.io/badge/Swift-6.0-orange?logo=swift)
 ![Architecture](https://img.shields.io/badge/Architecture-Universal%20(Apple%20Silicon%20%2B%20Intel)-brightgreen)
-![Release](https://img.shields.io/badge/Release-v3.0.3-blueviolet)
+![Release](https://img.shields.io/badge/Release-v4.0.0-blueviolet)
 [![Downloads](https://img.shields.io/github/downloads/romeroluisjavier/MacFileExplorer/total?label=Downloads&color=0071E3)](https://github.com/romeroluisjavier/MacFileExplorer/releases)
 [![Support me on Ko-fi](https://img.shields.io/badge/Ko--fi-Support%20me%20(Optional%20Tip)-F57373?logo=ko-fi&logoColor=white)](https://ko-fi.com/luisjavierromero)
 
@@ -36,12 +36,13 @@ Un explorador de archivos nativo, ágil y moderno para macOS, inspirado en la pr
 
 ---
 
-## ✨ Novedades recientes (v3.0.3)
+## ✨ Novedades recientes (v4.0.0)
 
-- 🎨 **Barra siempre blanca estilo Microsoft Office o Google Drive / Docs**: todas las vistas previas de Office, PDF, Markdown, XML y JSON muestran una cinta clara y nítida incluso en Modo Oscuro, con selector en vivo `Office ↔ Drive` y 80 herramientas nuevas repartidas entre Word, Excel/CSV, PowerPoint y PDF.
-- 📏 **Reglas horizontal y vertical interactivas en Word + 42 fuentes de Office/Google/Mac**: ajustá márgenes (izquierdo, derecho, superior, inferior), sangrías y tabulaciones arrastrando directo en las reglas (`cm`/`in`), con todas las fuentes de tu Mac y fallbacks fieles para fuentes de Office (`Aptos`, `Calibri`, `Cambria`, `Roboto`, `Inter`).
-- 🚀 **Doble clic directo a Google Drive e íconos de Docs / Sheets / Slides**: activalo en Ajustes de Office (general o por formato) para copiar y abrir el archivo directo en Drive y mostrar automáticamente el ícono de Google Docs, Sheets, Slides o PDF de Drive en tus listas.
-- 🧩 **Edición de `.xml` y `.json` con validación + mayor fidelidad en `.xls` y `.pptx`**: editor y árbol XML/JSON con validación de sintaxis (línea/columna) e indentado antes de guardar, `.xls` binario con fuentes/colores/combinadas/paneles inmovilizados y `.pptx` con colores de tema (`schemeClr`), diseños maestros (`slideLayout`/`slideMaster`) y grupos (`grpSp`) fieles a Google Slides.
+- 🧩 **Nuevas aplicaciones independientes: MacDocs, MacSheets y MacSlides**: se instalan junto con MacFileExplorer con barra de menú nativa en la parte superior de macOS e íconos estilo Google Workspace (azul para `.doc/.docx/.rtf/.odt`, verde para `.xls/.xlsx/.ods/.csv/.tsv` y ámbar para `.ppt/.pptx/.odp`). Al hacer doble clic en un archivo se abre una única ventana limpia directo en su app.
+- 🎨 **Barra estilo Google Workspace, menú contextual y autoajuste de columnas**: iconografía y orden de herramientas idénticos a Google Docs/Sheets/Slides sin menús duplicados, menú contextual con clic derecho dentro de cada editor y doble clic en el separador de columnas de MacSheets para autoajustar el ancho al contenido más largo.
+- ☁️ **«Abrir en Drive» unificado con indicador de subida en vivo**: respeta tu navegador elegido (Chrome o pestaña interna), copia el archivo a tu carpeta de Google Drive y muestra una píldora de progreso en tiempo real en la barra inferior de estado.
+- 📊 **Fidelidad visual completa en el modo Editor de Excel (`.xlsx`)**: respeta cuadrícula oculta, celdas combinadas en primer plano, anchos reales de columna, alturas automáticas para textos multilínea y bordes punteados o discontinuos.
+- ✂️ **Recortar video estable y scroll siempre visible**: se corrigió el cierre inesperado de «Recortar video…» con un reproductor nativo estable y se aseguró que el scroll vertical del listado de archivos se muestre siempre.
 
 ---
 
@@ -78,13 +79,13 @@ Un explorador de archivos nativo, ágil y moderno para macOS, inspirado en la pr
 
 ### 1. Descargar el instalador
 Descarga la versión más reciente en formato `.dmg` directamente desde GitHub Releases:
-- 👉 **[Descargar MacFileExplorer-3.0.3.dmg](https://github.com/romeroluisjavier/MacFileExplorer/releases/download/v3.0.3/MacFileExplorer-3.0.3.dmg)** *(también disponible en [GitHub Releases](https://github.com/romeroluisjavier/MacFileExplorer/releases) y en [`releases/README.md`](./releases/README.md))*
+- 👉 **[Descargar MacFileExplorer-4.0.0.dmg](https://github.com/romeroluisjavier/MacFileExplorer/releases/download/v4.0.0/MacFileExplorer-4.0.0.dmg)** *(también disponible en [GitHub Releases](https://github.com/romeroluisjavier/MacFileExplorer/releases) y en [`releases/README.md`](./releases/README.md))*
 
 ---
 
 ### 2. Instalación en tu Mac
-1. Haz doble clic en el archivo descargado **`MacFileExplorer-3.0.3.dmg`**.
-2. Arrastra el icono de **MacFileExplorer** a la carpeta **Applications** (Aplicaciones).
+1. Haz doble clic en el archivo descargado **`MacFileExplorer-4.0.0.dmg`**.
+2. Arrastra **MacFileExplorer** (y las apps **MacDocs**, **MacSheets** y **MacSlides**, o ejecutá `Instalar MacFileExplorer.command`) a la carpeta **Applications** (Aplicaciones).
 
 ---
 
