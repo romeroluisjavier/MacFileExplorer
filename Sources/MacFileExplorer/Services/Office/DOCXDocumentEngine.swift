@@ -26,6 +26,8 @@ public struct DOCXPageLayout: Sendable, Equatable {
     public var isLandscape: Bool
     public var headerText: String?
     public var footerText: String?
+    public var columnCount: Int
+    public var watermarkText: String?
 
     public init(
         pageWidthPt: CGFloat = 612,
@@ -36,7 +38,9 @@ public struct DOCXPageLayout: Sendable, Equatable {
         marginLeftPt: CGFloat = 72,
         isLandscape: Bool = false,
         headerText: String? = nil,
-        footerText: String? = nil
+        footerText: String? = nil,
+        columnCount: Int = 1,
+        watermarkText: String? = nil
     ) {
         self.pageWidthPt = pageWidthPt
         self.pageHeightPt = pageHeightPt
@@ -47,6 +51,8 @@ public struct DOCXPageLayout: Sendable, Equatable {
         self.isLandscape = isLandscape
         self.headerText = headerText
         self.footerText = footerText
+        self.columnCount = min(max(1, columnCount), 3)
+        self.watermarkText = watermarkText
     }
 
     public static let standardLetter = DOCXPageLayout()
@@ -212,6 +218,7 @@ public enum DOCXDocumentEngine {
         var highlightHex: String? = nil
         var shadingHex: String? = nil
         var charStyleId: String? = nil
+        var kernPt: CGFloat? = nil
 
         mutating func merge(from override: RunProps) {
             if let v = override.fontFamily { fontFamily = v }
@@ -232,6 +239,7 @@ public enum DOCXDocumentEngine {
             if let v = override.highlightHex { highlightHex = v }
             if let v = override.shadingHex { shadingHex = v }
             if let v = override.charStyleId { charStyleId = v }
+            if let v = override.kernPt { kernPt = v }
         }
     }
 
@@ -998,6 +1006,12 @@ public enum DOCXDocumentEngine {
             }
         }
 
+        if let colsEl = OOXMLArchiveUtility.firstChild(of: sectPr, localName: "cols"),
+           let numStr = OOXMLArchiveUtility.attributeValue(of: colsEl, localName: "num"),
+           let colsNum = Int(numStr) {
+            layout.columnCount = min(max(1, colsNum), 3)
+        }
+
         // Encabezado y pie de página opcionales (tipo "default" prioritario)
         let headerRefs = OOXMLArchiveUtility.childElements(of: sectPr, localName: "headerReference")
         let chosenHeader = headerRefs.first { OOXMLArchiveUtility.attributeValue(of: $0, localName: "type") == "default" } ?? headerRefs.first
@@ -1145,6 +1159,11 @@ public enum DOCXDocumentEngine {
         if let shdEl = OOXMLArchiveUtility.firstChild(of: rPr, localName: "shd"),
            let fill = parseShadingColor(shdEl, theme: theme) {
             props.shadingHex = fill
+        }
+
+        if let spacingEl = OOXMLArchiveUtility.firstChild(of: rPr, localName: "spacing"),
+           let kern = twipsToPoints(OOXMLArchiveUtility.attributeValue(of: spacingEl, localName: "val")) {
+            props.kernPt = kern
         }
 
         return props
@@ -2102,6 +2121,10 @@ public enum DOCXDocumentEngine {
             attrs[.superscript] = va
         }
 
+        if let kern = run.kernPt, abs(kern) > 0.01 {
+            attrs[.kern] = kern
+        }
+
         if let hlHex = run.highlightHex, let hlColor = OfficeColorCodec.nsColor(fromHex: hlHex) {
             attrs[.backgroundColor] = hlColor
         } else if let shdHex = run.shadingHex, let shdColor = OfficeColorCodec.nsColor(fromHex: shdHex) {
@@ -2146,84 +2169,18 @@ public enum DOCXDocumentEngine {
         return name.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// Resuelve la fuente OOXML usando la fuente real si está instalada en macOS, o su equivalente métrico más fiel.
+    /// Resuelve la fuente OOXML usando `PreviewFontResolver` (42 fuentes Office/Google + todas las instaladas en macOS con equivalentes métricos).
     public static func resolveNSFont(family: String, size: CGFloat, bold: Bool, italic: Bool) -> NSFont {
         let clampedSize = max(6, min(144, size))
         let trimmed = family.trimmingCharacters(in: .whitespacesAndNewlines)
-        let lower = trimmed.lowercased()
-        let isLightVariant = lower.contains("light")
-
-        // 1. Intenta resolver la familia exacta si está instalada en macOS (ej. Calibri/Aptos desde Office)
-        if !trimmed.isEmpty, let exact = makeDescriptorFont(family: trimmed, size: clampedSize, bold: bold, italic: italic, light: isLightVariant) {
-            if let resolvedFam = exact.familyName?.lowercased(),
-               resolvedFam == lower || resolvedFam.contains(lower) || lower.contains(resolvedFam) {
-                return exact
-            }
-        }
-
-        // 2. Mapeo inteligente de fuentes Windows/Office a equivalentes nativos de macOS
-        let mappedFamily: String
-        switch lower {
-        case "calibri", "calibri light", "aptos", "aptos display", "segoe ui", "segoe ui light", "tahoma", "trebuchet ms", "open sans", "roboto", "lato", "carlito":
-            mappedFamily = isLightVariant ? "Helvetica Neue" : "Helvetica Neue"
-        case "cambria", "cambria math", "constantia", "book antiqua", "garamond", "caladea":
-            mappedFamily = "Georgia"
-        case "palatino linotype", "palatino":
-            mappedFamily = "Palatino"
-        case "consolas", "cascadia code", "cascadia mono", "lucida console", "fira code", "dejavu sans mono":
-            mappedFamily = "Menlo"
-        case "courier new", "courier":
-            mappedFamily = "Courier New"
-        case "arial", "arial narrow", "arial black", "liberation sans":
-            mappedFamily = "Arial"
-        case "times new roman", "times", "liberation serif":
-            mappedFamily = "Times New Roman"
-        case "verdana", "geneva":
-            mappedFamily = "Verdana"
-        case "avenir next", "avenir", "century gothic":
-            mappedFamily = "Avenir Next"
-        default:
-            mappedFamily = trimmed.isEmpty ? "Helvetica Neue" : trimmed
-        }
-
-        if let mapped = makeDescriptorFont(family: mappedFamily, size: clampedSize, bold: bold, italic: italic, light: isLightVariant) {
-            return mapped
-        }
-
-        let base = NSFont.systemFont(ofSize: clampedSize, weight: bold ? .bold : (isLightVariant ? .light : .regular))
-        if italic {
-            let desc = base.fontDescriptor.withSymbolicTraits(bold ? [.bold, .italic] : [.italic])
-            if let italicFont = NSFont(descriptor: desc, size: clampedSize) {
-                return italicFont
-            }
-        }
-        return base
-    }
-
-    private static func makeDescriptorFont(family: String, size: CGFloat, bold: Bool, italic: Bool, light: Bool) -> NSFont? {
-        var traits: NSFontDescriptor.SymbolicTraits = []
-        if bold { traits.insert(.bold) }
-        if italic { traits.insert(.italic) }
-
-        var attrs: [NSFontDescriptor.AttributeName: Any] = [.family: family]
-        if !traits.isEmpty {
-            attrs[.traits] = [NSFontDescriptor.TraitKey.symbolic: traits.rawValue]
-        } else if light {
-            attrs[.traits] = [NSFontDescriptor.TraitKey.weight: NSFont.Weight.light.rawValue]
-        }
-
-        let descriptor = NSFontDescriptor(fontAttributes: attrs)
-        if let font = NSFont(descriptor: descriptor, size: size) {
-            return font
-        }
-        // Fallback: familia base y luego aplicar traits
-        let plainDesc = NSFontDescriptor(fontAttributes: [.family: family])
-        guard let base = NSFont(descriptor: plainDesc, size: size) else { return nil }
-        if !traits.isEmpty {
-            let withTraits = base.fontDescriptor.withSymbolicTraits(traits)
-            return NSFont(descriptor: withTraits, size: size) ?? base
-        }
-        return base
+        let isLightVariant = trimmed.lowercased().contains("light")
+        let weight: NSFont.Weight = bold ? .bold : (isLightVariant ? .light : .regular)
+        return PreviewFontResolver.resolveNSFont(
+            familyName: trimmed.isEmpty ? "Helvetica Neue" : trimmed,
+            size: clampedSize,
+            weight: weight,
+            italic: italic
+        )
     }
 
     // MARK: - Helpers de Color OOXML (Hex, Theme, Tint/Shade HSL, Highlight, Shading)
@@ -2549,6 +2506,71 @@ public enum DOCXDocumentEngine {
         // Convierte párrafos y NSTextTables del NSAttributedString a OOXML
         let bodyXML = serializeBody(attributedString: attributedString, pageLayout: pageLayout, state: &writerState)
 
+        // Persiste encabezado y pie de página editados (si el usuario definió texto en pageLayout)
+        var effectiveHeaderFooterRefsXML = preservedHeaderFooterRefsXML
+        var headerPartWritten = false
+        var footerPartWritten = false
+
+        if let headerText = pageLayout.headerText?.trimmingCharacters(in: .whitespacesAndNewlines), !headerText.isEmpty {
+            let headerXML = """
+            <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+            <w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+              <w:p>
+                <w:r>
+                  <w:rPr><w:sz w:val="18"/><w:szCs w:val="18"/><w:color w:val="6B7280"/></w:rPr>
+                  <w:t xml:space="preserve">\(OOXMLArchiveUtility.xmlEscape(headerText))</w:t>
+                </w:r>
+              </w:p>
+            </w:hdr>
+            """
+            try Data(headerXML.utf8).write(to: wordDir.appendingPathComponent("header_mfe.xml"))
+            writerState.rels.removeAll { $0.type.hasSuffix("/header") }
+            let hRid = writerState.allocateRelId()
+            writerState.rels.append((
+                hRid,
+                "http://schemas.openxmlformats.org/officeDocument/2006/relationships/header",
+                "header_mfe.xml",
+                nil
+            ))
+            effectiveHeaderFooterRefsXML = effectiveHeaderFooterRefsXML.replacingOccurrences(
+                of: #"<w:headerReference\b[^>]*/>"#,
+                with: "",
+                options: .regularExpression
+            )
+            effectiveHeaderFooterRefsXML += "<w:headerReference w:type=\"default\" r:id=\"\(hRid)\"/>"
+            headerPartWritten = true
+        }
+
+        if let footerText = pageLayout.footerText?.trimmingCharacters(in: .whitespacesAndNewlines), !footerText.isEmpty {
+            let footerXML = """
+            <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+            <w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+              <w:p>
+                <w:r>
+                  <w:rPr><w:sz w:val="18"/><w:szCs w:val="18"/><w:color w:val="6B7280"/></w:rPr>
+                  <w:t xml:space="preserve">\(OOXMLArchiveUtility.xmlEscape(footerText))</w:t>
+                </w:r>
+              </w:p>
+            </w:ftr>
+            """
+            try Data(footerXML.utf8).write(to: wordDir.appendingPathComponent("footer_mfe.xml"))
+            writerState.rels.removeAll { $0.type.hasSuffix("/footer") }
+            let fRid = writerState.allocateRelId()
+            writerState.rels.append((
+                fRid,
+                "http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer",
+                "footer_mfe.xml",
+                nil
+            ))
+            effectiveHeaderFooterRefsXML = effectiveHeaderFooterRefsXML.replacingOccurrences(
+                of: #"<w:footerReference\b[^>]*/>"#,
+                with: "",
+                options: .regularExpression
+            )
+            effectiveHeaderFooterRefsXML += "<w:footerReference w:type=\"default\" r:id=\"\(fRid)\"/>"
+            footerPartWritten = true
+        }
+
         let pgW = Int(round(pageLayout.pageWidthPt * 20.0))
         let pgH = Int(round(pageLayout.pageHeightPt * 20.0))
         let mTop = Int(round(pageLayout.marginTopPt * 20.0))
@@ -2556,6 +2578,9 @@ public enum DOCXDocumentEngine {
         let mBottom = Int(round(pageLayout.marginBottomPt * 20.0))
         let mLeft = Int(round(pageLayout.marginLeftPt * 20.0))
         let orientAttr = pageLayout.isLandscape ? " w:orient=\"landscape\"" : ""
+        let colsXML = pageLayout.columnCount > 1
+            ? "<w:cols w:num=\"\(min(max(2, pageLayout.columnCount), 3))\" w:space=\"720\"/>"
+            : "<w:cols w:space=\"720\"/>"
 
         let documentXML = """
         <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -2567,9 +2592,10 @@ public enum DOCXDocumentEngine {
           <w:body>
             \(bodyXML)
             <w:sectPr>
-              \(preservedHeaderFooterRefsXML)
+              \(effectiveHeaderFooterRefsXML)
               <w:pgSz w:w="\(pgW)" w:h="\(pgH)"\(orientAttr)/>
               <w:pgMar w:top="\(mTop)" w:right="\(mRight)" w:bottom="\(mBottom)" w:left="\(mLeft)" w:header="720" w:footer="720" w:gutter="0"/>
+              \(colsXML)
             </w:sectPr>
           </w:body>
         </w:document>
@@ -2589,8 +2615,13 @@ public enum DOCXDocumentEngine {
         """
         try Data(docRelsXML.utf8).write(to: wordRelsDir.appendingPathComponent("document.xml.rels"))
 
-        // Garantiza [Content_Types].xml válido con PNG/JPEG registrados
-        try ensureContentTypes(in: tempDir, reusedSourceArchive: reusedSourceArchive)
+        // Garantiza [Content_Types].xml válido con PNG/JPEG y header/footer registrados
+        try ensureContentTypes(
+            in: tempDir,
+            reusedSourceArchive: reusedSourceArchive,
+            hasCustomHeader: headerPartWritten,
+            hasCustomFooter: footerPartWritten
+        )
 
         try OOXMLArchiveUtility.zip(directory: tempDir, to: destinationURL)
     }
@@ -3017,6 +3048,11 @@ public enum DOCXDocumentEngine {
             else if sup < 0 { inner += "<w:vertAlign w:val=\"subscript\"/>" }
         }
 
+        if let kernVal = attrs[.kern] as? NSNumber, abs(kernVal.doubleValue) > 0.05 {
+            let twips = Int(round(kernVal.doubleValue * 20.0))
+            inner += "<w:spacing w:val=\"\(twips)\"/>"
+        }
+
         if let fg = attrs[.foregroundColor] as? NSColor,
            let hex = OfficeColorCodec.hexRGB(from: fg) {
             inner += "<w:color w:val=\"\(hex)\"/>"
@@ -3139,7 +3175,12 @@ public enum DOCXDocumentEngine {
         """
     }
 
-    private static func ensureContentTypes(in tempDir: URL, reusedSourceArchive: Bool) throws {
+    private static func ensureContentTypes(
+        in tempDir: URL,
+        reusedSourceArchive: Bool,
+        hasCustomHeader: Bool = false,
+        hasCustomFooter: Bool = false
+    ) throws {
         let ctURL = tempDir.appendingPathComponent("[Content_Types].xml")
         if reusedSourceArchive,
            let ctXML = try? XMLDocument(contentsOf: ctURL, options: []),
@@ -3163,9 +3204,39 @@ public enum DOCXDocumentEngine {
                 }
                 root.addChild(def)
             }
+
+            let existingOverrides = Set(
+                OOXMLArchiveUtility.childElements(of: root, localName: "Override")
+                    .compactMap { OOXMLArchiveUtility.attributeValue(of: $0, localName: "PartName") }
+            )
+            var overridesNeeded: [(String, String)] = []
+            if hasCustomHeader {
+                overridesNeeded.append(("/word/header_mfe.xml", "application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"))
+            }
+            if hasCustomFooter {
+                overridesNeeded.append(("/word/footer_mfe.xml", "application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"))
+            }
+            for (partName, mime) in overridesNeeded where !existingOverrides.contains(partName) {
+                let ov = XMLElement(name: "Override")
+                if let pAttr = XMLNode.attribute(withName: "PartName", stringValue: partName) as? XMLNode {
+                    ov.addAttribute(pAttr)
+                }
+                if let tAttr = XMLNode.attribute(withName: "ContentType", stringValue: mime) as? XMLNode {
+                    ov.addAttribute(tAttr)
+                }
+                root.addChild(ov)
+            }
+
             try ctXML.xmlData(options: .nodeCompactEmptyElement).write(to: ctURL)
             return
         }
+
+        let hdrOverride = hasCustomHeader
+            ? "\n          <Override PartName=\"/word/header_mfe.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml\"/>"
+            : ""
+        let ftrOverride = hasCustomFooter
+            ? "\n          <Override PartName=\"/word/footer_mfe.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml\"/>"
+            : ""
 
         let ct = """
         <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -3177,7 +3248,7 @@ public enum DOCXDocumentEngine {
           <Default Extension="jpeg" ContentType="image/jpeg"/>
           <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
           <Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>
-          <Override PartName="/word/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/>
+          <Override PartName="/word/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/>\(hdrOverride)\(ftrOverride)
         </Types>
         """
         try Data(ct.utf8).write(to: ctURL)

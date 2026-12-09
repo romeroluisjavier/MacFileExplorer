@@ -1051,6 +1051,16 @@ extension HelpGuideView {
             bodyEN: "When previewing any image or video with Space, you get an action bar with Copy (⌘C) and every right-click Quick Action: copy both image and file in one click (or image-only / file-only), remove backgrounds into transparent PNGs, convert to JPG/PNG, rotate 90° left/right or 180° with instant live refresh, convert videos to MP4, trim clips, mute audio, and strip private metadata. You can also drag the Quick Look window freely outside MacFileExplorer or across displays without getting stuck, and PDF files stand out immediately with a crisp red Acrobat-style icon."
         ),
         HelpTopicCard(
+            id: "hl-office-drive-ribbon-rulers-pro",
+            icon: "doc.richtext.fill",
+            badgeES: "Nuevo · v3.0.3",
+            badgeEN: "New · v3.0.3",
+            titleES: "Barra blanca Office / Google Drive, reglas de Word, íconos de Drive, XML/JSON y +80 herramientas",
+            titleEN: "White Office / Google Drive Ribbon, Word Rulers, Drive Icons, XML/JSON & +80 Tools",
+            bodyES: "Todas las vistas previas de Office, PDF, Markdown, XML y JSON lucen una barra siempre blanca (configurable en 1 clic entre Microsoft Office y Google Drive / Docs) con 42+ fuentes de Office/Google más todas las fuentes de tu Mac y 20 herramientas nuevas reales en cada visor (Word, Excel/CSV, PowerPoint y PDF). Word suma reglas horizontal y vertical interactivas (cm/in) para márgenes, sangrías y tabulaciones; XML y JSON validan sintaxis e indentado antes de guardar; .xls y .pptx mantienen colores de tema y diseños de Google Slides; y podés configurar doble clic para abrir archivos Office/PDF directo en Google Drive mostrando los íconos de Docs, Sheets, Slides y PDF de Drive.",
+            bodyEN: "All Office, PDF, Markdown, XML, and JSON previews now share a crisp, always-white ribbon (1-click switchable between Microsoft Office and Google Drive / Docs styles), 42+ Office/Google fonts plus every font installed on your Mac, and 20 new tools in each preview (Word, Excel/CSV, PowerPoint, and PDF). Word adds interactive horizontal & vertical rulers (cm/in) for margins, indents, and tab stops; XML & JSON validate syntax and indentation before saving; .xls and .pptx preserve theme colors and Google Slides layouts; and double-clicking Office/PDF files can open straight into Google Drive while showing Google Docs, Sheets, Slides, and Drive PDF icons."
+        ),
+        HelpTopicCard(
             id: "hl-office-quicklook-drive",
             icon: "doc.richtext.fill",
             badgeES: "Nuevo · v2.5",
@@ -1297,8 +1307,9 @@ extension HelpGuideView {
         HelpShortcutRow(id: "sc-pdf-interactive", categoryES: "Visor PDF (Vista Rápida)", categoryEN: "PDF Viewer (Quick Look)", keys: "⌘ C  /  ⌘ V  /  ⌘ F  /  ⌘ S", actionES: "Copiar texto seleccionado, pegar texto o imagen sobre la página, buscar texto o guardar cambios en un PDF", actionEN: "Copy selected text, paste text or image onto the page, find text, or save changes in a PDF"),
         HelpShortcutRow(id: "sc-quicklook-copy-media", categoryES: "Previsualización e Info", categoryEN: "Preview & Info", keys: "⌘ C  (en Preview)", keysEN: "⌘ C  (in Preview)", actionES: "Copiar imagen + archivo (o archivo de video) directamente desde la Vista Rápida", actionEN: "Copy image & file (or video file) directly from inside Quick Look Preview"),
         HelpShortcutRow(id: "sc-office-drag-select", categoryES: "Editor Office y CSV", categoryEN: "Office & CSV Editor", keys: "Clic y arrastrar", keysEN: "Click & Drag", actionES: "Seleccionar múltiples filas y columnas arrastrando en celdas, números (#) o encabezados (A, B, C) en CSV/Excel", actionEN: "Drag-select multiple rows & columns across cells, row numbers (#), or column headers (A, B, C) in CSV/Excel"),
-        HelpShortcutRow(id: "sc-office-save", categoryES: "Editor Office y CSV", categoryEN: "Office & CSV Editor", keys: "⌘ S  /  ⇧ ⌘ S", actionES: "Guardar cambios o Guardar copia dentro del Editor Office y CSV", actionEN: "Save changes or Save Copy inside the Quick Look Office & CSV editor"),
-        HelpShortcutRow(id: "sc-office-find", categoryES: "Editor Office y CSV", categoryEN: "Office & CSV Editor", keys: "⌘ F", actionES: "Filtrar filas en CSV o buscar texto dentro del Editor Office", actionEN: "Filter rows in CSV or find text inside the Office editor"),
+        HelpShortcutRow(id: "sc-office-save", categoryES: "Editor Office, XML y JSON", categoryEN: "Office, XML & JSON Editor", keys: "⌘ S  /  ⇧ ⌘ S", actionES: "Guardar cambios o Guardar copia dentro de Office, XML, JSON y CSV", actionEN: "Save changes or Save Copy inside Office, XML, JSON, and CSV editors"),
+        HelpShortcutRow(id: "sc-office-find", categoryES: "Editor Office, XML y JSON", categoryEN: "Office, XML & JSON Editor", keys: "⌘ F", actionES: "Buscar/reemplazar texto o filtrar filas en Office, XML, JSON y CSV", actionEN: "Find/replace text or filter rows in Office, XML, JSON, and CSV"),
+        HelpShortcutRow(id: "sc-office-pro", categoryES: "Editor Office y CSV", categoryEN: "Office & CSV Editor", keys: "⌘ K  /  ⌘ D  /  ⌃ `", actionES: "Insertar hipervínculo (⌘K), rellenar serie hacia abajo (⌘D) o mostrar fórmulas (⌃`)", actionEN: "Insert hyperlink (⌘K), fill series down (⌘D), or toggle Show Formulas (⌃`)"),
         HelpShortcutRow(id: "sc-taskbar-drag", categoryES: "Barra de tareas", categoryEN: "Taskbar", keys: "Arrastrar + 1 s", keysEN: "Drag + 1 s", actionES: "Mantener un archivo quieto 1 s sobre un botón de la barra para abrir esa app y soltarlo adentro", actionEN: "Hold a dragged file still for 1 s over any Taskbar button to raise that app and drop inside"),
         HelpShortcutRow(id: "sc-info", categoryES: "Previsualización e Info", categoryEN: "Preview & Info", keys: "⌘ I", actionES: "Abrir ventana de Propiedades y metadatos EXIF / multimedia", actionEN: "Open Properties & EXIF / media metadata"),
         HelpShortcutRow(id: "sc-newfolder", categoryES: "Edición y Archivos", categoryEN: "Edit & Files", keys: "⇧ ⌘ N", actionES: "Crear nueva carpeta", actionEN: "Create new folder"),
@@ -1328,10 +1339,10 @@ extension HelpGuideView {
         HelpTopicCard(
             id: "cfg-unified-office-previews",
             icon: "doc.richtext",
-            titleES: "Vista Rápida unificada estilo Office y 20+ herramientas por formato (Espacio)",
-            titleEN: "Unified Office-Style Quick Look Ribbon & 20+ Tools per Format (Space)",
-            bodyES: "Al presionar Espacio sobre PDF, Imágenes, Word (.docx), Excel (.xlsx), PowerPoint (.pptx), Markdown (.md), JSON o CSV, todos comparten exactamente la misma barra superior con Guardar (⌘S), Guardar como… (⇧⌘S), Deshacer/Rehacer, Copiar, Zoom (50%–250%), Fuente, Tamaño (A-/A+) y menú de Herramientas con el mismo color identificador, además de hoja blanca al editar incluso en Modo Oscuro. Word y Excel conservan fuentes, colores de tema, márgenes, bordes, fechas y permiten editar celdas vacías.",
-            bodyEN: "Pressing Space on PDF, Images, Word (.docx), Excel (.xlsx), PowerPoint (.pptx), Markdown (.md), JSON, or CSV opens a unified Office-style ribbon with Save (⌘S), Save As… (⇧⌘S), Undo/Redo, Copy, Zoom (50%–250%), Font Family, Font Size (A-/A+), and a categorized Tools menu with one consistent accent color, plus crisp white paper in Dark Mode. Word and Excel preserve theme fonts, colors, page margins, borders, and dates, and allow editing empty cells."
+            titleES: "Vista Rápida unificada estilo Office / Google Drive, reglas y 80 herramientas nuevas (Espacio)",
+            titleEN: "Unified White Office / Google Drive Ribbon, Word Rulers & 80 New Tools (Space)",
+            bodyES: "Al presionar Espacio sobre PDF, Imágenes, Word (.docx), Excel (.xlsx/.xls), PowerPoint (.pptx), Markdown (.md), XML (.xml), JSON (.json) o CSV, todos muestran una barra siempre blanca configurable entre estilo Microsoft Office o Google Drive / Docs, con 42+ fuentes de Office/Google más todas las fuentes de tu Mac y 20 herramientas nuevas en cada visor (reglas horizontal y vertical en Word, inmovilizar/combinar/filtros/gráficos en Excel, formas/diseños/transiciones/láser en PowerPoint, OCR/firma/comprimir/cifrar en PDF, y validación de sintaxis e indentado en XML y JSON).",
+            bodyEN: "Pressing Space on PDF, Images, Word (.docx), Excel (.xlsx/.xls), PowerPoint (.pptx), Markdown (.md), XML (.xml), JSON (.json), or CSV displays a crisp always-white ribbon switchable between Microsoft Office and Google Drive / Docs styles, with 42+ Office/Google fonts plus every font installed on your Mac and 20 new tools in each preview (Word horizontal & vertical rulers, Freeze Panes/merges/charts/filters in Excel, layouts/shapes/transitions/laser pointer in PowerPoint, OCR/signature/compress/encrypt in PDF, and syntax + indentation validation in XML & JSON)."
         ),
         HelpTopicCard(
             id: "cfg-tap-chassis-and-lid",
@@ -1384,10 +1395,10 @@ extension HelpGuideView {
         HelpTopicCard(
             id: "cfg-office",
             icon: "menubar.dock.rectangle",
-            titleES: "Menú superior «Office»: Edición en Vista Rápida y «Enviar a Drive»",
-            titleEN: "Top «Office» Menu: Quick Look Editing & «Send to Drive» Settings",
-            bodyES: "Desde el menú superior Office controlás todo en un clic: activar o desactivar el modo edición en Vista Rápida, elegir si los documentos abren en Vista original o directo en Editor, habilitar o deshabilitar Word, Excel (.xlsx/.xls), PowerPoint y CSV por separado, configurar encabezados fijos y ajuste de texto en planillas, y ajustar «Enviar a Drive» (activar/desactivar, cuenta de Google por defecto, carpeta destino en Drive y abrir Sheets/Docs/Slides en pestaña interna o en Google Chrome externo).",
-            bodyEN: "Manage everything in one click from the top Office menu: toggle Quick Look editing on or off, choose Original View or Quick Editor as default, enable or disable Word, Excel (.xlsx/.xls), PowerPoint, and CSV individually, configure frozen headers and text wrapping, and set up «Send to Drive» (enable/disable, default Google account, target Drive folder, and opening Sheets/Docs/Slides inside MacFileExplorer or in external Google Chrome)."
+            titleES: "Menú superior «Office»: Ajustes de cinta, regla de Word y doble clic directo a Google Drive",
+            titleEN: "Top «Office» Menu: Ribbon Style, Word Rulers & Double-Click Direct to Google Drive",
+            bodyES: "Desde el menú superior Office → Ajustes de Office y Vista Rápida… podés elegir el estilo visual blanco del ribbon (Microsoft Office o Google Drive / Docs), activar las reglas horizontal y vertical de Word en cm o pulgadas, habilitar qué formatos abren en Editor y activar «Doble clic abre en Google Drive» (general y por tipo: Word, Excel, PowerPoint, PDF), mostrando automáticamente los íconos de Google Docs, Sheets, Slides y PDF de Drive en el explorador.",
+            bodyEN: "Under Office → Office & Quick Look Settings… choose your white ribbon visual style (Microsoft Office or Google Drive / Docs), toggle Word's horizontal & vertical rulers in cm or inches, configure editing per format, and enable «Double-click opens in Google Drive» (globally and per type: Word, Excel, PowerPoint, PDF)—automatically displaying Google Docs, Sheets, Slides, and Drive PDF file icons in the explorer."
         ),
         HelpTopicCard(
             id: "cfg-taskbar",

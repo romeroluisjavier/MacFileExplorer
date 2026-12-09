@@ -2,10 +2,27 @@
 
 > ☕ **MacFileExplorer es 100% gratis y sin anuncios.** Si te resulta útil y querés colaborar con una **propina opcional** para apoyar el desarrollo, podés invitar un café en [**ko-fi.com/luisjavierromero**](https://ko-fi.com/luisjavierromero) *(o escanear el código QR desde *Acerca de MacFileExplorer* o *Ayuda → Historial de releases* dentro de la app)*.
 
-## Versión 3.0.2 (Versión Actual)
+## Versión 3.0.3 (Versión Actual)
+
+- **Instalador (GitHub Releases):** [`MacFileExplorer-3.0.3.dmg`](https://github.com/romeroluisjavier/MacFileExplorer/releases/download/v3.0.3/MacFileExplorer-3.0.3.dmg) *(copia local: [`./MacFileExplorer-3.0.3.dmg`](./MacFileExplorer-3.0.3.dmg))*
+- **Tamaño:** ~41 MB
+- **Arquitectura:** Binario Universal (`arm64` Apple Silicon + `x86_64` Intel)
+- **Requisitos del sistema:** macOS 14.0 (Sonoma) o posterior
+
+### Novedades principales en la v3.0.3:
+1. **Barra siempre blanca estilo Microsoft Office o Google Drive / Docs y 80 herramientas nuevas**:
+   - Selector instantáneo `Office ↔ Drive` en la cinta y en Ajustes de Office, más 20 herramientas nuevas reales en cada visor: Word (copiar formato, encabezados/pies, marca de agua, columnas, esquema, modo foco), Excel/CSV (inmovilizar paneles, combinar celdas, bordes, formato condicional, autofiltro, pestañas de hojas, gráficos rápidos, dividir texto, relleno en serie, notas y enlaces), PowerPoint (diseños, formas, degradados, transiciones, puntero láser y cronómetro, tablas, folletos PDF) y PDF (reordenar/recortar/unir/dividir/comprimir/cifrar páginas, firma manuscrita, OCR, marcas de agua, Bates, auto-scroll y exportación a PNG).
+2. **Reglas horizontal y vertical en Word + 42 fuentes de Office, Google y Mac**:
+   - Arrastrá márgenes izquierdo, derecho, superior e inferior, sangrías y tabulaciones en `cm` o `in`, con compatibilidad ampliada de fuentes (`Aptos`, `Calibri`, `Cambria`, `Roboto`, `Inter` y todas las fuentes instaladas en tu Mac).
+3. **Doble clic directo a Google Drive e íconos de Docs / Sheets / Slides + edición XML/JSON + fidelidad `.xls`/`.pptx`**:
+   - Configurá qué tipos de archivo abren directo en Google Drive al hacer doble clic (mostrando sus íconos de Google Docs, Sheets, Slides o PDF de Drive), editá `.xml` y `.json` con validación de sintaxis e indentado, y disfrutá de fidelidad completa en `.xls` BIFF8 y `.pptx` exportados desde Google Slides.
+
+---
+
+## Versión 3.0.2
 
 - **Instalador (GitHub Releases):** [`MacFileExplorer-3.0.2.dmg`](https://github.com/romeroluisjavier/MacFileExplorer/releases/download/v3.0.2/MacFileExplorer-3.0.2.dmg) *(copia local: [`./MacFileExplorer-3.0.2.dmg`](./MacFileExplorer-3.0.2.dmg))*
-- **Tamaño:** ~35 MB
+- **Tamaño:** ~41 MB
 - **Arquitectura:** Binario Universal (`arm64` Apple Silicon + `x86_64` Intel)
 - **Requisitos del sistema:** macOS 14.0 (Sonoma) o posterior
 

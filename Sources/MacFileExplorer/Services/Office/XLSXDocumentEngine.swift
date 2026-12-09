@@ -137,10 +137,17 @@ public struct XLSXSheetModel: Identifiable, Sendable, Equatable {
 public struct XLSXWorkbookModel: Sendable, Equatable {
     public var sourceURL: URL
     public var sheets: [XLSXSheetModel]
+    /// Marca cambios estructurales en pestañas (agregar, renombrar, duplicar, reordenar o eliminar hojas).
+    public var hasStructuralSheetChanges: Bool
 
-    public init(sourceURL: URL, sheets: [XLSXSheetModel]) {
+    public init(
+        sourceURL: URL,
+        sheets: [XLSXSheetModel],
+        hasStructuralSheetChanges: Bool = false
+    ) {
         self.sourceURL = sourceURL
         self.sheets = sheets
+        self.hasStructuralSheetChanges = hasStructuralSheetChanges
     }
 }
 
@@ -168,9 +175,12 @@ public enum XLSXDocumentEngine {
             guard FileManager.default.fileExists(atPath: sheetURL.path(percentEncoded: false)) else { continue }
             let table = parseWorksheet(
                 at: sheetURL,
+                archivePath: spec.archivePath,
+                rootDir: tempDir,
                 sheetName: spec.name,
                 sharedStrings: sharedStrings,
                 cellStyleMap: cellStyleMap,
+                themeColors: themeColors,
                 use1904DateSystem: use1904DateSystem
             )
             sheets.append(XLSXSheetModel(
@@ -196,25 +206,197 @@ public enum XLSXDocumentEngine {
     /// Guarda los cambios de las hojas editadas dentro del paquete `.xlsx` preservando el resto del libro
     /// y anexando únicamente estilos modificados/nuevos en `xl/styles.xml` sin sobrescribir los originales.
     public static func save(workbook: XLSXWorkbookModel, to destinationURL: URL) throws {
-        let tempDir = FileManager.default.temporaryDirectory
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory
             .appendingPathComponent("mfe_xlsx_write_\(UUID().uuidString)", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: tempDir) }
+        defer { try? fm.removeItem(at: tempDir) }
 
         try OOXMLArchiveUtility.unzip(archiveURL: workbook.sourceURL, to: tempDir)
 
         let styleRegistry = XLSXStyleRegistry.load(from: tempDir)
 
-        for sheet in workbook.sheets where sheet.isModified {
-            let sheetURL = tempDir.appendingPathComponent(sheet.archivePath)
-            if FileManager.default.fileExists(atPath: sheetURL.path(percentEncoded: false)) {
-                let trimmedTable = sheet.table.trimmedForExport()
-                try rewriteWorksheetXML(at: sheetURL, with: trimmedTable, styleRegistry: styleRegistry)
+        // Resolver rutas definitivas para hojas nuevas/duplicadas que aún no existen en el archivo
+        var resolvedSheets = workbook.sheets
+        var existingPaths = Set<String>()
+        if let wsDir = try? fm.contentsOfDirectory(atPath: tempDir.appendingPathComponent("xl/worksheets").path(percentEncoded: false)) {
+            for file in wsDir where file.hasSuffix(".xml") {
+                existingPaths.insert("xl/worksheets/\(file)")
             }
+        }
+        var needsStructuralUpdate = workbook.hasStructuralSheetChanges
+        var nextSheetNum = 1
+        func allocateNewArchivePath() -> String {
+            while existingPaths.contains("xl/worksheets/sheet\(nextSheetNum).xml") {
+                nextSheetNum += 1
+            }
+            let path = "xl/worksheets/sheet\(nextSheetNum).xml"
+            existingPaths.insert(path)
+            nextSheetNum += 1
+            return path
+        }
+
+        var usedPathsInWorkbook = Set<String>()
+        for idx in resolvedSheets.indices {
+            var path = resolvedSheets[idx].archivePath
+            let sheetURL = tempDir.appendingPathComponent(path)
+            let existsOnDisk = fm.fileExists(atPath: sheetURL.path(percentEncoded: false))
+            if path.isEmpty || !existsOnDisk || usedPathsInWorkbook.contains(path) {
+                path = allocateNewArchivePath()
+                resolvedSheets[idx].archivePath = path
+                resolvedSheets[idx].isModified = true
+                needsStructuralUpdate = true
+            }
+            usedPathsInWorkbook.insert(path)
+        }
+
+        for sheet in resolvedSheets {
+            let sheetURL = tempDir.appendingPathComponent(sheet.archivePath)
+            let existsOnDisk = fm.fileExists(atPath: sheetURL.path(percentEncoded: false))
+            if existsOnDisk {
+                if sheet.isModified {
+                    let trimmedTable = sheet.table.trimmedForExport()
+                    try rewriteWorksheetXML(
+                        at: sheetURL,
+                        archivePath: sheet.archivePath,
+                        rootDir: tempDir,
+                        with: trimmedTable,
+                        styleRegistry: styleRegistry
+                    )
+                }
+            } else {
+                let trimmedTable = sheet.table.trimmedForExport()
+                let xml = buildFreshWorksheetXML(
+                    with: trimmedTable,
+                    archivePath: sheet.archivePath,
+                    rootDir: tempDir,
+                    styleRegistry: styleRegistry
+                )
+                try fm.createDirectory(at: sheetURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try Data(xml.utf8).write(to: sheetURL, options: .atomic)
+            }
+        }
+
+        if needsStructuralUpdate {
+            try updateWorkbookStructureXML(sheets: resolvedSheets, in: tempDir)
         }
 
         try styleRegistry.writeIfNeeded(to: tempDir)
 
         try OOXMLArchiveUtility.zip(directory: tempDir, to: destinationURL)
+    }
+
+    /// Actualiza `xl/workbook.xml`, `xl/_rels/workbook.xml.rels` y `[Content_Types].xml` cuando se agregan, duplican,
+    /// renombran, reordenan o eliminan pestañas de hojas, preservando el resto de relaciones del libro (`styles`, `theme`, `sharedStrings`, etc.).
+    private static func updateWorkbookStructureXML(sheets: [XLSXSheetModel], in rootDir: URL) throws {
+        let workbookURL = rootDir.appendingPathComponent("xl/workbook.xml")
+        let relsURL = rootDir.appendingPathComponent("xl/_rels/workbook.xml.rels")
+        let contentTypesURL = rootDir.appendingPathComponent("[Content_Types].xml")
+
+        // 1. Actualizar xl/_rels/workbook.xml.rels preservando relaciones no-worksheet
+        var nonWorksheetRels: [XMLElement] = []
+        var usedRelIDs = Set<String>()
+        if let relsDoc = try? XMLDocument(contentsOf: relsURL, options: [.nodePreserveAll]),
+           let relsRoot = relsDoc.rootElement() {
+            for rel in OOXMLArchiveUtility.childElements(of: relsRoot, localName: "Relationship") {
+                let typeAttr = OOXMLArchiveUtility.attributeValue(of: rel, localName: "Type") ?? ""
+                if !typeAttr.hasSuffix("/worksheet") {
+                    if let copy = rel.copy() as? XMLElement {
+                        nonWorksheetRels.append(copy)
+                        if let rid = OOXMLArchiveUtility.attributeValue(of: copy, localName: "Id") {
+                            usedRelIDs.insert(rid)
+                        }
+                    }
+                }
+            }
+        }
+
+        var nextRelCounter = 1
+        func allocateRelID() -> String {
+            while usedRelIDs.contains("rId\(nextRelCounter)") {
+                nextRelCounter += 1
+            }
+            let rid = "rId\(nextRelCounter)"
+            usedRelIDs.insert(rid)
+            nextRelCounter += 1
+            return rid
+        }
+
+        var sheetRelMappings: [(sheet: XLSXSheetModel, rId: String, target: String)] = []
+        for sheet in sheets {
+            let rid = allocateRelID()
+            let target = sheet.archivePath.hasPrefix("xl/")
+                ? String(sheet.archivePath.dropFirst(3))
+                : sheet.archivePath
+            sheetRelMappings.append((sheet, rid, target))
+        }
+
+        var relsXML = """
+        <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+        <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+        """
+        for item in sheetRelMappings {
+            relsXML += "\n  <Relationship Id=\"\(item.rId)\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"\(OOXMLArchiveUtility.xmlEscape(item.target))\"/>"
+        }
+        for existing in nonWorksheetRels {
+            relsXML += "\n  \(existing.xmlString)"
+        }
+        relsXML += "\n</Relationships>\n"
+        try FileManager.default.createDirectory(at: relsURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(relsXML.utf8).write(to: relsURL, options: .atomic)
+
+        // 2. Actualizar `<sheets>` en xl/workbook.xml preservando atributos y otros nodos (ej. workbookPr, definedNames)
+        let invalidChars = CharacterSet(charactersIn: ":\\/?*[]")
+        var newSheetsInner = "<sheets>"
+        for (idx, item) in sheetRelMappings.enumerated() {
+            let cleaned = item.sheet.name
+                .components(separatedBy: invalidChars)
+                .joined(separator: " ")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let safeName = OOXMLArchiveUtility.xmlEscape(String((cleaned.isEmpty ? "Sheet\(idx + 1)" : cleaned).prefix(31)))
+            newSheetsInner += "<sheet name=\"\(safeName)\" sheetId=\"\(idx + 1)\" r:id=\"\(item.rId)\"/>"
+        }
+        newSheetsInner += "</sheets>"
+
+        if let wbDoc = try? XMLDocument(contentsOf: workbookURL, options: [.nodePreserveAll]),
+           let wbRoot = wbDoc.rootElement(),
+           let parsedSheets = try? XMLDocument(
+            xmlString: "<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">\(newSheetsInner)</workbook>",
+            options: []
+           ),
+           let newSheetsEl = parsedSheets.rootElement().flatMap({ OOXMLArchiveUtility.firstChild(of: $0, localName: "sheets") })?.copy() as? XMLElement {
+            if let oldSheetsEl = OOXMLArchiveUtility.firstChild(of: wbRoot, localName: "sheets"),
+               let oldIdx = wbRoot.children?.firstIndex(of: oldSheetsEl) {
+                wbRoot.replaceChild(at: oldIdx, with: newSheetsEl)
+            } else {
+                wbRoot.addChild(newSheetsEl)
+            }
+            try wbDoc.xmlData(options: [.nodePreserveAll]).write(to: workbookURL, options: .atomic)
+        }
+
+        // 3. Asegurar `<Override>` para cada hoja en [Content_Types].xml
+        if let ctDoc = try? XMLDocument(contentsOf: contentTypesURL, options: [.nodePreserveAll]),
+           let ctRoot = ctDoc.rootElement() {
+            let existingOverrides = Set(
+                OOXMLArchiveUtility.childElements(of: ctRoot, localName: "Override")
+                    .compactMap { OOXMLArchiveUtility.attributeValue(of: $0, localName: "PartName") }
+            )
+            var changedCT = false
+            for sheet in sheets {
+                let partName = sheet.archivePath.hasPrefix("/") ? sheet.archivePath : "/\(sheet.archivePath)"
+                if !existingOverrides.contains(partName),
+                   let parsed = try? XMLDocument(
+                    xmlString: "<Override PartName=\"\(OOXMLArchiveUtility.xmlEscape(partName))\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>",
+                    options: []
+                   ),
+                   let el = parsed.rootElement()?.copy() as? XMLElement {
+                    ctRoot.addChild(el)
+                    changedCT = true
+                }
+            }
+            if changedCT {
+                try ctDoc.xmlData(options: [.nodePreserveAll]).write(to: contentTypesURL, options: .atomic)
+            }
+        }
     }
 
     /// Genera desde cero un libro `.xlsx` OOXML completo con `xl/styles.xml` (útil para exportar/convertir libros `.xls` a `.xlsx`).
@@ -291,50 +473,121 @@ public enum XLSXDocumentEngine {
 
         // xl/worksheets/sheetN.xml
         for (idx, sheet) in sheets.enumerated() {
+            let relPath = "xl/worksheets/sheet\(idx + 1).xml"
             let table = sheet.table.trimmedForExport()
-            let lastCol = SpreadsheetTableData.excelColumnName(for: max(0, table.columnCount - 1))
-            let lastRow = max(1, table.rows.count)
-            var sheetDataXML = ""
-            for (rIdx, row) in table.rows.enumerated() {
-                let excelRow = rIdx + 1
-                var cellsXML = ""
-                for (cIdx, val) in row.enumerated() {
-                    let coord = SpreadsheetCellCoord(row: rIdx, col: cIdx)
-                    let formula = table.formulas[coord]
-                    let cellStyle = table.styles[coord]
-                    let styleIdx = cellStyle.flatMap { styleRegistry.styleIndex(for: $0, existingIndex: nil) }
-                    if val.isEmpty && formula == nil && styleIdx == nil { continue }
-                    let ref = "\(SpreadsheetTableData.excelColumnName(for: cIdx))\(excelRow)"
-                    let styleFragment = styleIdx.map { " s=\"\($0)\"" } ?? ""
-                    cellsXML += serializeCellXML(
-                        ref: ref,
-                        value: val,
-                        formula: formula,
-                        style: cellStyle,
-                        styleFragment: styleFragment,
-                        originalRawValue: table.originalRawValues[coord],
-                        use1904DateSystem: table.use1904DateSystem
-                    )
-                }
-                if !cellsXML.isEmpty {
-                    sheetDataXML += "    <row r=\"\(excelRow)\">\(cellsXML)</row>\n"
-                }
-            }
-
-            try writeXML("""
-            <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-            <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-              <dimension ref="A1:\(lastCol)\(lastRow)"/>
-              <sheetData>
-            \(sheetDataXML)  </sheetData>
-            </worksheet>
-            """, relativePath: "xl/worksheets/sheet\(idx + 1).xml")
+            let sheetXML = buildFreshWorksheetXML(
+                with: table,
+                archivePath: relPath,
+                rootDir: tempDir,
+                styleRegistry: styleRegistry
+            )
+            try writeXML(sheetXML, relativePath: relPath)
         }
 
         // xl/styles.xml (persistiendo todos los estilos registrados)
         try styleRegistry.write(to: tempDir)
 
         try OOXMLArchiveUtility.zip(directory: tempDir, to: destinationURL)
+    }
+
+    private static func buildFreshWorksheetXML(
+        with table: SpreadsheetTableData,
+        archivePath: String,
+        rootDir: URL,
+        styleRegistry: XLSXStyleRegistry
+    ) -> String {
+        let lastCol = SpreadsheetTableData.excelColumnName(for: max(0, table.columnCount - 1))
+        let lastRow = max(1, table.rows.count)
+
+        var sheetPrXML = ""
+        if let tabHex = normalizeHexRGB(table.tabColorHex) {
+            sheetPrXML = "  <sheetPr><tabColor rgb=\"FF\(tabHex)\"/></sheetPr>\n"
+        }
+
+        var sheetViewsXML = ""
+        if table.frozenRows > 0 || table.frozenColumns > 0 {
+            let xAttr = table.frozenColumns > 0 ? " xSplit=\"\(table.frozenColumns)\"" : ""
+            let yAttr = table.frozenRows > 0 ? " ySplit=\"\(table.frozenRows)\"" : ""
+            let topLeft = "\(SpreadsheetTableData.excelColumnName(for: table.frozenColumns))\(table.frozenRows + 1)"
+            let activePane: String
+            if table.frozenRows > 0 && table.frozenColumns > 0 {
+                activePane = "bottomRight"
+            } else if table.frozenRows > 0 {
+                activePane = "bottomLeft"
+            } else {
+                activePane = "topRight"
+            }
+            sheetViewsXML = """
+              <sheetViews>
+                <sheetView workbookViewId="0">
+                  <pane\(xAttr)\(yAttr) topLeftCell="\(topLeft)" activePane="\(activePane)" state="frozen"/>
+                </sheetView>
+              </sheetViews>\n
+            """
+        }
+
+        var sheetDataXML = ""
+        for (rIdx, row) in table.rows.enumerated() {
+            let excelRow = rIdx + 1
+            var cellsXML = ""
+            for (cIdx, val) in row.enumerated() {
+                let coord = SpreadsheetCellCoord(row: rIdx, col: cIdx)
+                let formula = table.formulas[coord]
+                let cellStyle = table.styles[coord]
+                let styleIdx = cellStyle.flatMap { styleRegistry.styleIndex(for: $0, existingIndex: nil) }
+                if val.isEmpty && formula == nil && styleIdx == nil { continue }
+                let ref = "\(SpreadsheetTableData.excelColumnName(for: cIdx))\(excelRow)"
+                let styleFragment = styleIdx.map { " s=\"\($0)\"" } ?? ""
+                cellsXML += serializeCellXML(
+                    ref: ref,
+                    value: val,
+                    formula: formula,
+                    style: cellStyle,
+                    styleFragment: styleFragment,
+                    originalRawValue: table.originalRawValues[coord],
+                    use1904DateSystem: table.use1904DateSystem
+                )
+            }
+            if !cellsXML.isEmpty {
+                sheetDataXML += "    <row r=\"\(excelRow)\">\(cellsXML)</row>\n"
+            }
+        }
+
+        let protectionXML = table.isProtected
+            ? "  <sheetProtection sheet=\"1\" objects=\"1\" scenarios=\"1\"/>\n"
+            : ""
+
+        var mergeXML = ""
+        if !table.mergedRanges.isEmpty {
+            let items = table.mergedRanges.map { "    <mergeCell ref=\"\($0.excelRef)\"/>" }.joined(separator: "\n")
+            mergeXML = "  <mergeCells count=\"\(table.mergedRanges.count)\">\n\(items)\n  </mergeCells>\n"
+        }
+
+        var hyperlinksXML = ""
+        let relLinks = writeWorksheetHyperlinkRels(
+            hyperlinks: table.hyperlinks,
+            archivePath: archivePath,
+            rootDir: rootDir
+        )
+        if !relLinks.isEmpty {
+            let items = relLinks.map { "    <hyperlink ref=\"\($0.ref)\" r:id=\"\($0.rId)\"/>" }.joined(separator: "\n")
+            hyperlinksXML = "  <hyperlinks>\n\(items)\n  </hyperlinks>\n"
+        }
+
+        writeWorksheetComments(
+            notes: table.notes,
+            archivePath: archivePath,
+            rootDir: rootDir
+        )
+
+        return """
+        <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+        <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+        \(sheetPrXML)  <dimension ref="A1:\(lastCol)\(lastRow)"/>
+        \(sheetViewsXML)  <sheetData>
+        \(sheetDataXML)  </sheetData>
+        \(protectionXML)\(mergeXML)\(hyperlinksXML)</worksheet>
+        """
     }
 
     // MARK: - Parseo de Relaciones, Cadenas Compartidas y Estilos
@@ -406,6 +659,7 @@ public enum XLSXDocumentEngine {
         var isBold = false
         var isItalic = false
         var isUnderline = false
+        var isStrikethrough = false
         var colorHex: String? = nil
         var fontFamily: String? = nil
         var fontSize: Double? = nil
@@ -646,6 +900,7 @@ public enum XLSXDocumentEngine {
                 info.isBold = isTruthyStyleTag(OOXMLArchiveUtility.firstChild(of: f, localName: "b"))
                 info.isItalic = isTruthyStyleTag(OOXMLArchiveUtility.firstChild(of: f, localName: "i"))
                 info.isUnderline = isTruthyStyleTag(OOXMLArchiveUtility.firstChild(of: f, localName: "u"))
+                info.isStrikethrough = isTruthyStyleTag(OOXMLArchiveUtility.firstChild(of: f, localName: "strike"))
                 info.colorHex = resolveOOXMLColor(
                     OOXMLArchiveUtility.firstChild(of: f, localName: "color"),
                     themeColors: themeColors,
@@ -690,20 +945,30 @@ public enum XLSXDocumentEngine {
             }
         }
 
-        // 5. Bordes (`<borders>`)
-        var bordersHasVisibleLine: [Bool] = []
+        // 5. Bordes (`<borders>`) — parsear estilos por lado + color preservando `hasBorders`
+        var parsedBorders: [SpreadsheetCellBorders?] = []
         if let bordersEl = OOXMLArchiveUtility.firstChild(of: root, localName: "borders") {
             for border in OOXMLArchiveUtility.childElements(of: bordersEl, localName: "border") {
-                var visible = false
-                for side in ["left", "right", "top", "bottom"] {
-                    if let sideEl = OOXMLArchiveUtility.firstChild(of: border, localName: side),
-                       let styleAttr = OOXMLArchiveUtility.attributeValue(of: sideEl, localName: "style"),
-                       !styleAttr.isEmpty, styleAttr.lowercased() != "none" {
-                        visible = true
-                        break
+                var spec = SpreadsheetCellBorders()
+                var resolvedColor: String? = nil
+                func sideStyle(_ name: String) -> SpreadsheetBorderStyle {
+                    guard let sideEl = OOXMLArchiveUtility.firstChild(of: border, localName: name) else { return .none }
+                    let st = SpreadsheetBorderStyle.fromOOXML(OOXMLArchiveUtility.attributeValue(of: sideEl, localName: "style"))
+                    if st != .none && resolvedColor == nil {
+                        resolvedColor = resolveOOXMLColor(
+                            OOXMLArchiveUtility.firstChild(of: sideEl, localName: "color"),
+                            themeColors: themeColors,
+                            indexedColors: indexedColors
+                        )
                     }
+                    return st
                 }
-                bordersHasVisibleLine.append(visible)
+                spec.left = sideStyle("left")
+                spec.right = sideStyle("right")
+                spec.top = sideStyle("top")
+                spec.bottom = sideStyle("bottom")
+                spec.colorHex = resolvedColor
+                parsedBorders.append(spec.isEmpty ? nil : spec)
             }
         }
 
@@ -724,6 +989,7 @@ public enum XLSXDocumentEngine {
                     style.isBold = f.isBold
                     style.isItalic = f.isItalic
                     style.isUnderline = f.isUnderline
+                    style.isStrikethrough = f.isStrikethrough
                     // Evitar marcar negro puro de fuente por defecto como color forzado salvo si es otro color
                     if let col = f.colorHex, !(fontId == 0 && col == "000000") {
                         style.textColorHex = col
@@ -740,8 +1006,9 @@ public enum XLSXDocumentEngine {
                 if fillId >= 0, fillId < fills.count {
                     style.fillColorHex = fills[fillId]
                 }
-                if borderId > 0, borderId < bordersHasVisibleLine.count {
-                    style.hasBorders = bordersHasVisibleLine[borderId]
+                if borderId > 0, borderId < parsedBorders.count, let b = parsedBorders[borderId] {
+                    style.borders = b
+                    style.hasBorders = true
                 }
 
                 var isWrapped = false
@@ -751,6 +1018,13 @@ public enum XLSXDocumentEngine {
                         case "center", "centercontinuous": style.alignment = .center
                         case "right": style.alignment = .trailing
                         default: style.alignment = .leading
+                        }
+                    }
+                    if let vert = OOXMLArchiveUtility.attributeValue(of: alignEl, localName: "vertical") {
+                        switch vert.lowercased() {
+                        case "top": style.verticalAlignment = .top
+                        case "bottom": style.verticalAlignment = .bottom
+                        default: style.verticalAlignment = .middle
                         }
                     }
                     if let wrapAttr = OOXMLArchiveUtility.attributeValue(of: alignEl, localName: "wrapText")?.lowercased(),
@@ -792,11 +1066,313 @@ public enum XLSXDocumentEngine {
         return parseCellStylesAndMetadata(from: doc, themeColors: themeColors).styles
     }
 
+    private static func parseWorksheetRels(archivePath: String, in rootDir: URL) -> [String: (type: String, target: String)] {
+        let sheetURL = rootDir.appendingPathComponent(archivePath)
+        let relsURL = sheetURL.deletingLastPathComponent()
+            .appendingPathComponent("_rels")
+            .appendingPathComponent("\(sheetURL.lastPathComponent).rels")
+        guard let doc = try? XMLDocument(contentsOf: relsURL, options: []),
+              let root = doc.rootElement() else {
+            return [:]
+        }
+        var map: [String: (type: String, target: String)] = [:]
+        for rel in OOXMLArchiveUtility.childElements(of: root, localName: "Relationship") {
+            if let id = OOXMLArchiveUtility.attributeValue(of: rel, localName: "Id"),
+               let target = OOXMLArchiveUtility.attributeValue(of: rel, localName: "Target") {
+                let type = OOXMLArchiveUtility.attributeValue(of: rel, localName: "Type") ?? ""
+                map[id] = (type, target)
+            }
+        }
+        return map
+    }
+
+    private static func parseWorksheetComments(
+        rels: [String: (type: String, target: String)],
+        archivePath: String,
+        in rootDir: URL
+    ) -> [SpreadsheetCellCoord: String] {
+        guard let commentsEntry = rels.values.first(where: { $0.type.hasSuffix("/comments") }) else {
+            return [:]
+        }
+        let sheetDir = rootDir.appendingPathComponent(archivePath).deletingLastPathComponent()
+        let commentsURL: URL
+        if commentsEntry.target.hasPrefix("/") {
+            commentsURL = rootDir.appendingPathComponent(String(commentsEntry.target.dropFirst()))
+        } else {
+            commentsURL = sheetDir.appendingPathComponent(commentsEntry.target).standardizedFileURL
+        }
+        guard let doc = try? XMLDocument(contentsOf: commentsURL, options: []),
+              let root = doc.rootElement(),
+              let commentList = OOXMLArchiveUtility.firstChild(of: root, localName: "commentList") else {
+            return [:]
+        }
+        var notes: [SpreadsheetCellCoord: String] = [:]
+        for cEl in OOXMLArchiveUtility.childElements(of: commentList, localName: "comment") {
+            guard let ref = OOXMLArchiveUtility.attributeValue(of: cEl, localName: "ref"),
+                  let coord = parseCellReference(ref),
+                  let textEl = OOXMLArchiveUtility.firstChild(of: cEl, localName: "text") else { continue }
+            var body = ""
+            if let t = OOXMLArchiveUtility.firstChild(of: textEl, localName: "t") {
+                body = t.stringValue ?? ""
+            } else {
+                let runs = OOXMLArchiveUtility.childElements(of: textEl, localName: "r")
+                body = runs.compactMap { OOXMLArchiveUtility.firstChild(of: $0, localName: "t")?.stringValue }.joined()
+            }
+            let trimmed = body.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                notes[coord] = trimmed
+            }
+        }
+        return notes
+    }
+
+    private static func writeWorksheetHyperlinkRels(
+        hyperlinks: [SpreadsheetCellCoord: String],
+        archivePath: String,
+        rootDir: URL
+    ) -> [(ref: String, rId: String)] {
+        let sortedLinks = hyperlinks
+            .filter { !$0.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            .sorted { a, b in
+                a.key.row != b.key.row ? a.key.row < b.key.row : a.key.col < b.key.col
+            }
+
+        let sheetURL = rootDir.appendingPathComponent(archivePath)
+        let relsURL = sheetURL.deletingLastPathComponent()
+            .appendingPathComponent("_rels")
+            .appendingPathComponent("\(sheetURL.lastPathComponent).rels")
+
+        // Preservar relaciones existentes no-hyperlink (ej. comments, drawings)
+        var nonLinkRels: [XMLElement] = []
+        var usedIds = Set<String>()
+        if let doc = try? XMLDocument(contentsOf: relsURL, options: [.nodePreserveAll]),
+           let root = doc.rootElement() {
+            for rel in OOXMLArchiveUtility.childElements(of: root, localName: "Relationship") {
+                let type = OOXMLArchiveUtility.attributeValue(of: rel, localName: "Type") ?? ""
+                if !type.hasSuffix("/hyperlink") {
+                    if let copy = rel.copy() as? XMLElement {
+                        nonLinkRels.append(copy)
+                        if let id = OOXMLArchiveUtility.attributeValue(of: copy, localName: "Id") {
+                            usedIds.insert(id)
+                        }
+                    }
+                }
+            }
+        }
+
+        guard !sortedLinks.isEmpty else {
+            if !nonLinkRels.isEmpty {
+                var xml = """
+                <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+                <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+                """
+                for rel in nonLinkRels { xml += "\n  \(rel.xmlString)" }
+                xml += "\n</Relationships>\n"
+                try? Data(xml.utf8).write(to: relsURL, options: .atomic)
+            }
+            return []
+        }
+
+        var nextId = 1
+        func allocId() -> String {
+            while usedIds.contains("rId\(nextId)") { nextId += 1 }
+            let rid = "rId\(nextId)"
+            usedIds.insert(rid)
+            nextId += 1
+            return rid
+        }
+
+        var result: [(ref: String, rId: String)] = []
+        var xml = """
+        <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+        <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+        """
+        for rel in nonLinkRels {
+            xml += "\n  \(rel.xmlString)"
+        }
+        for (coord, rawTarget) in sortedLinks {
+            let rid = allocId()
+            let ref = "\(SpreadsheetTableData.excelColumnName(for: coord.col))\(coord.row + 1)"
+            let escapedTarget = OOXMLArchiveUtility.xmlEscape(rawTarget.trimmingCharacters(in: .whitespacesAndNewlines))
+            xml += "\n  <Relationship Id=\"\(rid)\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink\" Target=\"\(escapedTarget)\" TargetMode=\"External\"/>"
+            result.append((ref: ref, rId: rid))
+        }
+        xml += "\n</Relationships>\n"
+        try? FileManager.default.createDirectory(at: relsURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? Data(xml.utf8).write(to: relsURL, options: .atomic)
+        return result
+    }
+
+    private static func writeWorksheetComments(
+        notes: [SpreadsheetCellCoord: String],
+        archivePath: String,
+        rootDir: URL
+    ) {
+        let fm = FileManager.default
+        let sortedNotes = notes
+            .mapValues { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.value.isEmpty }
+            .sorted { a, b in
+                a.key.row != b.key.row ? a.key.row < b.key.row : a.key.col < b.key.col
+            }
+
+        let sheetURL = rootDir.appendingPathComponent(archivePath)
+        let sheetDir = sheetURL.deletingLastPathComponent()
+        let relsURL = sheetDir
+            .appendingPathComponent("_rels")
+            .appendingPathComponent("\(sheetURL.lastPathComponent).rels")
+
+        var nonCommentRels: [XMLElement] = []
+        var usedIds = Set<String>()
+        var existingCommentTarget: String? = nil
+
+        if let doc = try? XMLDocument(contentsOf: relsURL, options: [.nodePreserveAll]),
+           let root = doc.rootElement() {
+            for rel in OOXMLArchiveUtility.childElements(of: root, localName: "Relationship") {
+                let type = OOXMLArchiveUtility.attributeValue(of: rel, localName: "Type") ?? ""
+                if type.hasSuffix("/comments") {
+                    if existingCommentTarget == nil {
+                        existingCommentTarget = OOXMLArchiveUtility.attributeValue(of: rel, localName: "Target")
+                    }
+                    continue
+                }
+                if let copy = rel.copy() as? XMLElement {
+                    nonCommentRels.append(copy)
+                    if let id = OOXMLArchiveUtility.attributeValue(of: copy, localName: "Id") {
+                        usedIds.insert(id)
+                    }
+                }
+            }
+        }
+
+        let commentsRelativeTarget: String
+        let commentsURL: URL
+        if let existingTarget = existingCommentTarget, !existingTarget.isEmpty {
+            commentsRelativeTarget = existingTarget
+            if existingTarget.hasPrefix("/") {
+                commentsURL = rootDir.appendingPathComponent(String(existingTarget.dropFirst()))
+            } else {
+                commentsURL = sheetDir.appendingPathComponent(existingTarget).standardizedFileURL
+            }
+        } else {
+            guard !sortedNotes.isEmpty else { return }
+            let stem = sheetURL.deletingPathExtension().lastPathComponent
+            let fileName: String
+            if stem.lowercased().hasPrefix("sheet") {
+                let suffix = String(stem.dropFirst(5))
+                fileName = suffix.isEmpty ? "comments_\(stem).xml" : "comments\(suffix).xml"
+            } else {
+                fileName = "comments_\(stem).xml"
+            }
+            let commentsArchivePath = "xl/\(fileName)"
+            commentsURL = rootDir.appendingPathComponent(commentsArchivePath)
+            commentsRelativeTarget = archivePath.hasPrefix("xl/worksheets/")
+                ? "../\(fileName)"
+                : "/\(commentsArchivePath)"
+        }
+
+        guard !sortedNotes.isEmpty else {
+            try? fm.removeItem(at: commentsURL)
+            if nonCommentRels.isEmpty {
+                try? fm.removeItem(at: relsURL)
+            } else {
+                var relsXML = """
+                <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+                <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+                """
+                for rel in nonCommentRels {
+                    relsXML += "\n  \(rel.xmlString)"
+                }
+                relsXML += "\n</Relationships>\n"
+                try? Data(relsXML.utf8).write(to: relsURL, options: .atomic)
+            }
+            return
+        }
+
+        // 1. Escribir xl/commentsN.xml
+        var commentsXML = """
+        <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+        <comments xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+          <authors>
+            <author>MacFileExplorer</author>
+          </authors>
+          <commentList>
+        """
+        for (coord, body) in sortedNotes {
+            let ref = "\(SpreadsheetTableData.excelColumnName(for: coord.col))\(coord.row + 1)"
+            let escaped = OOXMLArchiveUtility.xmlEscape(body)
+            commentsXML += "\n    <comment ref=\"\(ref)\" authorId=\"0\"><text><t xml:space=\"preserve\">\(escaped)</t></text></comment>"
+        }
+        commentsXML += "\n  </commentList>\n</comments>\n"
+
+        try? fm.createDirectory(at: commentsURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? Data(commentsXML.utf8).write(to: commentsURL, options: .atomic)
+
+        // 2. Registrar relación /comments en xl/worksheets/_rels/sheetN.xml.rels (preservando hyperlinks y demás)
+        var nextId = 1
+        while usedIds.contains("rId\(nextId)") { nextId += 1 }
+        let rid = "rId\(nextId)"
+
+        var relsXML = """
+        <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+        <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+        """
+        for rel in nonCommentRels {
+            relsXML += "\n  \(rel.xmlString)"
+        }
+        let escapedRelTarget = OOXMLArchiveUtility.xmlEscape(commentsRelativeTarget)
+        relsXML += "\n  <Relationship Id=\"\(rid)\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments\" Target=\"\(escapedRelTarget)\"/>"
+        relsXML += "\n</Relationships>\n"
+        try? fm.createDirectory(at: relsURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? Data(relsXML.utf8).write(to: relsURL, options: .atomic)
+
+        // 3. Registrar Content-Type override en [Content_Types].xml
+        let rootPath = rootDir.standardizedFileURL.path(percentEncoded: false)
+        let fullCommentsPath = commentsURL.standardizedFileURL.path(percentEncoded: false)
+        let partName: String
+        if fullCommentsPath.hasPrefix(rootPath) {
+            let rel = String(fullCommentsPath.dropFirst(rootPath.count))
+            partName = rel.hasPrefix("/") ? rel : "/\(rel)"
+        } else {
+            partName = "/xl/\(commentsURL.lastPathComponent)"
+        }
+        ensureContentTypeOverride(
+            partName: partName,
+            contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.comments+xml",
+            in: rootDir
+        )
+    }
+
+    private static func ensureContentTypeOverride(
+        partName: String,
+        contentType: String,
+        in rootDir: URL
+    ) {
+        let contentTypesURL = rootDir.appendingPathComponent("[Content_Types].xml")
+        guard let ctDoc = try? XMLDocument(contentsOf: contentTypesURL, options: [.nodePreserveAll]),
+              let ctRoot = ctDoc.rootElement() else {
+            return
+        }
+        let alreadyExists = OOXMLArchiveUtility.childElements(of: ctRoot, localName: "Override")
+            .contains { OOXMLArchiveUtility.attributeValue(of: $0, localName: "PartName") == partName }
+        guard !alreadyExists else { return }
+
+        let xml = "<Override PartName=\"\(OOXMLArchiveUtility.xmlEscape(partName))\" ContentType=\"\(OOXMLArchiveUtility.xmlEscape(contentType))\"/>"
+        if let parsed = try? XMLDocument(xmlString: xml, options: []),
+           let el = parsed.rootElement()?.copy() as? XMLElement {
+            ctRoot.addChild(el)
+            try? ctDoc.xmlData(options: [.nodePreserveAll]).write(to: contentTypesURL, options: .atomic)
+        }
+    }
+
     private static func parseWorksheet(
         at url: URL,
+        archivePath: String,
+        rootDir: URL,
         sheetName: String,
         sharedStrings: [String],
         cellStyleMap: [Int: SpreadsheetCellStyle],
+        themeColors: [String],
         use1904DateSystem: Bool
     ) -> SpreadsheetTableData {
         guard let doc = try? XMLDocument(contentsOf: url, options: []),
@@ -804,6 +1380,63 @@ public enum XLSXDocumentEngine {
               let sheetData = OOXMLArchiveUtility.firstChild(of: root, localName: "sheetData") else {
             return SpreadsheetTableData(sheetName: sheetName, rows: [[""]])
         }
+
+        // 0. Metadatos de hoja: tabColor, Freeze Panes, Protección, MergeCells, Hyperlinks y Comentarios
+        var tabColorHex: String? = nil
+        if let sheetPr = OOXMLArchiveUtility.firstChild(of: root, localName: "sheetPr"),
+           let tabColorEl = OOXMLArchiveUtility.firstChild(of: sheetPr, localName: "tabColor") {
+            tabColorHex = resolveOOXMLColor(tabColorEl, themeColors: themeColors, indexedColors: standardIndexedColors)
+        }
+
+        var frozenRows = 0
+        var frozenColumns = 0
+        if let sheetViews = OOXMLArchiveUtility.firstChild(of: root, localName: "sheetViews"),
+           let sheetView = OOXMLArchiveUtility.firstChild(of: sheetViews, localName: "sheetView"),
+           let pane = OOXMLArchiveUtility.firstChild(of: sheetView, localName: "pane") {
+            let stateAttr = (OOXMLArchiveUtility.attributeValue(of: pane, localName: "state") ?? "").lowercased()
+            if stateAttr == "frozen" || stateAttr == "frozensplit" {
+                if let yStr = OOXMLArchiveUtility.attributeValue(of: pane, localName: "ySplit"),
+                   let yVal = Double(yStr), yVal > 0 {
+                    frozenRows = max(0, Int(yVal.rounded()))
+                }
+                if let xStr = OOXMLArchiveUtility.attributeValue(of: pane, localName: "xSplit"),
+                   let xVal = Double(xStr), xVal > 0 {
+                    frozenColumns = max(0, Int(xVal.rounded()))
+                }
+            }
+        }
+
+        let isProtected: Bool = {
+            guard let protEl = OOXMLArchiveUtility.firstChild(of: root, localName: "sheetProtection") else { return false }
+            let sheetAttr = OOXMLArchiveUtility.attributeValue(of: protEl, localName: "sheet")
+            return sheetAttr == nil || sheetAttr == "1" || sheetAttr?.lowercased() == "true"
+        }()
+
+        var mergedRanges: [SpreadsheetCellRange] = []
+        if let mergesEl = OOXMLArchiveUtility.firstChild(of: root, localName: "mergeCells") {
+            for mEl in OOXMLArchiveUtility.childElements(of: mergesEl, localName: "mergeCell") {
+                if let ref = OOXMLArchiveUtility.attributeValue(of: mEl, localName: "ref"),
+                   let range = SpreadsheetCellRange(excelRef: ref) {
+                    mergedRanges.append(range)
+                }
+            }
+        }
+
+        let wsRels = parseWorksheetRels(archivePath: archivePath, in: rootDir)
+        var hyperlinks: [SpreadsheetCellCoord: String] = [:]
+        if let linksEl = OOXMLArchiveUtility.firstChild(of: root, localName: "hyperlinks") {
+            for hEl in OOXMLArchiveUtility.childElements(of: linksEl, localName: "hyperlink") {
+                guard let ref = OOXMLArchiveUtility.attributeValue(of: hEl, localName: "ref"),
+                      let coord = parseCellReference(ref.split(separator: ":").first.map(String.init) ?? ref) else { continue }
+                if let rid = OOXMLArchiveUtility.relationshipID(of: hEl),
+                   let target = wsRels[rid]?.target, !target.isEmpty {
+                    hyperlinks[coord] = target
+                } else if let loc = OOXMLArchiveUtility.attributeValue(of: hEl, localName: "location"), !loc.isEmpty {
+                    hyperlinks[coord] = loc
+                }
+            }
+        }
+        let notes = parseWorksheetComments(rels: wsRels, archivePath: archivePath, in: rootDir)
 
         // 1. Anchos de columna originales (`<cols><col min="..." max="..." width="..."/>`)
         var columnWidths: [Int: Double] = [:]
@@ -897,14 +1530,19 @@ public enum XLSXDocumentEngine {
                     isNumericCell = !valueText.isEmpty
                 }
 
-                // Formatear fechas seriales de Excel (ej. `46213` -> `2026-07-10`) preservando el serial original para round-trip
-                if isNumericCell,
-                   formulas[coord] == nil,
-                   styles[coord]?.numberFormat == .date,
-                   let serial = Double(valueText),
-                   let formattedDate = SpreadsheetNumberFormat.dateString(fromExcelSerial: serial, use1904DateSystem: use1904DateSystem) {
-                    originalRawValues[coord] = valueText
-                    valueText = formattedDate
+                // Formatear fechas/horas seriales de Excel preservando el serial original para round-trip
+                if isNumericCell, formulas[coord] == nil, let serial = Double(valueText) {
+                    if styles[coord]?.numberFormat == .date || styles[coord]?.numberFormat == .longDate {
+                        if let formattedDate = SpreadsheetNumberFormat.dateString(fromExcelSerial: serial, use1904DateSystem: use1904DateSystem) {
+                            originalRawValues[coord] = valueText
+                            valueText = formattedDate
+                        }
+                    } else if styles[coord]?.numberFormat == .time {
+                        if let formattedTime = SpreadsheetNumberFormat.timeString(fromExcelSerial: serial) {
+                            originalRawValues[coord] = valueText
+                            valueText = formattedTime
+                        }
+                    }
                 }
 
                 if valueText.isEmpty, let formula = formulas[coord] {
@@ -940,7 +1578,14 @@ public enum XLSXDocumentEngine {
             originalStyleIndices: originalStyleIndices,
             originalStylesSnapshot: originalStylesSnapshot,
             originalRawValues: originalRawValues,
-            use1904DateSystem: use1904DateSystem
+            use1904DateSystem: use1904DateSystem,
+            mergedRanges: mergedRanges,
+            frozenRows: frozenRows,
+            frozenColumns: frozenColumns,
+            hyperlinks: hyperlinks,
+            notes: notes,
+            isProtected: isProtected,
+            tabColorHex: tabColorHex
         )
     }
 
@@ -984,7 +1629,7 @@ public enum XLSXDocumentEngine {
             return "<c r=\"\(ref)\"\(styleFragment)/>"
         }
         // Round-trip de fechas seriales de Excel
-        if style?.numberFormat == .date {
+        if style?.numberFormat == .date || style?.numberFormat == .longDate {
             if let origRaw = originalRawValue,
                let origNum = Double(origRaw),
                SpreadsheetNumberFormat.dateString(fromExcelSerial: origNum, use1904DateSystem: use1904DateSystem) == value {
@@ -994,6 +1639,15 @@ public enum XLSXDocumentEngine {
                 let serialText = (serial.rounded() == serial) ? String(Int(serial.rounded())) : String(serial)
                 return "<c r=\"\(ref)\"\(styleFragment)><v>\(serialText)</v></c>"
             }
+        }
+        if style?.numberFormat == .time, let origRaw = originalRawValue,
+           let origNum = Double(origRaw),
+           SpreadsheetNumberFormat.timeString(fromExcelSerial: origNum) == value {
+            return "<c r=\"\(ref)\"\(styleFragment)><v>\(origRaw)</v></c>"
+        }
+        if style?.numberFormat == .text {
+            let escaped = OOXMLArchiveUtility.xmlEscape(value)
+            return "<c r=\"\(ref)\"\(styleFragment) t=\"inlineStr\"><is><t xml:space=\"preserve\">\(escaped)</t></is></c>"
         }
         if value == "TRUE" || value == "FALSE" {
             return "<c r=\"\(ref)\"\(styleFragment) t=\"b\"><v>\(value == "TRUE" ? "1" : "0")</v></c>"
@@ -1012,6 +1666,8 @@ public enum XLSXDocumentEngine {
 
     private static func rewriteWorksheetXML(
         at sheetURL: URL,
+        archivePath: String,
+        rootDir: URL,
         with table: SpreadsheetTableData,
         styleRegistry: XLSXStyleRegistry
     ) throws {
@@ -1104,7 +1760,7 @@ public enum XLSXDocumentEngine {
             root.addChild(newSheetDataEl)
         }
 
-        // Actualizar `<dimension ref="A1:..."/>` si existe (sin tocar `<cols>`, `<mergeCells>`, `<autoFilter>`, etc.)
+        // Actualizar `<dimension ref="A1:..."/>` si existe
         if let dimEl = OOXMLArchiveUtility.firstChild(of: root, localName: "dimension") {
             let lastCol = SpreadsheetTableData.excelColumnName(for: max(0, table.columnCount - 1))
             let lastRow = max(1, table.rows.count)
@@ -1114,8 +1770,138 @@ public enum XLSXDocumentEngine {
             }
         }
 
+        // Actualizar `<sheetPr><tabColor .../></sheetPr>` si el usuario asignó/cambió color de pestaña
+        if let tabHex = normalizeHexRGB(table.tabColorHex) {
+            let tabNode = (try? XMLDocument(xmlString: "<tabColor rgb=\"FF\(tabHex)\"/>", options: []))?.rootElement()?.copy() as? XMLElement
+            if let sheetPr = OOXMLArchiveUtility.firstChild(of: root, localName: "sheetPr") {
+                if let oldTab = OOXMLArchiveUtility.firstChild(of: sheetPr, localName: "tabColor"),
+                   let idx = sheetPr.children?.firstIndex(of: oldTab) {
+                    if let tabNode { sheetPr.replaceChild(at: idx, with: tabNode) }
+                } else if let tabNode {
+                    sheetPr.insertChild(tabNode, at: 0)
+                }
+            } else if let tabNode {
+                let pr = XMLElement(name: "sheetPr")
+                pr.addChild(tabNode)
+                root.insertChild(pr, at: 0)
+            }
+        } else if let sheetPr = OOXMLArchiveUtility.firstChild(of: root, localName: "sheetPr"),
+                  let oldTab = OOXMLArchiveUtility.firstChild(of: sheetPr, localName: "tabColor"),
+                  let idx = sheetPr.children?.firstIndex(of: oldTab) {
+            sheetPr.removeChild(at: idx)
+        }
+
+        // Actualizar Freeze Panes en `<sheetViews><sheetView><pane .../>`
+        updateWorksheetFreezePanes(in: root, frozenRows: table.frozenRows, frozenColumns: table.frozenColumns)
+
+        // Actualizar `<sheetProtection>`
+        if table.isProtected {
+            if OOXMLArchiveUtility.firstChild(of: root, localName: "sheetProtection") == nil,
+               let parsed = try? XMLDocument(xmlString: "<sheetProtection sheet=\"1\" objects=\"1\" scenarios=\"1\"/>", options: []),
+               let protEl = parsed.rootElement()?.copy() as? XMLElement {
+                insertWorksheetChild(protEl, into: root, afterLocalNames: ["sheetData", "sheetCalcPr"])
+            }
+        } else if let oldProt = OOXMLArchiveUtility.firstChild(of: root, localName: "sheetProtection"),
+                  let idx = root.children?.firstIndex(of: oldProt) {
+            root.removeChild(at: idx)
+        }
+
+        // Actualizar `<mergeCells>`
+        if let oldMerges = OOXMLArchiveUtility.firstChild(of: root, localName: "mergeCells"),
+           let idx = root.children?.firstIndex(of: oldMerges) {
+            root.removeChild(at: idx)
+        }
+        if !table.mergedRanges.isEmpty {
+            let items = table.mergedRanges.map { "<mergeCell ref=\"\($0.excelRef)\"/>" }.joined()
+            if let parsed = try? XMLDocument(xmlString: "<mergeCells count=\"\(table.mergedRanges.count)\">\(items)</mergeCells>", options: []),
+               let mergesEl = parsed.rootElement()?.copy() as? XMLElement {
+                insertWorksheetChild(mergesEl, into: root, afterLocalNames: ["autoFilter", "sortState", "sheetProtection", "sheetData"])
+            }
+        }
+
+        // Actualizar `<hyperlinks>` y `_rels/sheetN.xml.rels`
+        if let oldLinks = OOXMLArchiveUtility.firstChild(of: root, localName: "hyperlinks"),
+           let idx = root.children?.firstIndex(of: oldLinks) {
+            root.removeChild(at: idx)
+        }
+        let relLinks = writeWorksheetHyperlinkRels(hyperlinks: table.hyperlinks, archivePath: archivePath, rootDir: rootDir)
+        if !relLinks.isEmpty {
+            // Asegurar declaración xmlns:r en `<worksheet>`
+            let hasRNamespace = (root.namespaces ?? []).contains { $0.name == "r" }
+            if !hasRNamespace,
+               let rNS = XMLNode.namespace(withName: "r", stringValue: "http://schemas.openxmlformats.org/officeDocument/2006/relationships") as? XMLNode {
+                root.addNamespace(rNS)
+            }
+            let items = relLinks.map { "<hyperlink ref=\"\($0.ref)\" r:id=\"\($0.rId)\"/>" }.joined()
+            if let parsed = try? XMLDocument(
+                xmlString: "<hyperlinks xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">\(items)</hyperlinks>",
+                options: []
+            ),
+               let linksEl = parsed.rootElement()?.copy() as? XMLElement {
+                insertWorksheetChild(linksEl, into: root, afterLocalNames: ["dataValidations", "conditionalFormatting", "mergeCells", "autoFilter", "sheetProtection", "sheetData"])
+            }
+        }
+
+        // Actualizar comentarios/notas (`xl/commentsN.xml`, `.rels` y `[Content_Types].xml`)
+        writeWorksheetComments(notes: table.notes, archivePath: archivePath, rootDir: rootDir)
+
         let xmlData = doc.xmlData(options: [.nodePreserveAll])
         try xmlData.write(to: sheetURL, options: .atomic)
+    }
+
+    private static func insertWorksheetChild(_ child: XMLElement, into root: XMLElement, afterLocalNames: [String]) {
+        guard let children = root.children else {
+            root.addChild(child)
+            return
+        }
+        for name in afterLocalNames {
+            if let anchor = OOXMLArchiveUtility.firstChild(of: root, localName: name),
+               let idx = children.firstIndex(of: anchor) {
+                root.insertChild(child, at: idx + 1)
+                return
+            }
+        }
+        root.addChild(child)
+    }
+
+    private static func updateWorksheetFreezePanes(in root: XMLElement, frozenRows: Int, frozenColumns: Int) {
+        let hasFreeze = frozenRows > 0 || frozenColumns > 0
+        if !hasFreeze {
+            if let sheetViews = OOXMLArchiveUtility.firstChild(of: root, localName: "sheetViews"),
+               let sheetView = OOXMLArchiveUtility.firstChild(of: sheetViews, localName: "sheetView"),
+               let oldPane = OOXMLArchiveUtility.firstChild(of: sheetView, localName: "pane"),
+               let idx = sheetView.children?.firstIndex(of: oldPane) {
+                sheetView.removeChild(at: idx)
+            }
+            return
+        }
+
+        let xAttr = frozenColumns > 0 ? " xSplit=\"\(frozenColumns)\"" : ""
+        let yAttr = frozenRows > 0 ? " ySplit=\"\(frozenRows)\"" : ""
+        let topLeft = "\(SpreadsheetTableData.excelColumnName(for: frozenColumns))\(frozenRows + 1)"
+        let activePane = (frozenRows > 0 && frozenColumns > 0) ? "bottomRight" : (frozenRows > 0 ? "bottomLeft" : "topRight")
+        guard let paneEl = (try? XMLDocument(xmlString: "<pane\(xAttr)\(yAttr) topLeftCell=\"\(topLeft)\" activePane=\"\(activePane)\" state=\"frozen\"/>", options: []))?.rootElement()?.copy() as? XMLElement else {
+            return
+        }
+
+        if let sheetViews = OOXMLArchiveUtility.firstChild(of: root, localName: "sheetViews"),
+           let sheetView = OOXMLArchiveUtility.firstChild(of: sheetViews, localName: "sheetView") {
+            if let oldPane = OOXMLArchiveUtility.firstChild(of: sheetView, localName: "pane"),
+               let idx = sheetView.children?.firstIndex(of: oldPane) {
+                sheetView.replaceChild(at: idx, with: paneEl)
+            } else {
+                sheetView.insertChild(paneEl, at: 0)
+            }
+        } else {
+            let sv = XMLElement(name: "sheetView")
+            if let attr = XMLNode.attribute(withName: "workbookViewId", stringValue: "0") as? XMLNode {
+                sv.addAttribute(attr)
+            }
+            sv.addChild(paneEl)
+            let svs = XMLElement(name: "sheetViews")
+            svs.addChild(sv)
+            insertWorksheetChild(svs, into: root, afterLocalNames: ["dimension", "sheetPr"])
+        }
     }
 
     // MARK: - Registro y Persistencia No Destructiva de Estilos (`xl/styles.xml`)
@@ -1125,6 +1911,7 @@ public enum XLSXDocumentEngine {
             let isBold: Bool
             let isItalic: Bool
             let isUnderline: Bool
+            let isStrikethrough: Bool
             let colorHex: String?
             let fontFamily: String?
             let fontSizeTenths: Int?
@@ -1132,7 +1919,7 @@ public enum XLSXDocumentEngine {
 
         private struct XFKey: Hashable {
             let style: SpreadsheetCellStyle
-            let inheritedBorderId: Int
+            let resolvedBorderId: Int
             let inheritedNumFmtId: Int
         }
 
@@ -1140,10 +1927,12 @@ public enum XLSXDocumentEngine {
         private let root: XMLElement
         private let fontsEl: XMLElement
         private let fillsEl: XMLElement
+        private let bordersEl: XMLElement
         private let cellXfsEl: XMLElement
 
         private var fontCount: Int
         private var fillCount: Int
+        private var borderCount: Int
         private var xfCount: Int
 
         private let defaultFontFamily: String
@@ -1153,6 +1942,7 @@ public enum XLSXDocumentEngine {
         private let originalXFMetaByIndex: [Int: OriginalXFMetadata]
         private var fontIndexByKey: [FontKey: Int] = [:]
         private var fillIndexByHex: [String: Int] = [:]
+        private var borderIndexBySpec: [SpreadsheetCellBorders: Int] = [:]
         private var xfIndexByKey: [XFKey: Int] = [:]
         private var didMutate: Bool = false
         private let existedOnDisk: Bool
@@ -1162,6 +1952,7 @@ public enum XLSXDocumentEngine {
             root: XMLElement,
             fontsEl: XMLElement,
             fillsEl: XMLElement,
+            bordersEl: XMLElement,
             cellXfsEl: XMLElement,
             originalStylesByIndex: [Int: SpreadsheetCellStyle],
             originalXFMetaByIndex: [Int: OriginalXFMetadata],
@@ -1171,6 +1962,7 @@ public enum XLSXDocumentEngine {
             self.root = root
             self.fontsEl = fontsEl
             self.fillsEl = fillsEl
+            self.bordersEl = bordersEl
             self.cellXfsEl = cellXfsEl
             self.originalStylesByIndex = originalStylesByIndex
             self.originalXFMetaByIndex = originalXFMetaByIndex
@@ -1190,6 +1982,7 @@ public enum XLSXDocumentEngine {
             }
 
             self.fillCount = OOXMLArchiveUtility.childElements(of: fillsEl, localName: "fill").count
+            self.borderCount = OOXMLArchiveUtility.childElements(of: bordersEl, localName: "border").count
             self.xfCount = OOXMLArchiveUtility.childElements(of: cellXfsEl, localName: "xf").count
         }
 
@@ -1249,7 +2042,7 @@ public enum XLSXDocumentEngine {
 
             let fontsEl = ensureChild(in: root, name: "fonts", defaultXML: "<fonts count=\"1\"><font><sz val=\"11\"/><name val=\"Calibri\"/></font></fonts>")
             let fillsEl = ensureChild(in: root, name: "fills", defaultXML: "<fills count=\"2\"><fill><patternFill patternType=\"none\"/></fill><fill><patternFill patternType=\"gray125\"/></fill></fills>")
-            _ = ensureChild(in: root, name: "borders", defaultXML: "<borders count=\"1\"><border><left/><right/><top/><bottom/><diagonal/></border></borders>")
+            let bordersEl = ensureChild(in: root, name: "borders", defaultXML: "<borders count=\"1\"><border><left/><right/><top/><bottom/><diagonal/></border></borders>")
             _ = ensureChild(in: root, name: "cellStyleXfs", defaultXML: "<cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs>")
             let cellXfsEl = ensureChild(in: root, name: "cellXfs", defaultXML: "<cellXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/></cellXfs>")
 
@@ -1258,6 +2051,7 @@ public enum XLSXDocumentEngine {
                 root: root,
                 fontsEl: fontsEl,
                 fillsEl: fillsEl,
+                bordersEl: bordersEl,
                 cellXfsEl: cellXfsEl,
                 originalStylesByIndex: parsed.styles,
                 originalXFMetaByIndex: parsed.xfMeta,
@@ -1291,6 +2085,9 @@ public enum XLSXDocumentEngine {
             if style.numberFormat == .general {
                 style.numberFormat = nil
             }
+            if style.borders?.isEmpty == true {
+                style.borders = nil
+            }
             guard !style.isDefault else { return nil }
 
             // Si la celda conservó exactamente su estilo original, reutilizamos su índice XF sin duplicar nodos
@@ -1298,13 +2095,27 @@ public enum XLSXDocumentEngine {
                 return existingIndex
             }
 
-            // Heredar `borderId` y `numFmtId` del XF original si el usuario modificó otra propiedad (ej. negrita/color)
+            // Heredar `borderId` y `numFmtId` del XF original si el usuario modificó otra propiedad
             let origMeta = existingIndex.flatMap { originalXFMetaByIndex[$0] }
-            let inheritedBorderId = origMeta?.borderId ?? 0
+            let origStyle = existingIndex.flatMap { originalStylesByIndex[$0] }
+
+            let resolvedBorderId: Int = {
+                if let explicitBorders = style.borders, !explicitBorders.isEmpty {
+                    if let origBorders = origStyle?.borders, origBorders == explicitBorders,
+                       let origBId = origMeta?.borderId, origBId > 0 {
+                        return origBId
+                    }
+                    return resolveBorderId(for: explicitBorders)
+                }
+                if style.hasBorders, let origBId = origMeta?.borderId, origBId > 0 {
+                    return origBId
+                }
+                return 0
+            }()
+
             let resolvedNumFmtId: Int = {
                 if let explicitFmt = style.numberFormat {
-                    if let origStyle = existingIndex.flatMap({ originalStylesByIndex[$0] }),
-                       origStyle.numberFormat == explicitFmt,
+                    if origStyle?.numberFormat == explicitFmt,
                        let origNumFmt = origMeta?.numFmtId, origNumFmt != 0 {
                         return origNumFmt
                     }
@@ -1313,20 +2124,20 @@ public enum XLSXDocumentEngine {
                 return 0
             }()
 
-            let key = XFKey(style: style, inheritedBorderId: inheritedBorderId, inheritedNumFmtId: resolvedNumFmtId)
+            let key = XFKey(style: style, resolvedBorderId: resolvedBorderId, inheritedNumFmtId: resolvedNumFmtId)
             if let cached = xfIndexByKey[key] {
                 return cached
             }
 
             let fontId = resolveFontId(for: style)
             let fillId = resolveFillId(for: style)
-            let hasAlignment = (style.alignment != .leading) || style.wrapText
+            let hasAlignment = (style.alignment != .leading) || (style.verticalAlignment != .middle) || style.wrapText
 
-            var attrs = "numFmtId=\"\(resolvedNumFmtId)\" fontId=\"\(fontId)\" fillId=\"\(fillId)\" borderId=\"\(inheritedBorderId)\" xfId=\"0\""
+            var attrs = "numFmtId=\"\(resolvedNumFmtId)\" fontId=\"\(fontId)\" fillId=\"\(fillId)\" borderId=\"\(resolvedBorderId)\" xfId=\"0\""
             if resolvedNumFmtId != 0 { attrs += " applyNumberFormat=\"1\"" }
             if fontId != 0 { attrs += " applyFont=\"1\"" }
             if fillId != 0 { attrs += " applyFill=\"1\"" }
-            if inheritedBorderId != 0 { attrs += " applyBorder=\"1\"" }
+            if resolvedBorderId != 0 { attrs += " applyBorder=\"1\"" }
             if hasAlignment { attrs += " applyAlignment=\"1\"" }
 
             let xfXML: String
@@ -1335,6 +2146,10 @@ public enum XLSXDocumentEngine {
                 if style.alignment != .leading {
                     let horiz = (style.alignment == .center) ? "center" : "right"
                     alignAttrs += " horizontal=\"\(horiz)\""
+                }
+                if style.verticalAlignment != .middle {
+                    let vert = (style.verticalAlignment == .top) ? "top" : "bottom"
+                    alignAttrs += " vertical=\"\(vert)\""
                 }
                 if style.wrapText {
                     alignAttrs += " wrapText=\"1\""
@@ -1361,6 +2176,7 @@ public enum XLSXDocumentEngine {
             let needsCustomFont = style.isBold
                 || style.isItalic
                 || style.isUnderline
+                || style.isStrikethrough
                 || style.textColorHex != nil
                 || style.fontFamily != nil
                 || style.fontSize != nil
@@ -1370,6 +2186,7 @@ public enum XLSXDocumentEngine {
                 isBold: style.isBold,
                 isItalic: style.isItalic,
                 isUnderline: style.isUnderline,
+                isStrikethrough: style.isStrikethrough,
                 colorHex: style.textColorHex,
                 fontFamily: style.fontFamily,
                 fontSizeTenths: style.fontSize.map { Int(($0 * 10).rounded()) }
@@ -1382,12 +2199,14 @@ public enum XLSXDocumentEngine {
             if style.isBold { inner += "<b/>" }
             if style.isItalic { inner += "<i/>" }
             if style.isUnderline { inner += "<u/>" }
+            if style.isStrikethrough { inner += "<strike/>" }
             let sz = style.fontSize ?? defaultFontSize
             let szStr = (sz.rounded() == sz) ? String(Int(sz)) : String(format: "%.1f", sz)
             inner += "<sz val=\"\(szStr)\"/>"
             if let hex = style.textColorHex {
                 inner += "<color rgb=\"FF\(hex)\"/>"
             }
+            // Preservar nombre exacto de familia en XML (nunca sustituir por fallback de pantalla)
             let fam = OOXMLArchiveUtility.xmlEscape(style.fontFamily ?? defaultFontFamily)
             inner += "<name val=\"\(fam)\"/>"
 
@@ -1419,6 +2238,31 @@ public enum XLSXDocumentEngine {
                 fillCount += 1
                 setCountAttribute(on: fillsEl, count: fillCount)
                 fillIndexByHex[hex] = newId
+                didMutate = true
+                return newId
+            }
+            return 0
+        }
+
+        private func resolveBorderId(for rawBorders: SpreadsheetCellBorders) -> Int {
+            var spec = rawBorders
+            spec.colorHex = XLSXDocumentEngine.normalizeHexRGB(spec.colorHex) ?? "1F2937"
+            if let existing = borderIndexBySpec[spec] {
+                return existing
+            }
+            let hex = spec.colorHex ?? "1F2937"
+            func sideTag(_ name: String, _ st: SpreadsheetBorderStyle) -> String {
+                guard let val = st.ooxmlValue else { return "<\(name)/>" }
+                return "<\(name) style=\"\(val)\"><color rgb=\"FF\(hex)\"/></\(name)>"
+            }
+            let borderXML = "<border>\(sideTag("left", spec.left))\(sideTag("right", spec.right))\(sideTag("top", spec.top))\(sideTag("bottom", spec.bottom))<diagonal/></border>"
+            if let parsed = try? XMLDocument(xmlString: borderXML, options: []),
+               let borderEl = parsed.rootElement()?.copy() as? XMLElement {
+                let newId = borderCount
+                bordersEl.addChild(borderEl)
+                borderCount += 1
+                setCountAttribute(on: bordersEl, count: borderCount)
+                borderIndexBySpec[spec] = newId
                 didMutate = true
                 return newId
             }

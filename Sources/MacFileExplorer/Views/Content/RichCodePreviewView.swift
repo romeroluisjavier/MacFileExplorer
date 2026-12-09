@@ -9,9 +9,10 @@ import UniformTypeIdentifiers
 public enum RichCodePreviewSupport {
     public static let markdownExtensions: Set<String> = ["md", "markdown"]
     public static let jsonExtensions: Set<String> = ["json"]
+    public static let xmlExtensions: Set<String> = ["xml"]
     public static let codeExtensions: Set<String> = [
         "swift", "py", "js", "ts", "tsx", "jsx", "html", "htm", "css", "scss",
-        "xml", "yaml", "yml", "sh", "zsh", "bash", "sql", "go", "rs", "java",
+        "yaml", "yml", "sh", "zsh", "bash", "sql", "go", "rs", "java",
         "kt", "c", "cpp", "cc", "h", "hpp", "rb", "php", "toml", "ini", "plist"
     ]
 
@@ -19,6 +20,7 @@ public enum RichCodePreviewSupport {
         let ext = url.pathExtension.lowercased()
         return markdownExtensions.contains(ext)
             || jsonExtensions.contains(ext)
+            || xmlExtensions.contains(ext)
             || codeExtensions.contains(ext)
     }
 }
@@ -70,6 +72,13 @@ public struct RichCodePreviewView: View {
                 .id(fileURL)
             } else if RichCodePreviewSupport.jsonExtensions.contains(ext) {
                 JSONRichPreviewView(
+                    fileURL: fileURL,
+                    initialText: loadedText,
+                    wasTruncated: wasTruncated
+                )
+                .id(fileURL)
+            } else if RichCodePreviewSupport.xmlExtensions.contains(ext) {
+                XMLRichPreviewView(
                     fileURL: fileURL,
                     initialText: loadedText,
                     wasTruncated: wasTruncated
@@ -3311,6 +3320,15 @@ private enum JSONIndentStyle: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
+    var structuredStyle: StructuredIndentStyle {
+        switch self {
+        case .twoSpaces: return .twoSpaces
+        case .fourSpaces: return .fourSpaces
+        case .tab: return .tab
+        case .minified: return .minified
+        }
+    }
+
     @MainActor
     var localizedName: String {
         switch self {
@@ -4854,6 +4872,7 @@ private final class JSONDocumentStore {
     // Caché de parseo (nunca se re-parsea en `body`)
     var parsedValue: JSONValue? = nil
     var parseError: JSONParseError? = nil
+    var indentationIssue: JSONIndentationIssue? = nil
     var stats: JSONStats? = nil
     var tableDatasets: [JSONTableDataset] = []
     var selectedDatasetIndex: Int = 0
@@ -4862,7 +4881,13 @@ private final class JSONDocumentStore {
 
     // Estado visual y preferencias
     var viewMode: JSONViewMode = .tree
-    var indentStyle: JSONIndentStyle = .twoSpaces
+    var indentStyle: JSONIndentStyle = .twoSpaces {
+        didSet {
+            if indentStyle != oldValue {
+                recomputeIndentationIssue()
+            }
+        }
+    }
     var fontFamily: PreviewFontFamily = .menlo
     var fontSize: Double = 12.5
     var zoomPercent: Int = 100
@@ -4952,12 +4977,14 @@ private final class JSONDocumentStore {
             if selectedDatasetIndex >= tableDatasets.count {
                 selectedDatasetIndex = 0
             }
+            recomputeIndentationIssue()
             if initialExpand {
                 expandToDepth(1, silent: true)
             }
         case .failure(let error):
             parsedValue = nil
             parseError = error
+            indentationIssue = nil
             stats = nil
             tableDatasets = []
             if initialExpand {
@@ -4965,6 +4992,19 @@ private final class JSONDocumentStore {
             }
         }
         recomputeSearch(preserveIndex: true)
+    }
+
+    func recomputeIndentationIssue() {
+        guard let value = parsedValue else {
+            indentationIssue = nil
+            return
+        }
+        let canonical = value.serialize(indent: indentStyle)
+        indentationIssue = JSONIndentationValidator.validate(
+            text: text,
+            canonicalFormattedText: canonical,
+            style: indentStyle.structuredStyle
+        )
     }
 
     func applyUserTyping(_ newText: String) {
@@ -5514,6 +5554,8 @@ private struct JSONRichPreviewView: View {
     @ViewState private var showStatsPopover: Bool = false
     @ViewState private var showDiffPopover: Bool = false
     @ViewState private var diffResult: JSONClipboardDiffResult? = nil
+    @ViewState private var showSaveValidationAlert: Bool = false
+    @ViewState private var pendingSaveAsAfterAlert: Bool = false
 
     private var loc: LocalizationManager { LocalizationManager.shared }
 
@@ -5552,6 +5594,8 @@ private struct JSONRichPreviewView: View {
 
             if let error = store.parseError {
                 jsonValidationBanner(error)
+            } else if let indentIssue = store.indentationIssue {
+                jsonIndentationBanner(indentIssue)
             }
 
             jsonMainContent
@@ -5563,10 +5607,14 @@ private struct JSONRichPreviewView: View {
                 isError: store.statusIsError,
                 badgeText: store.parseError != nil
                     ? loc.text(es: "JSON • Error", en: "JSON • Invalid")
-                    : (store.isDirty ? loc.text(es: "JSON • Sin guardar", en: "JSON • Unsaved") : "JSON"),
+                    : (store.indentationIssue != nil
+                        ? loc.text(es: "JSON • Indentado", en: "JSON • Indent")
+                        : (store.isDirty ? loc.text(es: "JSON • Sin guardar", en: "JSON • Unsaved") : "JSON")),
                 badgeColor: store.parseError != nil
                     ? .red
-                    : (store.isDirty ? PreviewRibbonPalette.dirtyIndicatorColor : PreviewRibbonPalette.jsonAccent),
+                    : (store.indentationIssue != nil
+                        ? .orange
+                        : (store.isDirty ? PreviewRibbonPalette.dirtyIndicatorColor : PreviewRibbonPalette.jsonAccent)),
                 zoomPercent: store.zoomPercent,
                 onZoomOut: { store.zoomPercent = max(50, store.zoomPercent - 15) },
                 onZoomIn: { store.zoomPercent = min(250, store.zoomPercent + 15) },
@@ -5576,8 +5624,8 @@ private struct JSONRichPreviewView: View {
         }
         .background {
             Group {
-                Button("") { store.save() }.keyboardShortcut("s", modifiers: .command)
-                Button("") { store.saveAs() }.keyboardShortcut("s", modifiers: [.command, .shift])
+                Button("") { requestValidatedSave(saveAs: false) }.keyboardShortcut("s", modifiers: .command)
+                Button("") { requestValidatedSave(saveAs: true) }.keyboardShortcut("s", modifiers: [.command, .shift])
                 Button("") {
                     store.showFindBar.toggle()
                     store.recomputeSearch(preserveIndex: true)
@@ -5589,6 +5637,56 @@ private struct JSONRichPreviewView: View {
             }
             .opacity(0)
             .allowsHitTesting(false)
+        }
+        .alert(
+            store.parseError != nil
+                ? loc.text(es: "Error de formato JSON", en: "JSON Format Error")
+                : loc.text(es: "Indentado JSON inconsistente", en: "Inconsistent JSON Indentation"),
+            isPresented: $showSaveValidationAlert
+        ) {
+            if let err = store.parseError {
+                Button(loc.text(es: "Ir al error", en: "Jump to Error")) {
+                    store.viewMode = .editor
+                    Task { @MainActor in
+                        editorController.jumpToLine(err.line, column: err.column)
+                    }
+                }
+                Button(loc.text(es: "Guardar igual", en: "Save Anyway"), role: .destructive) {
+                    if pendingSaveAsAfterAlert { store.saveAs() } else { store.save() }
+                }
+                Button(loc.text(es: "Cancelar", en: "Cancel"), role: .cancel) {}
+            } else {
+                Button(loc.text(es: "Formatear y guardar", en: "Format & Save")) {
+                    store.formatJSON(style: store.indentStyle == .minified ? .twoSpaces : store.indentStyle)
+                    if pendingSaveAsAfterAlert { store.saveAs() } else { store.save() }
+                }
+                Button(loc.text(es: "Guardar sin formatear", en: "Save Without Formatting")) {
+                    if pendingSaveAsAfterAlert { store.saveAs() } else { store.save() }
+                }
+                Button(loc.text(es: "Cancelar", en: "Cancel"), role: .cancel) {}
+            }
+        } message: {
+            if let err = store.parseError {
+                Text(loc.text(
+                    es: "El archivo tiene un error de sintaxis en la línea \(err.line), columna \(err.column): \(err.localizedMessage)",
+                    en: "The file has a syntax error at line \(err.line), column \(err.column): \(err.localizedMessage)"
+                ))
+            } else if let issue = store.indentationIssue {
+                Text(issue.localizedMessage)
+            }
+        }
+    }
+
+    private func requestValidatedSave(saveAs: Bool) {
+        if store.parseError != nil || store.indentationIssue != nil {
+            pendingSaveAsAfterAlert = saveAs
+            showSaveValidationAlert = true
+            return
+        }
+        if saveAs {
+            store.saveAs()
+        } else {
+            store.save()
         }
     }
 
@@ -5607,8 +5705,8 @@ private struct JSONRichPreviewView: View {
             PreviewSaveActionGroup(
                 isDirty: store.isDirty,
                 accentColor: PreviewRibbonPalette.jsonAccent,
-                onSave: { store.save() },
-                onSaveAs: { store.saveAs() }
+                onSave: { requestValidatedSave(saveAs: false) },
+                onSaveAs: { requestValidatedSave(saveAs: true) }
             )
 
             PreviewRibbonDivider()
@@ -6128,6 +6226,54 @@ private struct JSONRichPreviewView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
         .background(Color.red.opacity(0.08))
+        .overlay(alignment: .bottom) {
+            Divider()
+        }
+    }
+
+    private func jsonIndentationBanner(_ issue: JSONIndentationIssue) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "text.alignleft")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(.orange)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(loc.text(
+                    es: "Validación de indentado JSON — Línea \(issue.line), Columna \(issue.column)",
+                    en: "JSON Indentation Check — Line \(issue.line), Column \(issue.column)"
+                ))
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(Color(red: 0.72, green: 0.38, blue: 0.0))
+                Text(issue.localizedMessage)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.primary)
+                    .lineLimit(2)
+            }
+            Spacer()
+            Button {
+                store.viewMode = .editor
+                Task { @MainActor in
+                    editorController.jumpToLine(issue.line, column: issue.column)
+                }
+            } label: {
+                Label(loc.text(es: "Ir a línea", en: "Jump to Line"), systemImage: "arrow.right.circle")
+                    .font(.system(size: 11, weight: .medium))
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+
+            Button {
+                store.formatJSON(style: store.indentStyle == .minified ? .twoSpaces : store.indentStyle)
+            } label: {
+                Label(loc.text(es: "Formatear e indentar", en: "Format & Indent"), systemImage: "wand.and.stars")
+                    .font(.system(size: 11, weight: .medium))
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(.orange)
+            .controlSize(.small)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(Color.orange.opacity(0.09))
         .overlay(alignment: .bottom) {
             Divider()
         }
@@ -7078,5 +7224,949 @@ private struct JSONAddNodePopover: View {
         }
         .padding(12)
         .frame(width: 270)
+    }
+}
+
+
+// MARK: - ============================================================================
+// MARK: - SUBSISTEMA XML (.xml) — EDITOR, ÁRBOL INTERACTIVO Y VALIDACIÓN DE SINTAXIS E INDENTADO
+// MARK: - ============================================================================
+
+private enum XMLViewMode: String, CaseIterable, Identifiable, Sendable {
+    case editor
+    case tree
+
+    var id: String { rawValue }
+}
+
+@MainActor
+@Observable
+private final class XMLDocumentStore {
+    var currentFileURL: URL
+    var text: String
+    var savedText: String
+    var wasTruncated: Bool
+
+    var validationReport: XMLValidationReport = XMLValidationReport(
+        syntaxError: nil,
+        indentationIssue: nil,
+        rootTree: nil,
+        stats: nil
+    )
+
+    var viewMode: XMLViewMode = .editor
+    var indentStyle: StructuredIndentStyle = .twoSpaces {
+        didSet {
+            if indentStyle != oldValue {
+                revalidate()
+            }
+        }
+    }
+    var fontFamily: PreviewFontFamily = .menlo
+    var fontSize: Double = 12.5
+    var zoomPercent: Int = 100
+    var wordWrap: Bool = true
+    var showLineNumbers: Bool = true
+    var showToolsRow: Bool = true
+    var showFindBar: Bool = false
+
+    var expandedNodeIDs: Set<String> = []
+    var findQuery: String = ""
+    var replaceQuery: String = ""
+    var findCaseSensitive: Bool = false
+    var editorMatchRanges: [NSRange] = []
+    var activeMatchIndex: Int = 0
+
+    private var undoStack: [String] = []
+    private var redoStack: [String] = []
+    private var lastTypingUndoTime: Date = .distantPast
+
+    var statusMessage: String? = nil
+    var statusIsError: Bool = false
+
+    private var loc: LocalizationManager { LocalizationManager.shared }
+
+    init(fileURL: URL, initialText: String, wasTruncated: Bool) {
+        self.currentFileURL = fileURL
+        self.text = initialText
+        self.savedText = initialText
+        self.wasTruncated = wasTruncated
+        self.indentStyle = Self.detectIndentStyle(in: initialText)
+        revalidate(initialExpand: true)
+    }
+
+    var isDirty: Bool { text != savedText }
+    var canUndo: Bool { !undoStack.isEmpty }
+    var canRedo: Bool { !redoStack.isEmpty }
+    var baseDirectoryURL: URL { currentFileURL.deletingLastPathComponent() }
+
+    var effectiveFontSize: CGFloat {
+        max(8, min(48, CGFloat(fontSize) * CGFloat(zoomPercent) / 100.0))
+    }
+
+    var syntaxError: XMLSyntaxError? { validationReport.syntaxError }
+    var indentationIssue: XMLIndentationIssue? { validationReport.indentationIssue }
+
+    var matchStatusLabel: String? {
+        guard !findQuery.isEmpty else { return nil }
+        if editorMatchRanges.isEmpty { return "0 / 0" }
+        return "\(min(activeMatchIndex + 1, editorMatchRanges.count)) / \(editorMatchRanges.count)"
+    }
+
+    private static func detectIndentStyle(in raw: String) -> StructuredIndentStyle {
+        let lines = raw.components(separatedBy: "\n")
+        if lines.count <= 1 { return .minified }
+        for line in lines.prefix(30) {
+            if line.hasPrefix("\t") { return .tab }
+            if line.hasPrefix("    ") { return .fourSpaces }
+            if line.hasPrefix("  ") { return .twoSpaces }
+        }
+        return .twoSpaces
+    }
+
+    func revalidate(initialExpand: Bool = false) {
+        validationReport = XMLDocumentEngine.validate(xmlString: text, expectedIndent: indentStyle)
+        if initialExpand, let root = validationReport.rootTree {
+            var expanded: Set<String> = [root.id]
+            for child in root.children.prefix(12) {
+                expanded.insert(child.id)
+            }
+            expandedNodeIDs = expanded
+        }
+        recomputeSearch(preserveIndex: true)
+    }
+
+    func applyUserTyping(_ newText: String) {
+        guard newText != text else { return }
+        let now = Date()
+        if now.timeIntervalSince(lastTypingUndoTime) > 1.2 || abs(newText.count - text.count) > 12 {
+            pushUndo(text)
+            lastTypingUndoTime = now
+        }
+        text = newText
+        revalidate()
+    }
+
+    func applyMutationText(_ newText: String) {
+        guard newText != text else { return }
+        pushUndo(text)
+        lastTypingUndoTime = .distantPast
+        text = newText
+        revalidate()
+    }
+
+    private func pushUndo(_ snapshot: String) {
+        if undoStack.last == snapshot { return }
+        undoStack.append(snapshot)
+        if undoStack.count > 60 { undoStack.removeFirst() }
+        redoStack.removeAll()
+    }
+
+    func undo() {
+        guard let prev = undoStack.popLast() else { return }
+        redoStack.append(text)
+        text = prev
+        revalidate()
+    }
+
+    func redo() {
+        guard let next = redoStack.popLast() else { return }
+        undoStack.append(text)
+        text = next
+        revalidate()
+    }
+
+    func formatPretty() {
+        do {
+            let style = (indentStyle == .minified) ? StructuredIndentStyle.twoSpaces : indentStyle
+            if indentStyle == .minified { indentStyle = .twoSpaces }
+            let formatted = try XMLDocumentEngine.formatPretty(text, indent: style)
+            applyMutationText(formatted)
+            showToast(loc.text(es: "XML formateado e indentado", en: "XML formatted and indented"))
+        } catch {
+            showToast(
+                loc.text(es: "Corrige el error de sintaxis antes de formatear", en: "Fix XML syntax errors before formatting"),
+                isError: true
+            )
+        }
+    }
+
+    func minify() {
+        do {
+            indentStyle = .minified
+            let compacted = try XMLDocumentEngine.formatPretty(text, indent: .minified)
+            applyMutationText(compacted)
+            showToast(loc.text(es: "XML minificado", en: "XML minified"))
+        } catch {
+            showToast(
+                loc.text(es: "Corrige el error de sintaxis antes de minificar", en: "Fix XML syntax errors before minifying"),
+                isError: true
+            )
+        }
+    }
+
+    func validateNowAndNotify() {
+        revalidate()
+        if let err = syntaxError {
+            showToast(
+                loc.text(es: "Error XML en línea \(err.line), col \(err.column)", en: "XML error at line \(err.line), col \(err.column)"),
+                isError: true
+            )
+        } else if let indentErr = indentationIssue {
+            showToast(indentErr.localizedMessage, isError: true)
+        } else {
+            showToast(loc.text(es: "XML válido e indentado correctamente", en: "Valid XML & proper indentation"))
+        }
+    }
+
+    func recomputeSearch(preserveIndex: Bool) {
+        let q = findQuery
+        guard !q.isEmpty else {
+            editorMatchRanges = []
+            activeMatchIndex = 0
+            return
+        }
+        let ns = text as NSString
+        let options: NSString.CompareOptions = findCaseSensitive ? [] : [.caseInsensitive]
+        var ranges: [NSRange] = []
+        var searchLocation = 0
+        while searchLocation < ns.length {
+            let found = ns.range(of: q, options: options, range: NSRange(location: searchLocation, length: ns.length - searchLocation))
+            if found.location == NSNotFound { break }
+            ranges.append(found)
+            searchLocation = found.location + max(1, found.length)
+        }
+        editorMatchRanges = ranges
+        if !preserveIndex || activeMatchIndex >= ranges.count {
+            activeMatchIndex = 0
+        }
+    }
+
+    func replaceCurrentMatch(using controller: RichSourceEditorController) {
+        guard !editorMatchRanges.isEmpty else { return }
+        let idx = min(activeMatchIndex, editorMatchRanges.count - 1)
+        let range = editorMatchRanges[idx]
+        let ns = NSMutableString(string: text)
+        ns.replaceCharacters(in: range, with: replaceQuery)
+        applyMutationText(ns as String)
+        controller.selectAndScroll(range: NSRange(location: range.location, length: (replaceQuery as NSString).length))
+    }
+
+    func replaceAllMatches() {
+        guard !findQuery.isEmpty else { return }
+        let options: NSString.CompareOptions = findCaseSensitive ? [] : [.caseInsensitive]
+        let mutable = NSMutableString(string: text)
+        let count = mutable.replaceOccurrences(of: findQuery, with: replaceQuery, options: options, range: NSRange(location: 0, length: mutable.length))
+        guard count > 0 else {
+            showToast(loc.text(es: "Sin coincidencias", en: "No matches"))
+            return
+        }
+        applyMutationText(mutable as String)
+        showToast(loc.text(es: "\(count) reemplazo(s)", en: "\(count) replacement(s)"))
+    }
+
+    func save() {
+        if wasTruncated {
+            showToast(
+                loc.text(es: "Archivo truncado: usa Guardar como… para no perder datos", en: "Truncated file: use Save As… to avoid data loss"),
+                isError: true
+            )
+            saveAs()
+            return
+        }
+        do {
+            try RichPreviewIO.writeUTF8(text, to: currentFileURL)
+            savedText = text
+            showToast(loc.text(es: "XML guardado", en: "XML saved"))
+        } catch {
+            showToast(error.localizedDescription, isError: true)
+        }
+    }
+
+    func saveAs() {
+        guard let url = RichPreviewIO.presentSavePanel(
+            defaultName: currentFileURL.lastPathComponent,
+            directoryURL: baseDirectoryURL,
+            title: loc.text(es: "Guardar XML como…", en: "Save XML As…"),
+            contentTypes: [.xml, .plainText]
+        ) else { return }
+        do {
+            try RichPreviewIO.writeUTF8(text, to: url)
+            currentFileURL = url
+            savedText = text
+            wasTruncated = false
+            showToast(loc.text(es: "Guardado en \(url.lastPathComponent)", en: "Saved to \(url.lastPathComponent)"))
+        } catch {
+            showToast(error.localizedDescription, isError: true)
+        }
+    }
+
+    func printDocument() {
+        let attr = NSAttributedString(
+            string: text,
+            attributes: [.font: PreviewFontFamily.menlo.nsFont(size: 11)]
+        )
+        RichPreviewIO.printAttributedString(attr, jobTitle: currentFileURL.lastPathComponent)
+    }
+
+    func showToast(_ message: String, isError: Bool = false) {
+        statusMessage = message
+        statusIsError = isError
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(2.8))
+            if self?.statusMessage == message {
+                self?.statusMessage = nil
+                self?.statusIsError = false
+            }
+        }
+    }
+}
+
+private struct XMLRichPreviewView: View {
+    @ViewState private var store: XMLDocumentStore
+    @ViewState private var editorController = RichSourceEditorController()
+    @ViewState private var showSaveValidationAlert: Bool = false
+    @ViewState private var pendingSaveAsAfterAlert: Bool = false
+
+    private var loc: LocalizationManager { LocalizationManager.shared }
+
+    init(fileURL: URL, initialText: String, wasTruncated: Bool) {
+        _store = ViewState(initialValue: XMLDocumentStore(
+            fileURL: fileURL,
+            initialText: initialText,
+            wasTruncated: wasTruncated
+        ))
+    }
+
+    private var footerStatsText: String {
+        let sizeText = RichPreviewIO.formatByteCount(store.text.utf8.count)
+        if let err = store.syntaxError {
+            return loc.text(
+                es: "XML inválido (Línea \(err.line), Col \(err.column)) • \(sizeText)",
+                en: "Invalid XML (Line \(err.line), Col \(err.column)) • \(sizeText)"
+            )
+        }
+        if let stats = store.validationReport.stats {
+            let indentLabel = store.indentationIssue == nil
+                ? loc.text(es: "Indentado OK", en: "Indent OK")
+                : loc.text(es: "Indentado inconsistente", en: "Indent mismatch")
+            return loc.text(
+                es: "XML válido • \(stats.elementCount) nodos • \(stats.attributeCount) atrib. • Prof. \(stats.maxDepth) • \(indentLabel) • \(sizeText)",
+                en: "Valid XML • \(stats.elementCount) nodes • \(stats.attributeCount) attrs • Depth \(stats.maxDepth) • \(indentLabel) • \(sizeText)"
+            )
+        }
+        return sizeText
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            xmlRibbon
+
+            if store.showFindBar {
+                xmlFindReplaceBar
+            }
+
+            if let error = store.syntaxError {
+                xmlSyntaxBanner(error)
+            } else if let indentIssue = store.indentationIssue {
+                xmlIndentationBanner(indentIssue)
+            }
+
+            xmlMainContent
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            PreviewStatusFooterBar(
+                statsText: footerStatsText,
+                statusMessage: store.statusMessage,
+                isError: store.statusIsError,
+                badgeText: store.syntaxError != nil
+                    ? loc.text(es: "XML • Error", en: "XML • Invalid")
+                    : (store.indentationIssue != nil
+                        ? loc.text(es: "XML • Indentado", en: "XML • Indent")
+                        : (store.isDirty ? loc.text(es: "XML • Sin guardar", en: "XML • Unsaved") : "XML")),
+                badgeColor: store.syntaxError != nil
+                    ? .red
+                    : (store.indentationIssue != nil
+                        ? .orange
+                        : (store.isDirty ? PreviewRibbonPalette.dirtyIndicatorColor : PreviewRibbonPalette.jsonAccent)),
+                zoomPercent: store.zoomPercent,
+                onZoomOut: { store.zoomPercent = max(50, store.zoomPercent - 15) },
+                onZoomIn: { store.zoomPercent = min(250, store.zoomPercent + 15) },
+                onSelectZoom: { store.zoomPercent = $0 },
+                onZoomFit: { store.zoomPercent = 100 }
+            )
+        }
+        .background {
+            Group {
+                Button("") { requestValidatedSave(saveAs: false) }.keyboardShortcut("s", modifiers: .command)
+                Button("") { requestValidatedSave(saveAs: true) }.keyboardShortcut("s", modifiers: [.command, .shift])
+                Button("") {
+                    store.showFindBar.toggle()
+                    store.recomputeSearch(preserveIndex: true)
+                }.keyboardShortcut("f", modifiers: .command)
+                Button("") { store.printDocument() }.keyboardShortcut("p", modifiers: .command)
+                Button("") { store.zoomPercent = min(250, store.zoomPercent + 15) }.keyboardShortcut("=", modifiers: .command)
+                Button("") { store.zoomPercent = max(50, store.zoomPercent - 15) }.keyboardShortcut("-", modifiers: .command)
+                Button("") { store.zoomPercent = 100 }.keyboardShortcut("0", modifiers: .command)
+            }
+            .opacity(0)
+            .allowsHitTesting(false)
+        }
+        .alert(
+            store.syntaxError != nil
+                ? loc.text(es: "Error de formato XML", en: "XML Format Error")
+                : loc.text(es: "Indentado XML inconsistente", en: "Inconsistent XML Indentation"),
+            isPresented: $showSaveValidationAlert
+        ) {
+            if let err = store.syntaxError {
+                Button(loc.text(es: "Ir al error", en: "Jump to Error")) {
+                    store.viewMode = .editor
+                    Task { @MainActor in
+                        editorController.jumpToLine(err.line, column: err.column)
+                    }
+                }
+                Button(loc.text(es: "Guardar igual", en: "Save Anyway"), role: .destructive) {
+                    if pendingSaveAsAfterAlert { store.saveAs() } else { store.save() }
+                }
+                Button(loc.text(es: "Cancelar", en: "Cancel"), role: .cancel) {}
+            } else {
+                Button(loc.text(es: "Formatear y guardar", en: "Format & Save")) {
+                    store.formatPretty()
+                    if pendingSaveAsAfterAlert { store.saveAs() } else { store.save() }
+                }
+                Button(loc.text(es: "Guardar sin formatear", en: "Save Without Formatting")) {
+                    if pendingSaveAsAfterAlert { store.saveAs() } else { store.save() }
+                }
+                Button(loc.text(es: "Cancelar", en: "Cancel"), role: .cancel) {}
+            }
+        } message: {
+            if let err = store.syntaxError {
+                Text(loc.text(
+                    es: "El XML tiene un error de sintaxis en la línea \(err.line), columna \(err.column): \(err.localizedMessage)",
+                    en: "The XML has a syntax error at line \(err.line), column \(err.column): \(err.localizedMessage)"
+                ))
+            } else if let issue = store.indentationIssue {
+                Text(issue.localizedMessage)
+            }
+        }
+    }
+
+    private func requestValidatedSave(saveAs: Bool) {
+        if store.syntaxError != nil || store.indentationIssue != nil {
+            pendingSaveAsAfterAlert = saveAs
+            showSaveValidationAlert = true
+            return
+        }
+        if saveAs { store.saveAs() } else { store.save() }
+    }
+
+    private var xmlRibbon: some View {
+        PreviewRibbonContainer(
+            accentColor: PreviewRibbonPalette.jsonAccent,
+            isSecondaryExpanded: Binding(
+                get: { store.showToolsRow },
+                set: { store.showToolsRow = $0 }
+            ),
+            secondaryToggleTitle: loc.text(es: "Formato", en: "Format")
+        ) {
+            PreviewSaveActionGroup(
+                isDirty: store.isDirty,
+                accentColor: PreviewRibbonPalette.jsonAccent,
+                onSave: { requestValidatedSave(saveAs: false) },
+                onSaveAs: { requestValidatedSave(saveAs: true) }
+            )
+
+            PreviewRibbonDivider()
+
+            PreviewRibbonIconButton(
+                "arrow.uturn.backward",
+                accentColor: PreviewRibbonPalette.jsonAccent,
+                help: loc.text(es: "Deshacer (⌘Z)", en: "Undo (⌘Z)"),
+                disabled: !store.canUndo
+            ) {
+                store.undo()
+            }
+
+            PreviewRibbonIconButton(
+                "arrow.uturn.forward",
+                accentColor: PreviewRibbonPalette.jsonAccent,
+                help: loc.text(es: "Rehacer (⇧⌘Z)", en: "Redo (⇧⌘Z)"),
+                disabled: !store.canRedo
+            ) {
+                store.redo()
+            }
+
+            PreviewRibbonDivider()
+
+            PreviewCopyActionMenu {
+                Button {
+                    let formatted = (try? XMLDocumentEngine.formatPretty(store.text, indent: store.indentStyle == .minified ? .twoSpaces : store.indentStyle)) ?? store.text
+                    RichPreviewIO.copyText(formatted)
+                    store.showToast(loc.text(es: "XML formateado copiado", en: "Pretty XML copied"))
+                } label: {
+                    Label(loc.text(es: "Copiar XML formateado", en: "Copy Pretty XML"), systemImage: "chevron.left.forwardslash.chevron.right")
+                }
+                Button {
+                    let minText = (try? XMLDocumentEngine.formatPretty(store.text, indent: .minified)) ?? store.text
+                    RichPreviewIO.copyText(minText)
+                    store.showToast(loc.text(es: "XML minificado copiado", en: "Minified XML copied"))
+                } label: {
+                    Label(loc.text(es: "Copiar XML minificado", en: "Copy Minified XML"), systemImage: "arrow.right.and.line.vertical.and.arrow.left")
+                }
+                Divider()
+                Button {
+                    RichPreviewIO.copyText(store.currentFileURL.path)
+                    store.showToast(loc.text(es: "Ruta copiada", en: "File path copied"))
+                } label: {
+                    Label(loc.text(es: "Copiar ruta del archivo", en: "Copy File Path"), systemImage: "link")
+                }
+            }
+
+            PreviewRibbonDivider()
+
+            PreviewZoomControls(
+                zoomPercent: store.zoomPercent,
+                minZoom: 50,
+                maxZoom: 250,
+                onZoomOut: { store.zoomPercent = max(50, store.zoomPercent - 15) },
+                onZoomIn: { store.zoomPercent = min(250, store.zoomPercent + 15) },
+                onSelectZoom: { store.zoomPercent = $0 },
+                onFit: { store.zoomPercent = 100 }
+            )
+
+            PreviewRibbonDivider()
+
+            Picker("", selection: Binding(
+                get: { store.viewMode },
+                set: { store.viewMode = $0 }
+            )) {
+                Text(loc.text(es: "Editor XML", en: "XML Editor")).tag(XMLViewMode.editor)
+                Text(loc.text(es: "Árbol", en: "Tree")).tag(XMLViewMode.tree)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(width: 170)
+
+            PreviewRibbonDivider()
+
+            PreviewRibbonToggleButton(
+                "magnifyingglass",
+                isOn: Binding(
+                    get: { store.showFindBar },
+                    set: {
+                        store.showFindBar = $0
+                        store.recomputeSearch(preserveIndex: true)
+                    }
+                ),
+                accentColor: PreviewRibbonPalette.jsonAccent,
+                help: loc.text(es: "Buscar y reemplazar (⌘F)", en: "Find & Replace (⌘F)")
+            )
+
+            PreviewRibbonIconButton(
+                "checkmark.shield",
+                accentColor: PreviewRibbonPalette.jsonAccent,
+                help: loc.text(es: "Validar XML e indentado", en: "Validate XML & Indentation")
+            ) {
+                store.validateNowAndNotify()
+            }
+
+            PreviewRibbonIconButton(
+                "printer",
+                accentColor: PreviewRibbonPalette.jsonAccent,
+                help: loc.text(es: "Imprimir XML (⌘P)", en: "Print XML (⌘P)")
+            ) {
+                store.printDocument()
+            }
+        } secondary: {
+            PreviewFontControls(
+                selectedFamily: store.fontFamily,
+                fontSize: store.fontSize,
+                minSize: 9,
+                maxSize: 28,
+                accentColor: PreviewRibbonPalette.jsonAccent,
+                onSelectFamily: { store.fontFamily = $0 },
+                onSelectSize: { store.fontSize = $0 }
+            )
+
+            PreviewRibbonDivider()
+
+            Menu {
+                ForEach(StructuredIndentStyle.allCases) { style in
+                    Button {
+                        store.indentStyle = style
+                    } label: {
+                        if store.indentStyle == style {
+                            Label(style.localizedName, systemImage: "checkmark")
+                        } else {
+                            Text(style.localizedName)
+                        }
+                    }
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "increase.indent")
+                        .font(.system(size: 11))
+                    Text(store.indentStyle.localizedName)
+                        .font(.system(size: 11.5, weight: .medium))
+                }
+                .padding(.horizontal, 8)
+                .frame(height: 26)
+                .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .help(loc.text(es: "Estilo de indentado esperado", en: "Expected indentation style"))
+
+            PreviewRibbonPillButton(
+                loc.text(es: "Formatear", en: "Format"),
+                systemName: "wand.and.stars",
+                accentColor: PreviewRibbonPalette.jsonAccent
+            ) {
+                store.formatPretty()
+            }
+
+            PreviewRibbonPillButton(
+                loc.text(es: "Minificar", en: "Minify"),
+                systemName: "arrow.right.and.line.vertical.and.arrow.left",
+                accentColor: PreviewRibbonPalette.jsonAccent
+            ) {
+                store.minify()
+            }
+
+            PreviewRibbonDivider()
+
+            PreviewRibbonToggleButton(
+                "list.number",
+                isOn: Binding(
+                    get: { store.showLineNumbers },
+                    set: { store.showLineNumbers = $0 }
+                ),
+                accentColor: PreviewRibbonPalette.jsonAccent,
+                help: loc.text(es: "Números de línea", en: "Line numbers")
+            )
+
+            PreviewRibbonToggleButton(
+                "text.alignleft",
+                isOn: Binding(
+                    get: { store.wordWrap },
+                    set: { store.wordWrap = $0 }
+                ),
+                accentColor: PreviewRibbonPalette.jsonAccent,
+                help: loc.text(es: "Ajustar líneas", en: "Word wrap")
+            )
+        }
+    }
+
+    private var xmlFindReplaceBar: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+            TextField(
+                loc.text(es: "Buscar en XML…", en: "Find in XML…"),
+                text: Binding(
+                    get: { store.findQuery },
+                    set: {
+                        store.findQuery = $0
+                        store.recomputeSearch(preserveIndex: false)
+                    }
+                )
+            )
+            .textFieldStyle(.roundedBorder)
+            .controlSize(.small)
+            .frame(maxWidth: 200)
+
+            TextField(
+                loc.text(es: "Reemplazar con…", en: "Replace with…"),
+                text: Binding(
+                    get: { store.replaceQuery },
+                    set: { store.replaceQuery = $0 }
+                )
+            )
+            .textFieldStyle(.roundedBorder)
+            .controlSize(.small)
+            .frame(maxWidth: 160)
+
+            if let matchLabel = store.matchStatusLabel {
+                Text(matchLabel)
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(.secondary)
+            }
+
+            Button {
+                guard !store.editorMatchRanges.isEmpty else { return }
+                store.activeMatchIndex = (store.activeMatchIndex - 1 + store.editorMatchRanges.count) % store.editorMatchRanges.count
+                editorController.selectAndScroll(range: store.editorMatchRanges[store.activeMatchIndex])
+            } label: {
+                Image(systemName: "chevron.up")
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .disabled(store.editorMatchRanges.isEmpty)
+
+            Button {
+                guard !store.editorMatchRanges.isEmpty else { return }
+                store.activeMatchIndex = (store.activeMatchIndex + 1) % store.editorMatchRanges.count
+                editorController.selectAndScroll(range: store.editorMatchRanges[store.activeMatchIndex])
+            } label: {
+                Image(systemName: "chevron.down")
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .disabled(store.editorMatchRanges.isEmpty)
+
+            Button(loc.text(es: "Reemplazar", en: "Replace")) {
+                store.replaceCurrentMatch(using: editorController)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .disabled(store.editorMatchRanges.isEmpty)
+
+            Button(loc.text(es: "Todos", en: "All")) {
+                store.replaceAllMatches()
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .disabled(store.editorMatchRanges.isEmpty)
+
+            Spacer()
+
+            Button {
+                store.showFindBar = false
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .semibold))
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(Color(nsColor: .controlBackgroundColor))
+        .overlay(alignment: .bottom) { Divider() }
+        .environment(\.colorScheme, .light)
+    }
+
+    private func xmlSyntaxBanner(_ error: XMLSyntaxError) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "exclamationmark.octagon.fill")
+                .font(.system(size: 14))
+                .foregroundStyle(.red)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(loc.text(
+                    es: "Error de sintaxis XML — Línea \(error.line), Columna \(error.column)",
+                    en: "XML Syntax Error — Line \(error.line), Column \(error.column)"
+                ))
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(.red)
+                Text(error.localizedMessage)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.primary)
+                    .lineLimit(2)
+            }
+            Spacer()
+            Button {
+                store.viewMode = .editor
+                Task { @MainActor in
+                    editorController.jumpToLine(error.line, column: error.column)
+                }
+            } label: {
+                Label(loc.text(es: "Ir al error", en: "Jump to Error"), systemImage: "arrow.right.circle")
+                    .font(.system(size: 11, weight: .medium))
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(Color.red.opacity(0.08))
+        .overlay(alignment: .bottom) { Divider() }
+    }
+
+    private func xmlIndentationBanner(_ issue: XMLIndentationIssue) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "text.alignleft")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(.orange)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(loc.text(
+                    es: "Validación de indentado XML — Línea \(issue.line), Columna \(issue.column)",
+                    en: "XML Indentation Check — Line \(issue.line), Column \(issue.column)"
+                ))
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(Color(red: 0.72, green: 0.38, blue: 0.0))
+                Text(issue.localizedMessage)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.primary)
+                    .lineLimit(2)
+            }
+            Spacer()
+            Button {
+                store.viewMode = .editor
+                Task { @MainActor in
+                    editorController.jumpToLine(issue.line, column: issue.column)
+                }
+            } label: {
+                Label(loc.text(es: "Ir a línea", en: "Jump to Line"), systemImage: "arrow.right.circle")
+                    .font(.system(size: 11, weight: .medium))
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+
+            Button {
+                store.formatPretty()
+            } label: {
+                Label(loc.text(es: "Formatear e indentar", en: "Format & Indent"), systemImage: "wand.and.stars")
+                    .font(.system(size: 11, weight: .medium))
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(.orange)
+            .controlSize(.small)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(Color.orange.opacity(0.09))
+        .overlay(alignment: .bottom) { Divider() }
+    }
+
+    @ViewBuilder
+    private var xmlMainContent: some View {
+        switch store.viewMode {
+        case .editor:
+            RichSourceTextEditorView(
+                text: store.text,
+                font: store.fontFamily.nsFont(size: store.effectiveFontSize),
+                wordWrap: store.wordWrap,
+                showLineNumbers: store.showLineNumbers,
+                isEditable: true,
+                controller: editorController,
+                onTextChange: { store.applyUserTyping($0) }
+            )
+        case .tree:
+            if let root = store.validationReport.rootTree {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 2) {
+                        XMLTreeNodeRowView(
+                            node: root,
+                            depth: 0,
+                            expandedIDs: Binding(
+                                get: { store.expandedNodeIDs },
+                                set: { store.expandedNodeIDs = $0 }
+                            ),
+                            onCopyXPath: { xPath in
+                                RichPreviewIO.copyText(xPath)
+                                store.showToast(loc.text(es: "XPath copiado: \(xPath)", en: "XPath copied: \(xPath)"))
+                            }
+                        )
+                    }
+                    .padding(12)
+                }
+                .background(Color.white)
+                .environment(\.colorScheme, .light)
+            } else {
+                VStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle")
+                        .font(.system(size: 26))
+                        .foregroundStyle(.orange)
+                    Text(loc.text(
+                        es: "Corrige el error de sintaxis XML para visualizar el árbol.",
+                        en: "Fix the XML syntax error to view the tree."
+                    ))
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(.secondary)
+                    Button(loc.text(es: "Abrir Editor XML", en: "Open XML Editor")) {
+                        store.viewMode = .editor
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color.white)
+                .environment(\.colorScheme, .light)
+            }
+        }
+    }
+}
+
+private struct XMLTreeNodeRowView: View {
+    let node: XMLTreeItem
+    let depth: Int
+    @Binding var expandedIDs: Set<String>
+    let onCopyXPath: (String) -> Void
+
+    private var isExpanded: Bool {
+        expandedIDs.contains(node.id)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 6) {
+                if !node.children.isEmpty {
+                    Button {
+                        if isExpanded {
+                            expandedIDs.remove(node.id)
+                        } else {
+                            expandedIDs.insert(node.id)
+                        }
+                    } label: {
+                        Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 14, height: 14)
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    Color.clear.frame(width: 14, height: 14)
+                }
+
+                Text("<\(node.name)>")
+                    .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(Color(red: 0.06, green: 0.34, blue: 0.65))
+
+                ForEach(Array(node.attributes.prefix(4).enumerated()), id: \.offset) { _, attr in
+                    Text("\(attr.key)=\"\(attr.value)\"")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(Color(red: 0.50, green: 0.25, blue: 0.05))
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 1)
+                        .background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 4))
+                }
+
+                if let textVal = node.textValue {
+                    Text(textVal)
+                        .font(.system(size: 11.5, design: .monospaced))
+                        .foregroundStyle(Color(red: 0.12, green: 0.45, blue: 0.18))
+                        .lineLimit(1)
+                }
+
+                if !node.children.isEmpty {
+                    Text("(\(node.children.count))")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                }
+
+                Spacer()
+            }
+            .padding(.leading, CGFloat(depth) * 16)
+            .padding(.vertical, 3)
+            .contentShape(Rectangle())
+            .contextMenu {
+                Button {
+                    onCopyXPath(node.xPath)
+                } label: {
+                    Label("Copy XPath", systemImage: "link")
+                }
+            }
+
+            if isExpanded {
+                ForEach(node.children) { child in
+                    XMLTreeNodeRowView(
+                        node: child,
+                        depth: depth + 1,
+                        expandedIDs: $expandedIDs,
+                        onCopyXPath: onCopyXPath
+                    )
+                }
+            }
+        }
     }
 }

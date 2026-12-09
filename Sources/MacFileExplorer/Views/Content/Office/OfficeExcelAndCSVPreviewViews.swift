@@ -62,11 +62,13 @@ public struct CSVSpreadsheetPreviewView: View {
                                 en: "Large file (> 12 MB): loaded the first 12 MB for instant preview. Use \"Save As…\" to export."
                             ))
                             .font(.system(size: 11))
+                            .foregroundStyle(Color(red: 0.25, green: 0.16, blue: 0.04))
                             Spacer()
                         }
                         .padding(.horizontal, 12)
                         .padding(.vertical, 5)
-                        .background(Color.orange.opacity(0.12))
+                        .background(Color.orange.opacity(0.14))
+                        .environment(\.colorScheme, .light)
                     }
 
                     SpreadsheetEditorView(
@@ -183,6 +185,9 @@ public struct OfficeExcelPreviewView: View {
     @ViewState private var loadError: String? = nil
     @ViewState private var hasUnsavedChanges: Bool = false
     @ViewState private var statusToast: String? = nil
+    @ViewState private var isRenameSheetPresented: Bool = false
+    @ViewState private var renameSheetIndex: Int = 0
+    @ViewState private var renameSheetDraft: String = ""
 
     public init(fileURL: URL) {
         self.fileURL = fileURL
@@ -217,17 +222,19 @@ public struct OfficeExcelPreviewView: View {
 
                 if isLegacyReadOnlyFormat {
                     HStack(spacing: 6) {
-                        Image(systemName: "info.circle.fill").foregroundStyle(.blue)
+                        Image(systemName: "info.circle.fill").foregroundStyle(PreviewRibbonPalette.officePrimaryBlue)
                         Text(loc.text(
                             es: "Formato (.\(fileURL.pathExtension.lowercased())) en solo lectura. Usá «Guardar como…» para guardar una copia o «Enviar a Drive» arriba.",
                             en: "Format (.\(fileURL.pathExtension.lowercased())) shown read-only. Use \"Save As…\" to save a copy or \"Send to Drive\" above."
                         ))
                         .font(.system(size: 11.5))
+                        .foregroundStyle(PreviewRibbonPalette.officeInk)
                         Spacer()
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
-                    .background(Color.accentColor.opacity(0.08))
+                    .background(PreviewRibbonPalette.officeActiveFill.opacity(0.65))
+                    .environment(\.colorScheme, .light)
                 }
 
                 originalExcelPreviewContent
@@ -604,52 +611,116 @@ public struct OfficeExcelPreviewView: View {
     }
 
     private func sheetTabsBar(workbook: XLSXWorkbookModel, activeIndex: Int) -> some View {
-        VStack(spacing: 0) {
-            Divider()
-            HStack(spacing: 8) {
+        let style = officePrefs.ribbonVisualStyle
+        let barBg = style == .googleDrive
+            ? Color(red: 0.973, green: 0.980, blue: 0.992) // #F8FAFD
+            : PreviewRibbonPalette.officePearlSurface      // #F3F2F1
+        let excelGreen = Color(red: 0x10 / 255.0, green: 0x7C / 255.0, blue: 0x41 / 255.0) // #107C41
+        let tabInk = PreviewRibbonPalette.inkColor(for: style)
+        let tabSecondaryInk = PreviewRibbonPalette.secondaryInkColor(for: style)
+        let borderCol = PreviewRibbonPalette.dividerColor(for: style)
+
+        return VStack(spacing: 0) {
+            Rectangle()
+                .fill(borderCol)
+                .frame(height: 0.75)
+
+            HStack(spacing: 6) {
+                if canEditWorkbook {
+                    Button {
+                        addNewSheet()
+                    } label: {
+                        Image(systemName: "plus")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(tabInk)
+                            .frame(width: 24, height: 24)
+                            .background(Color.white, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(borderCol, lineWidth: 0.75))
+                    }
+                    .buttonStyle(.plain)
+                    .help(loc.text(es: "Agregar nueva hoja", en: "Add new sheet"))
+                }
+
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 4) {
                         ForEach(Array(workbook.sheets.enumerated()), id: \.element.id) { idx, sheet in
                             let isSelected = (idx == activeIndex)
-                            Button {
-                                activeSheetIndex = idx
-                            } label: {
-                                HStack(spacing: 5) {
-                                    Image(systemName: "tablecells")
-                                        .font(.system(size: 10, weight: isSelected ? .semibold : .regular))
-                                        .foregroundStyle(isSelected ? PreviewRibbonPalette.excelAccent : .secondary)
-                                    Text(sheet.name)
-                                        .font(.system(size: 11.5, weight: isSelected ? .semibold : .regular))
-                                        .foregroundStyle(isSelected ? .primary : .secondary)
-                                    if sheet.isModified {
-                                        Circle()
-                                            .fill(PreviewRibbonPalette.dirtyIndicatorColor)
-                                            .frame(width: 5, height: 5)
-                                    }
+                            let customTabAccent: Color = {
+                                if let hex = sheet.table.tabColorHex, let ns = OfficeColorCodec.nsColor(fromHex: hex) {
+                                    return Color(nsColor: ns)
                                 }
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 5)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                        .fill(isSelected ? Color(nsColor: .textBackgroundColor) : Color.clear)
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                        .strokeBorder(
-                                            isSelected ? PreviewRibbonPalette.excelAccent.opacity(0.65) : Color.primary.opacity(0.08),
-                                            lineWidth: isSelected ? 1.0 : 0.75
-                                        )
-                                )
-                                .overlay(alignment: .bottom) {
-                                    if isSelected {
-                                        Capsule()
-                                            .fill(PreviewRibbonPalette.excelAccent)
-                                            .frame(height: 2)
-                                            .padding(.horizontal, 6)
+                                return excelGreen
+                            }()
+
+                            HStack(spacing: 4) {
+                                Button {
+                                    activeSheetIndex = idx
+                                } label: {
+                                    HStack(spacing: 5) {
+                                        if sheet.table.isProtected {
+                                            Image(systemName: "lock.fill")
+                                                .font(.system(size: 9, weight: .semibold))
+                                                .foregroundStyle(.orange)
+                                        } else {
+                                            Image(systemName: "tablecells")
+                                                .font(.system(size: 10, weight: isSelected ? .semibold : .regular))
+                                                .foregroundStyle(isSelected ? customTabAccent : tabSecondaryInk)
+                                        }
+                                        Text(sheet.name)
+                                            .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
+                                            .foregroundStyle(isSelected ? tabInk : tabSecondaryInk)
+                                            .lineLimit(1)
+                                        if sheet.isModified {
+                                            Circle()
+                                                .fill(PreviewRibbonPalette.dirtyIndicatorColor)
+                                                .frame(width: 5, height: 5)
+                                        }
                                     }
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+
+                                if canEditWorkbook && isSelected {
+                                    Menu {
+                                        sheetContextMenuItems(for: idx, totalCount: workbook.sheets.count, currentName: sheet.name)
+                                    } label: {
+                                        Image(systemName: "chevron.down")
+                                            .font(.system(size: 8.5, weight: .semibold))
+                                            .foregroundStyle(tabSecondaryInk)
+                                            .frame(width: 14, height: 16)
+                                    }
+                                    .menuStyle(.borderlessButton)
+                                    .menuIndicator(.hidden)
+                                    .fixedSize()
                                 }
                             }
-                            .buttonStyle(.plain)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(isSelected ? Color.white : Color.white.opacity(0.45))
+                                    .shadow(color: isSelected ? Color.black.opacity(0.06) : .clear, radius: 1.5, x: 0, y: 0.5)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .strokeBorder(
+                                        isSelected ? customTabAccent.opacity(0.55) : borderCol.opacity(0.85),
+                                        lineWidth: isSelected ? 1.0 : 0.75
+                                    )
+                            )
+                            .overlay(alignment: .bottom) {
+                                if isSelected || sheet.table.tabColorHex != nil {
+                                    Capsule()
+                                        .fill(customTabAccent)
+                                        .frame(height: isSelected ? 2.5 : 2.0)
+                                        .padding(.horizontal, 6)
+                                }
+                            }
+                            .contextMenu {
+                                if canEditWorkbook {
+                                    sheetContextMenuItems(for: idx, totalCount: workbook.sheets.count, currentName: sheet.name)
+                                }
+                            }
                         }
                     }
                     .padding(.vertical, 4)
@@ -662,11 +733,199 @@ public struct OfficeExcelPreviewView: View {
                     en: "Sheet \(activeIndex + 1) of \(workbook.sheets.count)"
                 ))
                 .font(.system(size: 10.5, weight: .medium).monospacedDigit())
-                .foregroundStyle(.secondary)
+                .foregroundStyle(tabSecondaryInk)
             }
             .padding(.horizontal, PreviewRibbonPalette.rowHorizontalPadding)
-            .background(Color(nsColor: .controlBackgroundColor).opacity(0.85))
+            .background(barBg)
         }
+        .environment(\.colorScheme, .light)
+        .popover(isPresented: $isRenameSheetPresented, arrowEdge: .top) {
+            renameSheetPopoverContent
+        }
+    }
+
+    @ViewBuilder
+    private func sheetContextMenuItems(for idx: Int, totalCount: Int, currentName: String) -> some View {
+        Button {
+            renameSheetIndex = idx
+            renameSheetDraft = currentName
+            isRenameSheetPresented = true
+        } label: {
+            Label(loc.text(es: "Renombrar hoja…", en: "Rename Sheet…"), systemImage: "pencil")
+        }
+
+        Button {
+            duplicateSheet(at: idx)
+        } label: {
+            Label(loc.text(es: "Duplicar hoja", en: "Duplicate Sheet"), systemImage: "doc.on.doc")
+        }
+
+        Divider()
+
+        Button {
+            moveSheet(at: idx, delta: -1)
+        } label: {
+            Label(loc.text(es: "Mover a la izquierda", en: "Move Left"), systemImage: "arrow.left")
+        }
+        .disabled(idx <= 0)
+
+        Button {
+            moveSheet(at: idx, delta: 1)
+        } label: {
+            Label(loc.text(es: "Mover a la derecha", en: "Move Right"), systemImage: "arrow.right")
+        }
+        .disabled(idx >= totalCount - 1)
+
+        Menu {
+            Button(loc.text(es: "Verde Excel", en: "Excel Green")) { setSheetTabColor(at: idx, hex: "107C41") }
+            Button(loc.text(es: "Azul Office", en: "Office Blue")) { setSheetTabColor(at: idx, hex: "185ABD") }
+            Button(loc.text(es: "Rojo", en: "Red")) { setSheetTabColor(at: idx, hex: "D13438") }
+            Button(loc.text(es: "Naranja", en: "Orange")) { setSheetTabColor(at: idx, hex: "EA580C") }
+            Button(loc.text(es: "Ámbar", en: "Amber")) { setSheetTabColor(at: idx, hex: "D97706") }
+            Button(loc.text(es: "Violeta", en: "Purple")) { setSheetTabColor(at: idx, hex: "7C3AED") }
+            Divider()
+            Button(loc.text(es: "Sin color", en: "No Color")) { setSheetTabColor(at: idx, hex: nil) }
+        } label: {
+            Label(loc.text(es: "Color de pestaña", en: "Tab Color"), systemImage: "paintpalette")
+        }
+
+        Divider()
+
+        Button(role: .destructive) {
+            deleteSheet(at: idx)
+        } label: {
+            Label(loc.text(es: "Eliminar hoja", en: "Delete Sheet"), systemImage: "trash")
+        }
+        .disabled(totalCount <= 1)
+    }
+
+    private var renameSheetPopoverContent: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(loc.text(es: "Renombrar hoja", en: "Rename Sheet"))
+                .font(.system(size: 12, weight: .semibold))
+            TextField(loc.text(es: "Nombre de la hoja…", en: "Sheet name…"), text: $renameSheetDraft)
+                .textFieldStyle(.roundedBorder)
+                .frame(width: 220)
+                .onSubmit { commitRenameSheet() }
+            HStack {
+                Spacer()
+                Button(loc.text(es: "Cancelar", en: "Cancel")) {
+                    isRenameSheetPresented = false
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                Button(loc.text(es: "Guardar", en: "Save")) {
+                    commitRenameSheet()
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+            }
+        }
+        .padding(12)
+        .environment(\.colorScheme, .light)
+    }
+
+    // MARK: - Gestión de Pestañas de Hoja (Feature #10: Agregar, Renombrar, Duplicar, Mover, Color, Eliminar)
+
+    private func uniqueSheetName(base: String, existing: [XLSXSheetModel]) -> String {
+        let used = Set(existing.map { $0.name.lowercased() })
+        if !used.contains(base.lowercased()) { return base }
+        var n = 2
+        while used.contains("\(base) \(n)".lowercased()) { n += 1 }
+        return "\(base) \(n)"
+    }
+
+    private func addNewSheet() {
+        guard var wb = workbook else { return }
+        let basePrefix = loc.text(es: "Hoja", en: "Sheet")
+        var n = wb.sheets.count + 1
+        let usedNames = Set(wb.sheets.map { $0.name.lowercased() })
+        while usedNames.contains("\(basePrefix)\(n)".lowercased()) { n += 1 }
+        let name = "\(basePrefix)\(n)"
+        let newSheet = XLSXSheetModel(
+            id: "new_sheet_\(UUID().uuidString)",
+            name: name,
+            archivePath: "",
+            table: SpreadsheetTableData(sheetName: name, rows: [[""]]),
+            isModified: true
+        )
+        wb.sheets.append(newSheet)
+        wb.hasStructuralSheetChanges = true
+        workbook = wb
+        activeSheetIndex = wb.sheets.count - 1
+        hasUnsavedChanges = true
+        showToast(loc.text(es: "Hoja «\(name)» agregada", en: "Added sheet \"\(name)\""))
+    }
+
+    private func commitRenameSheet() {
+        isRenameSheetPresented = false
+        guard var wb = workbook, renameSheetIndex >= 0, renameSheetIndex < wb.sheets.count else { return }
+        let invalidChars = CharacterSet(charactersIn: ":\\/?*[]")
+        let cleaned = renameSheetDraft
+            .components(separatedBy: invalidChars)
+            .joined(separator: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return }
+        let finalName = String(cleaned.prefix(31))
+        wb.sheets[renameSheetIndex].name = finalName
+        wb.sheets[renameSheetIndex].table.sheetName = finalName
+        wb.sheets[renameSheetIndex].isModified = true
+        wb.hasStructuralSheetChanges = true
+        workbook = wb
+        hasUnsavedChanges = true
+        showToast(loc.text(es: "Hoja renombrada a «\(finalName)»", en: "Sheet renamed to \"\(finalName)\""))
+    }
+
+    private func duplicateSheet(at idx: Int) {
+        guard var wb = workbook, idx >= 0, idx < wb.sheets.count else { return }
+        let src = wb.sheets[idx]
+        let copyName = uniqueSheetName(base: "\(src.name) (\(loc.text(es: "copia", en: "copy")))", existing: wb.sheets)
+        var tableCopy = src.table
+        tableCopy.sheetName = copyName
+        let dup = XLSXSheetModel(
+            id: "dup_sheet_\(UUID().uuidString)",
+            name: copyName,
+            archivePath: "",
+            table: tableCopy,
+            isModified: true
+        )
+        wb.sheets.insert(dup, at: idx + 1)
+        wb.hasStructuralSheetChanges = true
+        workbook = wb
+        activeSheetIndex = idx + 1
+        hasUnsavedChanges = true
+        showToast(loc.text(es: "Hoja duplicada", en: "Sheet duplicated"))
+    }
+
+    private func moveSheet(at idx: Int, delta: Int) {
+        guard var wb = workbook else { return }
+        let dest = idx + delta
+        guard idx >= 0, idx < wb.sheets.count, dest >= 0, dest < wb.sheets.count else { return }
+        let item = wb.sheets.remove(at: idx)
+        wb.sheets.insert(item, at: dest)
+        wb.hasStructuralSheetChanges = true
+        workbook = wb
+        activeSheetIndex = dest
+        hasUnsavedChanges = true
+    }
+
+    private func setSheetTabColor(at idx: Int, hex: String?) {
+        guard var wb = workbook, idx >= 0, idx < wb.sheets.count else { return }
+        wb.sheets[idx].table.tabColorHex = hex
+        wb.sheets[idx].isModified = true
+        workbook = wb
+        hasUnsavedChanges = true
+    }
+
+    private func deleteSheet(at idx: Int) {
+        guard var wb = workbook, wb.sheets.count > 1, idx >= 0, idx < wb.sheets.count else { return }
+        let removedName = wb.sheets[idx].name
+        wb.sheets.remove(at: idx)
+        wb.hasStructuralSheetChanges = true
+        workbook = wb
+        activeSheetIndex = min(activeSheetIndex, wb.sheets.count - 1)
+        hasUnsavedChanges = true
+        showToast(loc.text(es: "Hoja «\(removedName)» eliminada", en: "Deleted sheet \"\(removedName)\""))
     }
 
     // MARK: - Carga y Guardado
@@ -734,6 +993,7 @@ public struct OfficeExcelPreviewView: View {
             }
             if destinationURL == fileURL {
                 for i in wb.sheets.indices { wb.sheets[i].isModified = false }
+                wb.hasStructuralSheetChanges = false
                 workbook = wb
                 hasUnsavedChanges = false
             }

@@ -1688,22 +1688,36 @@ struct ComprehensiveValidationTests {
 
     // MARK: - 11. Unified Preview Ribbon & Preview Document Engines (4 tests)
 
-    @Test("35. PreviewUnifiedToolbar exposes Office fonts, size stepping, zoom presets, and color swatches")
+    @Test("35. PreviewUnifiedToolbar exposes 42 Office/Google fonts, catalog/resolver, size stepping, zoom presets, and color swatches")
     @MainActor
     func test35_PreviewUnifiedToolbarHelpersAndPalettes() {
-        // 1) PreviewFontFamily completeness, matching, monospace classification, and NSFont resolution
-        #expect(PreviewFontFamily.allCases.count == 12)
+        // 1) PreviewFontFamily completeness (42 cases), categories, catalog, and metric-compatible resolver
+        #expect(PreviewFontFamily.allCases.count == 42)
+        #expect(PreviewFontCategory.allCases.count == 4)
+        #expect(PreviewFontCatalog.curatedSections.count == 4)
+        #expect(!PreviewFontCatalog.allInstalledMacFonts.isEmpty)
         #expect(PreviewFontFamily.matching(familyName: "Georgia") == .georgia)
         #expect(PreviewFontFamily.matching(familyName: "  helvetica neue ") == .helveticaNeue)
+        #expect(PreviewFontFamily.matching(familyName: "Calibri") == .calibri)
+        #expect(PreviewFontFamily.matching(familyName: "Aptos") == .aptos)
         #expect(PreviewFontFamily.matching(familyName: "Sistema") == .system)
         #expect(PreviewFontFamily.matching(familyName: ".AppleSystemUIFont") == .system)
         #expect(PreviewFontFamily.matching(familyName: "UnknownCustomFont") == .system)
         #expect(PreviewFontFamily.menlo.isMonospaced == true)
         #expect(PreviewFontFamily.sfMono.isMonospaced == true)
         #expect(PreviewFontFamily.courierNew.isMonospaced == true)
+        #expect(PreviewFontFamily.consolas.isMonospaced == true)
         #expect(PreviewFontFamily.georgia.isMonospaced == false)
         #expect(PreviewFontFamily.arial.nsFont(size: 14, weight: .bold).pointSize == 14)
         #expect(!PreviewFontFamily.system.displayName.isEmpty)
+
+        // Metric-compatible Windows/Office/Google font resolution
+        for fam in ["Calibri", "Aptos", "Cambria", "Segoe UI", "Consolas", "Roboto", "Inter", "Garamond"] {
+            let resolved = PreviewFontResolver.resolveNSFont(familyName: fam, size: 13, weight: .regular, italic: false)
+            #expect(abs(resolved.pointSize - 13) < 0.5, "Expected 13pt resolved font for \(fam)")
+            let boldItalic = PreviewFontResolver.resolveNSFont(familyName: fam, size: 15, weight: .bold, italic: true)
+            #expect(abs(boldItalic.pointSize - 15) < 0.5)
+        }
 
         // 2) PreviewFontControls.previousSize / nextSize stepping and clamping
         #expect(PreviewFontControls.standardSizes.first == 8)
@@ -2080,11 +2094,14 @@ struct ComprehensiveValidationTests {
         #expect(freshOfficePrefs.defaultOpenMode == .editor)
         #expect(freshOfficePrefs.shouldOpenInOriginalView == false)
 
-        // 4) ReleaseNotesCatalog includes the unified Quick Look ribbon update in ES & EN
+        // 4) ReleaseNotesCatalog includes latest v3.0.3 & unified Quick Look ribbon entries in ES & EN
         let latestSection = try #require(ReleaseNotesCatalog.sections.first)
-        #expect(latestSection.semanticVersion == "3.0.2")
-        #expect(latestSection.items.contains { $0.id == "quicklook-unified-office-ribbon" })
-        #expect(latestSection.items.contains { $0.id == "quicklook-native-image-editor" })
+        #expect(latestSection.semanticVersion == "3.0.3")
+        #expect(latestSection.items.contains { $0.id == "quicklook-white-office-or-google-drive-ribbon" })
+        #expect(latestSection.items.contains { $0.id == "double-click-copy-and-open-in-google-drive" })
+        let allItemIDs = Set(ReleaseNotesCatalog.sections.flatMap(\.items).map(\.id))
+        #expect(allItemIDs.contains("quicklook-unified-office-ribbon"))
+        #expect(allItemIDs.contains("quicklook-native-image-editor"))
 
         // 5) Zero @State rule across all Swift sources under Sources/
         let sourcesDir = repoRootURL.appendingPathComponent("Sources", isDirectory: true)
@@ -2639,5 +2656,838 @@ struct ComprehensiveValidationTests {
             }
         }
         #expect(reloadedAttachmentCount >= 1)
+    }
+
+    // MARK: - 12. White Office/Drive Ribbon, Ruler, Double-Click Drive & Pro Engine Tests (4 tests)
+
+    @Test("41. OfficePreferences persists ribbon style, Word ruler settings, and per-type Double-Click to Google Drive rules")
+    @MainActor
+    func test41_OfficePreferencesRibbonRulerAndDoubleClickGoogleDrive() throws {
+        let suiteName = "com.macfileexplorer.test.officeprefs.v303.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let prefs = OfficePreferences(defaults: defaults)
+        #expect(prefs.ribbonVisualStyle == .microsoftOffice)
+        #expect(prefs.wordShowRuler == true)
+        #expect(prefs.wordRulerUnit == .centimeters)
+        #expect(prefs.doubleClickOpensInGoogleDrive == false)
+        #expect(prefs.doubleClickDriveWord == true)
+        #expect(prefs.doubleClickDriveExcel == true)
+        #expect(prefs.doubleClickDrivePowerPoint == true)
+        #expect(prefs.doubleClickDrivePDF == true)
+        #expect(prefs.isDefaultConfiguration == true)
+
+        // When master switch is OFF, double-click never redirects to Drive
+        let docxURL = URL(fileURLWithPath: "/tmp/report.docx")
+        let xlsxURL = URL(fileURLWithPath: "/tmp/budget.xlsx")
+        let csvURL = URL(fileURLWithPath: "/tmp/data.csv")
+        let pptxURL = URL(fileURLWithPath: "/tmp/slides.pptx")
+        let pdfURL = URL(fileURLWithPath: "/tmp/contract.pdf")
+        let pngURL = URL(fileURLWithPath: "/tmp/photo.png")
+        let txtURL = URL(fileURLWithPath: "/tmp/notes.txt")
+
+        #expect(prefs.shouldOpenInGoogleDriveOnDoubleClick(url: docxURL) == false)
+        #expect(prefs.shouldOpenInGoogleDriveOnDoubleClick(url: pdfURL) == false)
+
+        // Enable master switch & switch ribbon/ruler settings
+        prefs.ribbonVisualStyle = .googleDrive
+        prefs.wordShowRuler = false
+        prefs.wordRulerUnit = .inches
+        prefs.doubleClickOpensInGoogleDrive = true
+        #expect(prefs.isDefaultConfiguration == false)
+
+        // Positive cases across all 4 supported categories
+        #expect(prefs.shouldOpenInGoogleDriveOnDoubleClick(url: docxURL) == true)
+        #expect(prefs.shouldOpenInGoogleDriveOnDoubleClick(url: xlsxURL) == true)
+        #expect(prefs.shouldOpenInGoogleDriveOnDoubleClick(url: csvURL) == true)
+        #expect(prefs.shouldOpenInGoogleDriveOnDoubleClick(url: pptxURL) == true)
+        #expect(prefs.shouldOpenInGoogleDriveOnDoubleClick(url: pdfURL) == true)
+
+        // Negative cases: non-Office/PDF files never redirect
+        #expect(prefs.shouldOpenInGoogleDriveOnDoubleClick(url: pngURL) == false)
+        #expect(prefs.shouldOpenInGoogleDriveOnDoubleClick(url: txtURL) == false)
+
+        // Per-category toggles respected independently
+        prefs.doubleClickDrivePDF = false
+        prefs.doubleClickDriveExcel = false
+        #expect(prefs.shouldOpenInGoogleDriveOnDoubleClick(url: pdfURL) == false)
+        #expect(prefs.shouldOpenInGoogleDriveOnDoubleClick(url: xlsxURL) == false)
+        #expect(prefs.shouldOpenInGoogleDriveOnDoubleClick(url: csvURL) == false)
+        #expect(prefs.shouldOpenInGoogleDriveOnDoubleClick(url: docxURL) == true)
+        #expect(prefs.shouldOpenInGoogleDriveOnDoubleClick(url: pptxURL) == true)
+
+        // Persistence across fresh instance backed by the same UserDefaults suite
+        let reloaded = OfficePreferences(defaults: defaults)
+        #expect(reloaded.ribbonVisualStyle == .googleDrive)
+        #expect(reloaded.wordShowRuler == false)
+        #expect(reloaded.wordRulerUnit == .inches)
+        #expect(reloaded.doubleClickOpensInGoogleDrive == true)
+        #expect(reloaded.doubleClickDrivePDF == false)
+        #expect(reloaded.doubleClickDriveExcel == false)
+
+        // Reset restores defaults cleanly
+        reloaded.resetToDefaults()
+        #expect(reloaded.ribbonVisualStyle == .microsoftOffice)
+        #expect(reloaded.wordShowRuler == true)
+        #expect(reloaded.wordRulerUnit == .centimeters)
+        #expect(reloaded.doubleClickOpensInGoogleDrive == false)
+        #expect(reloaded.doubleClickDrivePDF == true)
+
+        // Google Workspace file icons (Docs, Sheets, Slides, Drive PDF)
+        #expect(FileIconProvider.shared.googleWorkspaceIcon(forExtension: "docx", size: 24) != nil)
+        #expect(FileIconProvider.shared.googleWorkspaceIcon(forExtension: "xlsx", size: 24) != nil)
+        #expect(FileIconProvider.shared.googleWorkspaceIcon(forExtension: "pptx", size: 24) != nil)
+        #expect(FileIconProvider.shared.googleWorkspaceIcon(forExtension: "pdf", size: 24) != nil)
+        #expect(FileIconProvider.shared.googleWorkspaceIcon(forExtension: "txt", size: 24) == nil)
+        let savedMaster = OfficePreferences.shared.doubleClickOpensInGoogleDrive
+        let savedWord = OfficePreferences.shared.doubleClickDriveWord
+        let savedExcel = OfficePreferences.shared.doubleClickDriveExcel
+        let savedPPT = OfficePreferences.shared.doubleClickDrivePowerPoint
+        defer {
+            OfficePreferences.shared.doubleClickOpensInGoogleDrive = savedMaster
+            OfficePreferences.shared.doubleClickDriveWord = savedWord
+            OfficePreferences.shared.doubleClickDriveExcel = savedExcel
+            OfficePreferences.shared.doubleClickDrivePowerPoint = savedPPT
+        }
+        OfficePreferences.shared.doubleClickOpensInGoogleDrive = true
+        OfficePreferences.shared.doubleClickDriveWord = true
+        OfficePreferences.shared.doubleClickDriveExcel = true
+        OfficePreferences.shared.doubleClickDrivePowerPoint = false
+        #expect(FileIconProvider.shared.googleWorkspaceIconIfConfigured(for: docxURL, size: 24) != nil)
+        #expect(FileIconProvider.shared.googleWorkspaceIconIfConfigured(for: xlsxURL, size: 24) != nil)
+        #expect(FileIconProvider.shared.googleWorkspaceIconIfConfigured(for: pptxURL, size: 24) == nil)
+        #expect(reloaded.isDefaultConfiguration == true)
+    }
+
+    @Test("42. DOCXDocumentEngine resolves Office fonts and persists updated margins, headers/footers, and multi-column layout")
+    @MainActor
+    func test42_DOCXDocumentEngineOfficeFontsMarginsHeadersFootersAndColumns() throws {
+        let sandbox = try makeSandbox()
+        defer { try? FileManager.default.removeItem(at: sandbox) }
+
+        // 1) Office font metric-compatible resolution
+        for family in ["Calibri", "Aptos", "Cambria", "Segoe UI", "Consolas"] {
+            let font = DOCXDocumentEngine.resolveNSFont(family: family, size: 12, bold: true, italic: false)
+            #expect(abs(font.pointSize - 12.0) < 0.5, "Expected 12pt resolved NSFont for \(family)")
+        }
+
+        // 2) Create & save .docx with custom asymmetric margins, header, footer, watermark, and 2-column layout
+        let bodyAttrs: [NSAttributedString.Key: Any] = [
+            .font: DOCXDocumentEngine.resolveNSFont(family: "Calibri", size: 12, bold: false, italic: false),
+            .docxOriginalFontFamily: "Calibri",
+            .foregroundColor: NSColor.black
+        ]
+        let content = NSAttributedString(
+            string: "Quarterly Strategy Brief\nSecond paragraph inside multi-column document.",
+            attributes: bodyAttrs
+        )
+        let customLayout = DOCXPageLayout(
+            pageWidthPt: 612,
+            pageHeightPt: 792,
+            marginTopPt: 60,
+            marginRightPt: 54,
+            marginBottomPt: 64,
+            marginLeftPt: 108,
+            isLandscape: false,
+            headerText: "Confidential Board Memo",
+            footerText: "Page Footer 2026",
+            columnCount: 2,
+            watermarkText: "DRAFT"
+        )
+        let docURL = sandbox.appendingPathComponent("columns_headers_margins.docx")
+        try DOCXDocumentEngine.save(
+            attributedString: content,
+            pageLayout: customLayout,
+            themeFonts: DOCXThemeFonts(majorLatin: "Aptos", minorLatin: "Calibri"),
+            sourceURL: nil,
+            to: docURL
+        )
+
+        let loaded = try DOCXDocumentEngine.load(url: docURL)
+        #expect(abs(loaded.pageLayout.marginLeftPt - 108.0) < 0.5)
+        #expect(abs(loaded.pageLayout.marginRightPt - 54.0) < 0.5)
+        #expect(abs(loaded.pageLayout.marginTopPt - 60.0) < 0.5)
+        #expect(abs(loaded.pageLayout.marginBottomPt - 64.0) < 0.5)
+        #expect(loaded.pageLayout.columnCount == 2)
+        #expect(loaded.pageLayout.headerText?.contains("Confidential Board Memo") == true)
+        #expect(loaded.pageLayout.footerText?.contains("Page Footer 2026") == true)
+
+        // Verify original Calibri family metadata survived round-trip
+        let textNS = loaded.attributedString.string as NSString
+        let range = textNS.range(of: "Quarterly Strategy Brief")
+        #expect(range.location != NSNotFound)
+        let savedFamily = loaded.attributedString.attribute(.docxOriginalFontFamily, at: range.location, effectiveRange: nil) as? String
+        #expect(savedFamily == "Calibri")
+    }
+
+    @Test("43. CSVDocumentEngine & XLSXDocumentEngine support merges, borders, split/fill/stats/conditionals, and full XLSX round-trip")
+    func test43_SpreadsheetProHelpersAndXLSXRoundTrip() throws {
+        let sandbox = try makeSandbox()
+        defer { try? FileManager.default.removeItem(at: sandbox) }
+
+        // 1) Model helpers: merge/unmerge, borders, splitColumnToColumns, seriesFillDown, duplicates, conditionals, stats, adjustDecimals
+        var table = SpreadsheetTableData(
+            sheetName: "Overview",
+            rows: [
+                ["FullName", "Metric", "Series"],
+                ["Ada,Lovelace", "10", "1"],
+                ["Alan,Turing", "-5", "2"],
+                ["Grace,Hopper", "10", ""],
+                ["Linus,Torvalds", "30", ""]
+            ]
+        )
+
+        // Merge & unmerge
+        let mergeRange = SpreadsheetCellRange(startRow: 0, startCol: 0, endRow: 0, endCol: 1)
+        #expect(table.mergeCells(in: mergeRange) == true)
+        #expect(table.mergedRanges.contains(mergeRange))
+        #expect(table.unmergeCells(overlapping: mergeRange) == 1)
+        #expect(table.mergedRanges.isEmpty)
+
+        // Re-apply a merge to test XLSX persistence later
+        let titleMerge = SpreadsheetCellRange(startRow: 0, startCol: 0, endRow: 0, endCol: 1)
+        _ = table.mergeCells(in: titleMerge)
+
+        // Border preset
+        let borderedCoords: Set<SpreadsheetCellCoord> = [
+            SpreadsheetCellCoord(row: 1, col: 1),
+            SpreadsheetCellCoord(row: 2, col: 1)
+        ]
+        table.applyBorderPreset(.topAndDoubleBottom, to: borderedCoords, colorHex: "1E3A8A")
+        #expect(table.styles[SpreadsheetCellCoord(row: 1, col: 1)]?.borders?.top == .thin)
+        #expect(table.styles[SpreadsheetCellCoord(row: 2, col: 1)]?.borders?.bottom == .double)
+
+        // Series fill down (1, 2 -> 3, 4)
+        let seriesCoords: Set<SpreadsheetCellCoord> = [
+            SpreadsheetCellCoord(row: 1, col: 2),
+            SpreadsheetCellCoord(row: 2, col: 2),
+            SpreadsheetCellCoord(row: 3, col: 2),
+            SpreadsheetCellCoord(row: 4, col: 2)
+        ]
+        let filled = table.seriesFillDown(in: seriesCoords)
+        #expect(filled == 2)
+        #expect(table.value(at: 3, col: 2) == "3")
+        #expect(table.value(at: 4, col: 2) == "4")
+
+        // Duplicates & conditional overlays
+        let metricCoords = (1...4).map { SpreadsheetCellCoord(row: $0, col: 1) }
+        let dupes = table.duplicateCoords(in: metricCoords)
+        #expect(dupes.contains(SpreadsheetCellCoord(row: 1, col: 1)))
+        #expect(dupes.contains(SpreadsheetCellCoord(row: 3, col: 1)))
+        #expect(!dupes.contains(SpreadsheetCellCoord(row: 2, col: 1)))
+
+        table.conditionalRules = [
+            SpreadsheetConditionalRule(kind: .positiveNegative, columnIndex: 1)
+        ]
+        let overlays = table.evaluateConditionalOverlays(startRow: 1)
+        #expect(overlays[SpreadsheetCellCoord(row: 1, col: 1)] != nil)
+        #expect(overlays[SpreadsheetCellCoord(row: 2, col: 1)] != nil)
+        #expect(overlays[SpreadsheetCellCoord(row: 1, col: 1)]?.fillHex != overlays[SpreadsheetCellCoord(row: 2, col: 1)]?.fillHex)
+
+        // Advanced stats & adjustDecimals
+        let advStats = SpreadsheetTableData.computeAdvancedStats(for: ["10", "-5", "10", "30"])
+        #expect(advStats.numericCount == 4)
+        #expect(advStats.uniqueCount == 3)
+        #expect(abs(advStats.sum - 45.0) < 0.001)
+        #expect(abs(advStats.median - 10.0) < 0.001)
+        #expect(advStats.stdDev > 0)
+        #expect(SpreadsheetNumberFormat.adjustDecimals(raw: "12.5", delta: 1) == "12.50")
+        #expect(SpreadsheetNumberFormat.adjustDecimals(raw: "12.50", delta: -1) == "12.5")
+
+        // Split column to columns on a copy
+        var splitTable = SpreadsheetTableData(rows: [["Name"], ["Ada,Lovelace"], ["Alan,Turing"]])
+        let addedCols = splitTable.splitColumnToColumns(colIdx: 0, delimiter: ",", startRow: 1)
+        #expect(addedCols == 1)
+        #expect(splitTable.value(at: 1, col: 0) == "Ada")
+        #expect(splitTable.value(at: 1, col: 1) == "Lovelace")
+
+        // 2) Full XLSX round-trip: freeze panes, merged ranges, borders, tabColor, protection, hyperlinks, notes, structural sheet edits
+        table.frozenRows = 1
+        table.frozenColumns = 1
+        table.tabColorHex = "107C41"
+        table.isProtected = true
+        table.hyperlinks[SpreadsheetCellCoord(row: 1, col: 0)] = "https://example.com/ada"
+        table.notes[SpreadsheetCellCoord(row: 2, col: 1)] = "Verify negative adjustment"
+
+        let initialURL = sandbox.appendingPathComponent("pro_features_initial.xlsx")
+        let initialWB = XLSXWorkbookModel(
+            sourceURL: initialURL,
+            sheets: [
+                XLSXSheetModel(
+                    name: "Overview",
+                    archivePath: "xl/worksheets/sheet1.xml",
+                    table: table,
+                    isModified: true
+                )
+            ]
+        )
+        try XLSXDocumentEngine.createNew(workbook: initialWB, to: initialURL)
+
+        var loadedWB = try XLSXDocumentEngine.load(from: initialURL)
+        #expect(loadedWB.sheets.count == 1)
+        let s0 = loadedWB.sheets[0].table
+        #expect(s0.frozenRows == 1)
+        #expect(s0.frozenColumns == 1)
+        #expect(s0.mergedRanges.contains(titleMerge))
+        #expect(s0.tabColorHex?.uppercased() == "107C41")
+        #expect(s0.isProtected == true)
+        #expect(s0.hyperlinks[SpreadsheetCellCoord(row: 1, col: 0)] == "https://example.com/ada")
+        #expect(s0.notes[SpreadsheetCellCoord(row: 2, col: 1)]?.contains("Verify negative adjustment") == true)
+        #expect(s0.styles[SpreadsheetCellCoord(row: 2, col: 1)]?.borders?.bottom == .double)
+
+        // Structural sheet edit: rename Sheet 1 & append a new Sheet 2 via save(workbook:to:)
+        loadedWB.sheets[0].name = "Renamed Main"
+        loadedWB.sheets[0].isModified = true
+        loadedWB.sheets.append(
+            XLSXSheetModel(
+                name: "Summary Tab",
+                archivePath: "xl/worksheets/sheet2.xml",
+                table: SpreadsheetTableData(sheetName: "Summary Tab", rows: [["KPI", "Value"], ["ARR", "500"]]),
+                isModified: true
+            )
+        )
+        loadedWB.hasStructuralSheetChanges = true
+
+        let resavedURL = sandbox.appendingPathComponent("pro_features_resaved.xlsx")
+        try XLSXDocumentEngine.save(workbook: loadedWB, to: resavedURL)
+
+        let reloadedWB = try XLSXDocumentEngine.load(from: resavedURL)
+        #expect(reloadedWB.sheets.count == 2)
+        #expect(reloadedWB.sheets[0].name == "Renamed Main")
+        #expect(reloadedWB.sheets[1].name == "Summary Tab")
+        #expect(reloadedWB.sheets[1].table.value(at: 1, col: 1) == "500")
+        #expect(reloadedWB.sheets[0].table.frozenRows == 1)
+        #expect(reloadedWB.sheets[0].table.mergedRanges.contains(titleMerge))
+        #expect(reloadedWB.sheets[0].table.isProtected == true)
+        #expect(reloadedWB.sheets[0].table.hyperlinks[SpreadsheetCellCoord(row: 1, col: 0)] == "https://example.com/ada")
+        #expect(reloadedWB.sheets[0].table.notes[SpreadsheetCellCoord(row: 2, col: 1)]?.contains("Verify negative adjustment") == true)
+    }
+
+    @Test("44. PPTXDocumentEngine persists shapes, rotation, gradients, transitions, hidden slides, sections, mini tables, and Office fonts")
+    func test44_PPTXDocumentEngineProFeaturesRoundTrip() throws {
+        let sandbox = try makeSandbox()
+        defer { try? FileManager.default.removeItem(at: sandbox) }
+
+        // Minimal 1-slide base .pptx archive
+        let rawDir = sandbox.appendingPathComponent("raw_pro_pptx", isDirectory: true)
+        let fm = FileManager.default
+        func writePart(_ relPath: String, _ xml: String) throws {
+            let url = rawDir.appendingPathComponent(relPath)
+            try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(xml.utf8).write(to: url, options: .atomic)
+        }
+        try writePart("[Content_Types].xml", """
+        <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+        <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+          <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+          <Default Extension="xml" ContentType="application/xml"/>
+          <Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/>
+          <Override PartName="/ppt/slides/slide1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>
+        </Types>
+        """)
+        try writePart("_rels/.rels", """
+        <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+        <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+          <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="ppt/presentation.xml"/>
+        </Relationships>
+        """)
+        try writePart("ppt/presentation.xml", """
+        <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+        <p:presentation xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
+          <p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst>
+          <p:sldSz cx="9144000" cy="5143500"/>
+        </p:presentation>
+        """)
+        try writePart("ppt/_rels/presentation.xml.rels", """
+        <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+        <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+          <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/>
+        </Relationships>
+        """)
+        try writePart("ppt/slides/slide1.xml", """
+        <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+        <p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
+          <p:cSld>
+            <p:spTree>
+              <p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>
+              <p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>
+              <p:sp>
+                <p:nvSpPr><p:cNvPr id="2" name="Title 1"/><p:cNvSpPr/><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>
+                <p:spPr><a:xfrm><a:off x="457200" y="274638"/><a:ext cx="8229600" cy="1143000"/></a:xfrm></p:spPr>
+                <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US" sz="2800"><a:latin typeface="Calibri"/></a:rPr><a:t>Executive Deck</a:t></a:r></a:p></p:txBody>
+              </p:sp>
+            </p:spTree>
+          </p:cSld>
+        </p:sld>
+        """)
+
+        let sourcePPTX = sandbox.appendingPathComponent("pro_deck_source.pptx")
+        try OOXMLArchiveUtility.zip(directory: rawDir, to: sourcePPTX)
+
+        var deck = try PPTXDocumentEngine.load(from: sourcePPTX)
+        #expect(deck.slides.count == 1)
+        #expect(deck.slides[0].textBoxes.first?.fontFamily == "Calibri")
+
+        // Mutate Slide 1: Office font Aptos, rotated roundedRectangle shape, gradient background, fade transition, section header, hidden flag, and mini table
+        deck.slides[0].textBoxes[0].fontFamily = "Aptos"
+        deck.slides[0].textBoxes.append(
+            PPTXTextBox(
+                normRect: CGRect(x: 0.10, y: 0.30, width: 0.35, height: 0.20),
+                text: "Key Milestone",
+                fontFamily: "Calibri",
+                fontSizePt: 16,
+                isBold: true,
+                textColorHex: "FFFFFF",
+                fillColorHex: "1D4ED8",
+                didModifyFill: true,
+                shapeKind: .roundedRectangle,
+                borderColorHex: "93C5FD",
+                borderWidthPt: 2,
+                rotationDegrees: 15,
+                didModifyStyleOrGeometry: true
+            )
+        )
+        deck.slides[0].gradientBackground = PPTXGradientBackground(startHex: "0F172A", endHex: "1E3A8A", angleDegrees: 135)
+        deck.slides[0].didModifyBackground = true
+        deck.slides[0].transition = .fade
+        deck.slides[0].isHidden = true
+        deck.slides[0].sectionTitle = "Executive Summary"
+        deck.slides[0].tables.append(
+            PPTXSlideTable(
+                normRect: CGRect(x: 0.50, y: 0.30, width: 0.42, height: 0.35),
+                rows: [["Quarter", "Revenue"], ["Q3", "$1.2M"], ["Q4", "$1.8M"]],
+                headerFillHex: "1D4ED8",
+                fontFamily: "Calibri",
+                isNewlyAdded: true
+            )
+        )
+        deck.slides[0].isModified = true
+
+        let savedPPTX = sandbox.appendingPathComponent("pro_deck_saved.pptx")
+        try PPTXDocumentEngine.save(presentation: deck, to: savedPPTX)
+
+        let reloaded = try PPTXDocumentEngine.load(from: savedPPTX)
+        #expect(reloaded.slides.count == 1)
+        let s = reloaded.slides[0]
+        #expect(s.isHidden == true)
+        #expect(s.transition == .fade)
+        #expect(s.sectionTitle == "Executive Summary")
+        #expect(s.gradientBackground?.startHex.uppercased() == "0F172A")
+        #expect(s.gradientBackground?.endHex.uppercased() == "1E3A8A")
+        #expect(s.textBoxes.first?.fontFamily == "Aptos")
+
+        let reloadedShape = try #require(s.textBoxes.first(where: { $0.text.contains("Key Milestone") }))
+        #expect(reloadedShape.shapeKind == .roundedRectangle)
+        #expect(reloadedShape.fontFamily == "Calibri")
+        #expect(abs(reloadedShape.rotationDegrees - 15.0) < 1.0)
+
+        let reloadedTable = try #require(s.tables.first)
+        #expect(reloadedTable.rowCount == 3)
+        #expect(reloadedTable.rows[2][1] == "$1.8M")
+    }
+
+    @Test("Test 45: Validación integral de archivos .xls (BIFF8 multi-hoja, estilos, celdas vacías, combinadas, paneles inmovilizados, HTML-XLS y SpreadsheetML)")
+    func xlsEngineRoundTripAndVariants() throws {
+        let sandbox = FileManager.default.temporaryDirectory
+            .appendingPathComponent("MacFileExplorer_XLS_Test45_\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: sandbox, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: sandbox) }
+
+        // 1. Round-trip BIFF8 (.xls) multi-hoja con estilos, fuentes, colores, celdas combinadas, filas vacías con estilo y freeze panes
+        let c00 = SpreadsheetCellCoord(row: 0, col: 0)
+        let c10 = SpreadsheetCellCoord(row: 1, col: 0)
+        let c11 = SpreadsheetCellCoord(row: 1, col: 1)
+        let c12 = SpreadsheetCellCoord(row: 1, col: 2)
+        let c20 = SpreadsheetCellCoord(row: 2, col: 0) // celda vacía con formato de fondo
+
+        let sheet0Table = SpreadsheetTableData(
+            sheetName: "Resumen 2026",
+            rows: [
+                ["Reporte Financiero", "", ""],
+                ["Concepto", "1250.5", "TRUE"],
+                ["", "0042", ""]
+            ],
+            styles: [
+                c00: SpreadsheetCellStyle(
+                    isBold: true,
+                    isItalic: false,
+                    alignment: .center,
+                    textColorHex: "FFFFFF",
+                    fillColorHex: "0066CC",
+                    fontFamily: "Calibri",
+                    fontSize: 14,
+                    verticalAlignment: .middle
+                ),
+                c10: SpreadsheetCellStyle(
+                    isBold: false,
+                    isItalic: true,
+                    alignment: .leading,
+                    fontFamily: "Arial",
+                    fontSize: 11,
+                    isStrikethrough: true
+                ),
+                c11: SpreadsheetCellStyle(
+                    alignment: .trailing
+                ),
+                c20: SpreadsheetCellStyle(
+                    fillColorHex: "FFFF99"
+                )
+            ],
+            mergedRanges: [SpreadsheetCellRange(startRow: 0, startCol: 0, endRow: 0, endCol: 2)],
+            frozenRows: 1,
+            frozenColumns: 1
+        )
+
+        let sheet1Table = SpreadsheetTableData(
+            sheetName: "Detalle",
+            rows: [
+                ["ID", "Estado"],
+                ["A-1", "OK"]
+            ]
+        )
+
+        let wb = XLSXWorkbookModel(
+            sourceURL: sandbox.appendingPathComponent("input.xls"),
+            sheets: [
+                XLSXSheetModel(id: "s0", name: "Resumen 2026", archivePath: "xls/sheet0", table: sheet0Table, isModified: true),
+                XLSXSheetModel(id: "s1", name: "Detalle", archivePath: "xls/sheet1", table: sheet1Table, isModified: true)
+            ]
+        )
+
+        let xlsURL = sandbox.appendingPathComponent("validacion.xls")
+        try XLSDocumentEngine.save(workbook: wb, to: xlsURL)
+
+        let source = XLSDocumentEngine.resolveOriginalPreviewSource(for: xlsURL)
+        if case .nativeQuickLook(let resolvedURL) = source {
+            #expect(resolvedURL == xlsURL)
+        } else {
+            Issue.record("Se esperaba .nativeQuickLook para archivo BIFF8 .xls válido")
+        }
+
+        let reloaded = try XLSDocumentEngine.load(from: xlsURL)
+        #expect(reloaded.sheets.count == 2)
+        #expect(reloaded.sheets[0].name == "Resumen 2026")
+        #expect(reloaded.sheets[1].name == "Detalle")
+
+        let t0 = reloaded.sheets[0].table
+        #expect(t0.rows[0][0] == "Reporte Financiero")
+        #expect(t0.rows[1][0] == "Concepto")
+        #expect(t0.rows[1][1] == "1250.5")
+        #expect(t0.rows[1][2] == "TRUE")
+        #expect(t0.rows[2][1] == "0042")
+        #expect(t0.mergedRanges == [SpreadsheetCellRange(startRow: 0, startCol: 0, endRow: 0, endCol: 2)])
+        #expect(t0.frozenRows == 1)
+        #expect(t0.frozenColumns == 1)
+
+        let s00 = try #require(t0.styles[c00])
+        #expect(s00.isBold == true)
+        #expect(s00.alignment == .center)
+        #expect(s00.verticalAlignment == .middle)
+        #expect(s00.fontFamily == "Calibri")
+        #expect(abs((s00.fontSize ?? 0) - 14.0) < 0.1)
+        #expect(s00.textColorHex?.uppercased() == "FFFFFF")
+        #expect(s00.fillColorHex?.uppercased() == "0066CC")
+
+        let s10 = try #require(t0.styles[c10])
+        #expect(s10.isItalic == true)
+        #expect(s10.isStrikethrough == true)
+
+        let s20 = try #require(t0.styles[c20])
+        #expect(s20.fillColorHex?.uppercased() == "FFFF99")
+
+        // 2. HTML table exportado con extensión .xls (bancos / ERPs)
+        let htmlXLS = sandbox.appendingPathComponent("erp_export.xls")
+        let htmlContent = """
+        <html><body><table>
+          <tr><th>Cuenta</th><th>Monto</th></tr>
+          <tr><td>Caja</td><td>500</td></tr>
+        </table></body></html>
+        """
+        try htmlContent.write(to: htmlXLS, atomically: true, encoding: .utf8)
+        let htmlLoaded = try XLSDocumentEngine.load(from: htmlXLS)
+        #expect(htmlLoaded.sheets.count == 1)
+        #expect(htmlLoaded.sheets[0].table.rows[0] == ["Cuenta", "Monto"])
+        #expect(htmlLoaded.sheets[0].table.rows[1] == ["Caja", "500"])
+
+        // 3. XML SpreadsheetML 2003 con extensión .xls
+        let xmlXLS = sandbox.appendingPathComponent("legacy_2003.xls")
+        let xmlContent = """
+        <?xml version="1.0"?>
+        <Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">
+          <Worksheet ss:Name="Ventas">
+            <Table>
+              <Row><Cell><Data ss:Type="String">Producto</Data></Cell><Cell><Data ss:Type="Number">99</Data></Cell></Row>
+            </Table>
+          </Worksheet>
+        </Workbook>
+        """
+        try xmlContent.write(to: xmlXLS, atomically: true, encoding: .utf8)
+        let xmlLoaded = try XLSDocumentEngine.load(from: xmlXLS)
+        #expect(xmlLoaded.sheets.count == 1)
+        #expect(xmlLoaded.sheets[0].name == "Ventas")
+        #expect(xmlLoaded.sheets[0].table.rows[0] == ["Producto", "99"])
+    }
+
+    @Test("Test 46: Validación de sintaxis, indentado y formateo para .xml y .json (XMLDocumentEngine + JSONIndentationValidator)")
+    func xmlAndJSONFormatAndIndentationValidation() throws {
+        // 1. Routing enriquecido para .xml y .json
+        #expect(RichCodePreviewSupport.xmlExtensions.contains("xml"))
+        #expect(RichCodePreviewSupport.supportsRichPreview(for: URL(fileURLWithPath: "/tmp/config.xml")))
+        #expect(RichCodePreviewSupport.supportsRichPreview(for: URL(fileURLWithPath: "/tmp/data.json")))
+
+        // 2. JSON: validación de indentado (2 espacios vs 4 espacios vs tabs mezclados)
+        let valid2Spaces = "{\n  \"name\": \"MacFileExplorer\",\n  \"version\": 3\n}"
+        #expect(JSONIndentationValidator.validate(text: valid2Spaces, canonicalFormattedText: valid2Spaces, style: .twoSpaces) == nil)
+
+        let badIndentJSON = "{\n    \"name\": \"MacFileExplorer\",\n\t  \"version\": 3\n}"
+        let jsonIndentErr = try #require(JSONIndentationValidator.validate(
+            text: badIndentJSON,
+            canonicalFormattedText: valid2Spaces,
+            style: .twoSpaces
+        ))
+        #expect(jsonIndentErr.usesMixedTabsAndSpaces == true)
+        #expect(jsonIndentErr.line == 3)
+        #expect(jsonIndentErr.misindentedLineCount >= 1)
+
+        // 3. XML: validación de sintaxis con línea/columna exacta
+        let brokenXML = """
+        <config>
+          <server port="8080">
+            <host>localhost
+          </server>
+        </config>
+        """
+        let brokenReport = XMLDocumentEngine.validate(xmlString: brokenXML, expectedIndent: .twoSpaces)
+        #expect(brokenReport.isValidSyntax == false)
+        let xmlErr = try #require(brokenReport.syntaxError)
+        #expect(xmlErr.line >= 3)
+
+        // 4. XML bien formado pero con indentado inconsistente -> detecta y formatea limpio
+        let messyXML = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <config env="prod">
+        <database host="db.local">
+        \t  <port>5432</port>
+        </database>
+        </config>
+        """
+        let messyReport = XMLDocumentEngine.validate(xmlString: messyXML, expectedIndent: .twoSpaces)
+        #expect(messyReport.isValidSyntax == true)
+        #expect(messyReport.isValidIndentation == false)
+        let indentIssue = try #require(messyReport.indentationIssue)
+        #expect(indentIssue.usesMixedTabsAndSpaces == true)
+        #expect(indentIssue.line == 4)
+
+        let tree = try #require(messyReport.rootTree)
+        #expect(tree.name == "config")
+        #expect(tree.children.first?.name == "database")
+        #expect(messyReport.stats?.elementCount == 3)
+
+        let formatted2 = try XMLDocumentEngine.formatPretty(messyXML, indent: .twoSpaces)
+        let cleanReport2 = XMLDocumentEngine.validate(xmlString: formatted2, expectedIndent: .twoSpaces)
+        #expect(cleanReport2.isValidSyntax == true)
+        #expect(cleanReport2.isValidIndentation == true)
+
+        let formattedTab = try XMLDocumentEngine.formatPretty(messyXML, indent: .tab)
+        let cleanReportTab = XMLDocumentEngine.validate(xmlString: formattedTab, expectedIndent: .tab)
+        #expect(cleanReportTab.isValidSyntax == true)
+        #expect(cleanReportTab.isValidIndentation == true)
+
+        let minifiedXML = try XMLDocumentEngine.formatPretty(messyXML, indent: .minified)
+        #expect(!minifiedXML.contains("\n"))
+        let cleanReportMin = XMLDocumentEngine.validate(xmlString: minifiedXML, expectedIndent: .minified)
+        #expect(cleanReportMin.isValidSyntax == true)
+        #expect(cleanReportMin.isValidIndentation == true)
+    }
+
+    @Test("Test 47: PPTXDocumentEngine resuelve esquema de colores (schemeClr), herencia de slideLayout/slideMaster, defRPr y formas agrupadas (grpSp)")
+    func pptxThemeColorsLayoutInheritanceAndGroupedShapes() throws {
+        let sandbox = FileManager.default.temporaryDirectory
+            .appendingPathComponent("MacFileExplorer_PPTX_Test47_\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: sandbox, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: sandbox) }
+
+        let rootDir = sandbox.appendingPathComponent("deck", isDirectory: true)
+        let dirs = [
+            "_rels",
+            "ppt/_rels",
+            "ppt/theme",
+            "ppt/slideMasters/_rels",
+            "ppt/slideLayouts/_rels",
+            "ppt/slides/_rels"
+        ]
+        for d in dirs {
+            try FileManager.default.createDirectory(at: rootDir.appendingPathComponent(d), withIntermediateDirectories: true)
+        }
+
+        try """
+        <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+        <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+          <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+          <Default Extension="xml" ContentType="application/xml"/>
+          <Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/>
+          <Override PartName="/ppt/slides/slide1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>
+          <Override PartName="/ppt/slideLayouts/slideLayout1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml"/>
+          <Override PartName="/ppt/slideMasters/slideMaster1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml"/>
+          <Override PartName="/ppt/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/>
+        </Types>
+        """.write(to: rootDir.appendingPathComponent("[Content_Types].xml"), atomically: true, encoding: .utf8)
+
+        try """
+        <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+        <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+          <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="ppt/presentation.xml"/>
+        </Relationships>
+        """.write(to: rootDir.appendingPathComponent("_rels/.rels"), atomically: true, encoding: .utf8)
+
+        try """
+        <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+        <p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+          <p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst>
+          <p:sldSz cx="12192000" cy="6858000"/>
+        </p:presentation>
+        """.write(to: rootDir.appendingPathComponent("ppt/presentation.xml"), atomically: true, encoding: .utf8)
+
+        try """
+        <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+        <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+          <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/>
+          <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme" Target="theme/theme1.xml"/>
+        </Relationships>
+        """.write(to: rootDir.appendingPathComponent("ppt/_rels/presentation.xml.rels"), atomically: true, encoding: .utf8)
+
+        try """
+        <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+        <a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="GoogleSlidesTheme">
+          <a:themeElements>
+            <a:clrScheme name="GoogleColors">
+              <a:dk1><a:srgbClr val="202124"/></a:dk1>
+              <a:lt1><a:srgbClr val="F8F9FA"/></a:lt1>
+              <a:dk2><a:srgbClr val="3C4043"/></a:dk2>
+              <a:lt2><a:srgbClr val="E8EAED"/></a:lt2>
+              <a:accent1><a:srgbClr val="1A73E8"/></a:accent1>
+              <a:accent2><a:srgbClr val="EA4335"/></a:accent2>
+              <a:accent3><a:srgbClr val="FBBC04"/></a:accent3>
+              <a:accent4><a:srgbClr val="34A853"/></a:accent4>
+              <a:accent5><a:srgbClr val="A142F4"/></a:accent5>
+              <a:accent6><a:srgbClr val="24C1E0"/></a:accent6>
+              <a:hlink><a:srgbClr val="1967D2"/></a:hlink>
+              <a:folHlink><a:srgbClr val="8430CE"/></a:folHlink>
+            </a:clrScheme>
+            <a:fontScheme name="GoogleFonts">
+              <a:majorFont><a:latin typeface="Roboto"/></a:majorFont>
+              <a:minorFont><a:latin typeface="Open Sans"/></a:minorFont>
+            </a:fontScheme>
+          </a:themeElements>
+        </a:theme>
+        """.write(to: rootDir.appendingPathComponent("ppt/theme/theme1.xml"), atomically: true, encoding: .utf8)
+
+        try """
+        <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+        <p:sldMaster xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
+          <p:cSld>
+            <p:bg><p:bgPr><a:solidFill><a:schemeClr val="lt1"/></a:solidFill></p:bgPr></p:bg>
+            <p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/></p:spTree>
+          </p:cSld>
+          <p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/>
+          <p:txStyles>
+            <p:titleStyle>
+              <a:lvl1pPr algn="ctr"><a:defRPr sz="4000" b="1"><a:solidFill><a:schemeClr val="accent1"/></a:solidFill></a:defRPr></a:lvl1pPr>
+            </p:titleStyle>
+          </p:txStyles>
+        </p:sldMaster>
+        """.write(to: rootDir.appendingPathComponent("ppt/slideMasters/slideMaster1.xml"), atomically: true, encoding: .utf8)
+
+        try """
+        <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+        <p:sldLayout xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
+          <p:cSld>
+            <p:spTree>
+              <p:sp>
+                <p:nvSpPr><p:cNvPr id="2" name="Title"/><p:cNvSpPr/><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>
+                <p:spPr><a:xfrm><a:off x="609600" y="342900"/><a:ext cx="10972800" cy="1371600"/></a:xfrm></p:spPr>
+              </p:sp>
+            </p:spTree>
+          </p:cSld>
+        </p:sldLayout>
+        """.write(to: rootDir.appendingPathComponent("ppt/slideLayouts/slideLayout1.xml"), atomically: true, encoding: .utf8)
+
+        try """
+        <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+        <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+          <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster" Target="../slideMasters/slideMaster1.xml"/>
+        </Relationships>
+        """.write(to: rootDir.appendingPathComponent("ppt/slideLayouts/_rels/slideLayout1.xml.rels"), atomically: true, encoding: .utf8)
+
+        try """
+        <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+        <p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
+          <p:cSld>
+            <p:spTree>
+              <p:sp>
+                <p:nvSpPr><p:cNvPr id="2" name="Title 1"/><p:cNvSpPr/><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>
+                <p:spPr/>
+                <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>Título Google Slides</a:t></a:r></a:p></p:txBody>
+              </p:sp>
+              <p:grpSp>
+                <p:nvGrpSpPr><p:cNvPr id="10" name="Group"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>
+                <p:grpSpPr>
+                  <a:xfrm>
+                    <a:off x="1219200" y="2743200"/><a:ext cx="6096000" cy="2057400"/>
+                    <a:chOff x="0" y="0"/><a:chExt cx="6096000" cy="2057400"/>
+                  </a:xfrm>
+                </p:grpSpPr>
+                <p:sp>
+                  <p:nvSpPr><p:cNvPr id="11" name="Card"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+                  <p:spPr>
+                    <a:xfrm><a:off x="0" y="0"/><a:ext cx="6096000" cy="2057400"/></a:xfrm>
+                    <a:prstGeom prst="roundRect"><a:avLst/></a:prstGeom>
+                    <a:solidFill><a:schemeClr val="accent1"/></a:solidFill>
+                  </p:spPr>
+                  <p:txBody><a:bodyPr/><a:lstStyle/>
+                    <a:p><a:pPr algn="ctr"><a:defRPr sz="2000" b="0"><a:solidFill><a:schemeClr val="lt1"/></a:solidFill></a:defRPr></a:pPr>
+                      <a:r><a:t>Tarjeta Agrupada</a:t></a:r>
+                    </a:p>
+                  </p:txBody>
+                </p:sp>
+              </p:grpSp>
+            </p:spTree>
+          </p:cSld>
+        </p:sld>
+        """.write(to: rootDir.appendingPathComponent("ppt/slides/slide1.xml"), atomically: true, encoding: .utf8)
+
+        try """
+        <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+        <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+          <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/>
+        </Relationships>
+        """.write(to: rootDir.appendingPathComponent("ppt/slides/_rels/slide1.xml.rels"), atomically: true, encoding: .utf8)
+
+        let pptxURL = sandbox.appendingPathComponent("google_slides_export.pptx")
+        try OOXMLArchiveUtility.zip(directory: rootDir, to: pptxURL)
+
+        let pres = try PPTXDocumentEngine.load(from: pptxURL)
+        #expect(abs(pres.slideWidthPt - 960.0) < 0.5)
+        let s0 = try #require(pres.slides.first)
+        // Fondo heredado desde slideMaster1 via schemeClr lt1 -> F8F9FA
+        #expect(s0.backgroundColorHex == "F8F9FA")
+
+        // Título heredó frame de slideLayout1 y tamaño/alineación/color de slideMaster1
+        let titleBox = try #require(s0.textBoxes.first(where: { $0.text == "Título Google Slides" }))
+        #expect(abs(titleBox.normRect.minX - 0.05) < 0.01)
+        #expect(abs(titleBox.fontSizePt - 40.0) < 0.5)
+        #expect(titleBox.alignment == .center)
+        #expect(titleBox.textColorHex == "1A73E8")
+        #expect(titleBox.fontFamily == "Roboto")
+
+        // Forma agrupada dentro de <p:grpSp> con coordenadas mapeadas y schemeClr
+        let cardBox = try #require(s0.textBoxes.first(where: { $0.text == "Tarjeta Agrupada" }))
+        #expect(cardBox.shapeKind == .roundedRectangle)
+        #expect(abs(cardBox.normRect.minX - 0.10) < 0.01)
+        #expect(abs(cardBox.normRect.minY - 0.40) < 0.01)
+        #expect(cardBox.fillColorHex == "1A73E8")
+        #expect(cardBox.textColorHex == "F8F9FA")
+        #expect(abs(cardBox.fontSizePt - 20.0) < 0.5)
     }
 }

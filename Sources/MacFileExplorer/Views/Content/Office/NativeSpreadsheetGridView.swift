@@ -29,10 +29,15 @@ struct NativeSpreadsheetGridView: NSViewRepresentable {
     let isEditingEnabled: Bool
     let wrapText: Bool
     let fontFamily: PreviewFontFamily
+    let fontFamilyName: String
     let fontSize: Double
     let zoomPercent: Int
     let showGridlines: Bool
     let showZebraStriping: Bool
+    let showFormulas: Bool
+    let conditionalOverlays: [SpreadsheetCellCoord: SpreadsheetConditionalOverlay]
+    let highlightedDuplicates: Set<SpreadsheetCellCoord>
+    let isFormatPainterActive: Bool
     let sortColumn: Int?
     let sortDirection: SpreadsheetSortDirection
     let selectedCell: SpreadsheetCellCoord?
@@ -53,6 +58,7 @@ struct NativeSpreadsheetGridView: NSViewRepresentable {
     let onClearSelectedCells: () -> Void
     let onSortColumn: (Int) -> Void
     let onColumnResized: (Int, CGFloat) -> Void
+    let onOpenHyperlink: (String) -> Void
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
@@ -100,7 +106,9 @@ struct NativeSpreadsheetGridView: NSViewRepresentable {
         tableView.delegate = context.coordinator
 
         scrollView.documentView = tableView
+        scrollView.contentView.postsBoundsChangedNotifications = true
         context.coordinator.tableView = tableView
+        context.coordinator.attachScrollObserver(to: scrollView)
         context.coordinator.sync(from: self, isInitial: true)
         return scrollView
     }
@@ -129,15 +137,44 @@ struct NativeSpreadsheetGridView: NSViewRepresentable {
         private var lastFirstRowIsHeader: Bool = false
         private var lastWrapText: Bool = false
         private var lastFontFamily: PreviewFontFamily = .system
+        private var lastFontFamilyName: String = ""
         private var lastFontSize: Double = 12
         private var lastZoomPercent: Int = 100
         private var lastShowGridlines: Bool = true
         private var lastShowZebraStriping: Bool = true
+        private var lastShowFormulas: Bool = false
+        private var lastConditionalCount: Int = 0
+        private var lastDuplicateCount: Int = 0
+        private var lastFrozenRows: Int = 0
+        private var lastFrozenCols: Int = 0
         private var lastSortColumn: Int? = nil
         private var lastSortDirection: SpreadsheetSortDirection = .ascending
         private var displayRowByDataRow: [Int: Int] = [:]
         private var maxFontSizeByDataRow: [Int: CGFloat] = [:]
         private var hasWrappedCellByDataRow: [Int: Bool] = [:]
+        private var mergedRangeByCoord: [SpreadsheetCellCoord: SpreadsheetCellRange] = [:]
+        nonisolated(unsafe) private var scrollObserver: NSObjectProtocol?
+
+        deinit {
+            if let obs = scrollObserver {
+                NotificationCenter.default.removeObserver(obs)
+            }
+        }
+
+        func attachScrollObserver(to scrollView: NSScrollView) {
+            if let obs = scrollObserver {
+                NotificationCenter.default.removeObserver(obs)
+            }
+            scrollObserver = NotificationCenter.default.addObserver(
+                forName: NSView.boundsDidChangeNotification,
+                object: scrollView.contentView,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.tableView?.refreshOverlaysForScroll()
+                }
+            }
+        }
 
         var zoomScale: CGFloat {
             max(0.5, min(2.5, CGFloat(parent.zoomPercent) / 100.0))
@@ -193,10 +230,18 @@ struct NativeSpreadsheetGridView: NSViewRepresentable {
             let wrapChanged = isInitial || (newParent.wrapText != lastWrapText)
             let fontChanged = isInitial
                 || (newParent.fontFamily != lastFontFamily)
+                || (newParent.fontFamilyName != lastFontFamilyName)
                 || abs(newParent.fontSize - lastFontSize) > 0.05
             let zoomChanged = isInitial || (newParent.zoomPercent != lastZoomPercent)
             let gridlinesChanged = isInitial || (newParent.showGridlines != lastShowGridlines)
             let zebraChanged = isInitial || (newParent.showZebraStriping != lastShowZebraStriping)
+            let showFormulasChanged = isInitial || (newParent.showFormulas != lastShowFormulas)
+            let overlaysChanged = isInitial
+                || (newParent.conditionalOverlays.count != lastConditionalCount)
+                || (newParent.highlightedDuplicates.count != lastDuplicateCount)
+            let freezeChanged = isInitial
+                || (newParent.table.frozenRows != lastFrozenRows)
+                || (newParent.table.frozenColumns != lastFrozenCols)
             let sortChanged = isInitial
                 || (newParent.sortColumn != lastSortColumn)
                 || (newParent.sortDirection != lastSortDirection)
@@ -217,6 +262,7 @@ struct NativeSpreadsheetGridView: NSViewRepresentable {
             if wrapChanged || fontChanged || zoomChanged {
                 lastWrapText = newParent.wrapText
                 lastFontFamily = newParent.fontFamily
+                lastFontFamilyName = newParent.fontFamilyName
                 lastFontSize = newParent.fontSize
                 lastZoomPercent = newParent.zoomPercent
                 tableView.rowHeight = computedRowHeight(
@@ -228,6 +274,17 @@ struct NativeSpreadsheetGridView: NSViewRepresentable {
 
             if zebraChanged {
                 lastShowZebraStriping = newParent.showZebraStriping
+            }
+            if showFormulasChanged {
+                lastShowFormulas = newParent.showFormulas
+            }
+            if overlaysChanged {
+                lastConditionalCount = newParent.conditionalOverlays.count
+                lastDuplicateCount = newParent.highlightedDuplicates.count
+            }
+            if freezeChanged {
+                lastFrozenRows = newParent.table.frozenRows
+                lastFrozenCols = newParent.table.frozenColumns
             }
 
             if columnCountChanged {
@@ -247,7 +304,7 @@ struct NativeSpreadsheetGridView: NSViewRepresentable {
                 lastColumnWidthVersion = newParent.columnWidthVersion
             }
 
-            if dataChanged || wrapChanged || columnCountChanged || fontChanged || zoomChanged || zebraChanged {
+            if dataChanged || wrapChanged || columnCountChanged || fontChanged || zoomChanged || zebraChanged || showFormulasChanged || overlaysChanged || freezeChanged {
                 rebuildDisplayRowIndexMap()
                 lastDataVersion = newParent.dataVersion
                 lastSelectionVersion = newParent.selectionVersion
@@ -257,6 +314,7 @@ struct NativeSpreadsheetGridView: NSViewRepresentable {
                     scrollSelectedCellIntoView(tableView: tableView)
                 }
                 updateSelectionBorderLayer()
+                tableView.refreshSpecialOverlays()
                 return
             }
 
@@ -305,6 +363,26 @@ struct NativeSpreadsheetGridView: NSViewRepresentable {
                     hasWrappedCellByDataRow[coord.row] = true
                 }
             }
+
+            // Precomputar lookup rápido de rangos combinados
+            mergedRangeByCoord.removeAll(keepingCapacity: true)
+            for range in parent.table.mergedRanges {
+                let maxR = min(range.endRow, range.startRow + 200)
+                let maxC = min(range.endCol, range.startCol + 50)
+                for r in range.startRow...maxR {
+                    for c in range.startCol...maxC {
+                        mergedRangeByCoord[SpreadsheetCellCoord(row: r, col: c)] = range
+                    }
+                }
+            }
+        }
+
+        func displayRow(forDataRow dataRow: Int) -> Int? {
+            displayRowByDataRow[dataRow]
+        }
+
+        func mergedRange(at coord: SpreadsheetCellCoord) -> SpreadsheetCellRange? {
+            mergedRangeByCoord[coord]
         }
 
         private var activeVisualDisplayRect: SpreadsheetDisplayRect? {
@@ -515,26 +593,53 @@ struct NativeSpreadsheetGridView: NSViewRepresentable {
 
             guard let colIdx = dataColumnIndex(from: tableColumn.identifier) else { return nil }
             let coord = SpreadsheetCellCoord(row: dataRow, col: colIdx)
-            let value = parent.table.value(at: dataRow, col: colIdx)
+            let merged = mergedRangeByCoord[coord]
+            let isCoveredByMerge = merged.map { !$0.isOrigin(row: dataRow, col: colIdx) } ?? false
+            let isMergeOrigin = merged.map { $0.isOrigin(row: dataRow, col: colIdx) } ?? false
+
+            let rawValue = parent.table.value(at: dataRow, col: colIdx)
+            let displayText: String
+            if isCoveredByMerge || isMergeOrigin {
+                // La celda combinada completa se renderiza nítidamente en el overlay de celdas combinadas
+                displayText = ""
+            } else if parent.showFormulas, let formula = parent.table.formulas[coord], !formula.isEmpty {
+                displayText = formula
+            } else {
+                displayText = rawValue
+            }
+
             let style = parent.table.styles[coord]
             let isPrimary = (activePrimaryCoord == coord)
             let isSelected = isCellSelected(displayRow: row, dataCol: colIdx, coord: coord)
             let isZebra = parent.showZebraStriping && (row % 2 == 1)
             let hasRectBorder = (activeVisualDisplayRect != nil)
 
+            let effectiveOverlay: SpreadsheetConditionalOverlay? = {
+                if parent.highlightedDuplicates.contains(coord) {
+                    return SpreadsheetConditionalOverlay(fillHex: "FEF3C7", textHex: "92400E")
+                }
+                return parent.conditionalOverlays[coord]
+            }()
+            let hyperlink = parent.table.hyperlinks[coord]
+            let noteText = parent.table.notes[coord]
+
             let cellView = (tableView.makeView(withIdentifier: Self.dataCellID, owner: self) as? SpreadsheetDataCellView)
                 ?? SpreadsheetDataCellView(identifier: Self.dataCellID)
             cellView.configure(
-                text: value,
+                text: displayText,
                 style: style,
                 defaultFontFamily: parent.fontFamily,
+                defaultFontFamilyName: parent.fontFamilyName,
                 defaultFontSize: parent.fontSize,
                 zoomScale: scale,
                 wrapText: parent.wrapText,
                 isPrimary: isPrimary,
                 isSelected: isSelected,
                 isZebra: isZebra,
-                showPrimaryOutline: !hasRectBorder || (activeVisualDisplayRect?.cellCount ?? 0) > 1
+                showPrimaryOutline: !hasRectBorder || (activeVisualDisplayRect?.cellCount ?? 0) > 1,
+                conditionalOverlay: effectiveOverlay,
+                hyperlink: hyperlink,
+                noteText: noteText
             )
             return cellView
         }
@@ -553,6 +658,7 @@ struct NativeSpreadsheetGridView: NSViewRepresentable {
 
         func tableViewColumnDidResize(_ notification: Notification) {
             updateSelectionBorderLayer()
+            tableView?.refreshSpecialOverlays()
             guard !isSyncingColumns,
                   let col = notification.userInfo?["NSTableColumn"] as? NSTableColumn,
                   let colIdx = dataColumnIndex(from: col.identifier) else {
@@ -576,7 +682,14 @@ struct NativeSpreadsheetGridView: NSViewRepresentable {
                   dataCol >= 0, dataCol < dataColumnCount else { return }
             finishActiveEditIfNeeded()
             let dataRow = parent.visibleRowIndices[displayRow]
-            parent.onSelectCell(SpreadsheetCellCoord(row: dataRow, col: dataCol), modifiers)
+            let coord = SpreadsheetCellCoord(row: dataRow, col: dataCol)
+            if modifiers.contains(.command),
+               let link = parent.table.hyperlinks[coord],
+               !link.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                parent.onOpenHyperlink(link)
+                return
+            }
+            parent.onSelectCell(coord, modifiers)
         }
 
         func handleColumnHeaderSortClick(dataCol: Int) {
@@ -629,6 +742,7 @@ struct NativeSpreadsheetGridView: NSViewRepresentable {
 
         func beginInlineEditing(displayRow: Int, dataCol: Int, initialTypedText: String? = nil) {
             guard parent.isEditingEnabled,
+                  !parent.table.isProtected,
                   let tableView,
                   displayRow >= 0, displayRow < parent.visibleRowIndices.count,
                   dataCol >= 0, dataCol < dataColumnCount else { return }
@@ -712,7 +826,7 @@ struct NativeSpreadsheetGridView: NSViewRepresentable {
         }
 
         func clearSelectedCells() {
-            guard parent.isEditingEnabled else { return }
+            guard parent.isEditingEnabled, !parent.table.isProtected else { return }
             parent.onClearSelectedCells()
         }
 
@@ -822,6 +936,26 @@ final class SpreadsheetNSTableView: NSTableView {
     }()
     private var currentBorderRect: SpreadsheetDisplayRect? = nil
 
+    // Overlays ligeros para Celdas Combinadas y Paneles Inmovilizados (Freeze Panes)
+    private let mergedCellsOverlayView = SpreadsheetMergedCellsOverlayView()
+    private let frozenRowsOverlayView = SpreadsheetFrozenPaneOverlayView()
+    private let frozenColsOverlayView = SpreadsheetFrozenPaneOverlayView()
+    private let frozenCornerOverlayView = SpreadsheetFrozenPaneOverlayView()
+    private let freezeHorizLineLayer: CALayer = {
+        let l = CALayer()
+        l.backgroundColor = NSColor(srgbRed: 0.12, green: 0.45, blue: 0.92, alpha: 0.65).cgColor
+        l.zPosition = 46
+        l.isHidden = true
+        return l
+    }()
+    private let freezeVertLineLayer: CALayer = {
+        let l = CALayer()
+        l.backgroundColor = NSColor(srgbRed: 0.12, green: 0.45, blue: 0.92, alpha: 0.65).cgColor
+        l.zPosition = 46
+        l.isHidden = true
+        return l
+    }()
+
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         setupSelectionLayer()
@@ -840,6 +974,17 @@ final class SpreadsheetNSTableView: NSTableView {
         wantsLayer = true
         layer?.addSublayer(selectionBorderLayer)
         layer?.addSublayer(selectionHandleLayer)
+        layer?.addSublayer(freezeHorizLineLayer)
+        layer?.addSublayer(freezeVertLineLayer)
+
+        mergedCellsOverlayView.appearance = SpreadsheetPaperTheme.aquaAppearance
+        addSubview(mergedCellsOverlayView)
+
+        for overlay in [frozenRowsOverlayView, frozenColsOverlayView, frozenCornerOverlayView] {
+            overlay.appearance = SpreadsheetPaperTheme.aquaAppearance
+            overlay.isHidden = true
+            addSubview(overlay)
+        }
     }
 
     override var acceptsFirstResponder: Bool { true }
@@ -868,11 +1013,141 @@ final class SpreadsheetNSTableView: NSTableView {
     override func layout() {
         super.layout()
         repositionSelectionBorderLayer()
+        refreshSpecialOverlays()
     }
 
     func updateSelectionBorderRect(_ rect: SpreadsheetDisplayRect?) {
         currentBorderRect = rect
         repositionSelectionBorderLayer()
+    }
+
+    func refreshSpecialOverlays() {
+        refreshMergedCellsOverlay()
+        refreshOverlaysForScroll()
+    }
+
+    func refreshMergedCellsOverlay() {
+        guard let coordinator else {
+            mergedCellsOverlayView.isHidden = true
+            return
+        }
+        let merges = coordinator.parent.table.mergedRanges
+        guard !merges.isEmpty, numberOfRows > 0, numberOfColumns > 1 else {
+            mergedCellsOverlayView.isHidden = true
+            return
+        }
+        mergedCellsOverlayView.frame = bounds
+        mergedCellsOverlayView.isHidden = false
+        mergedCellsOverlayView.rebuild(tableView: self, coordinator: coordinator)
+    }
+
+    func refreshOverlaysForScroll() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+
+        guard let coordinator, numberOfRows > 0, numberOfColumns > 1 else {
+            freezeHorizLineLayer.isHidden = true
+            freezeVertLineLayer.isHidden = true
+            frozenRowsOverlayView.isHidden = true
+            frozenColsOverlayView.isHidden = true
+            frozenCornerOverlayView.isHidden = true
+            return
+        }
+
+        let frozenRows = min(coordinator.parent.table.frozenRows, numberOfRows)
+        let frozenCols = min(coordinator.parent.table.frozenColumns, max(0, numberOfColumns - 1))
+
+        if frozenRows == 0 && frozenCols == 0 {
+            freezeHorizLineLayer.isHidden = true
+            freezeVertLineLayer.isHidden = true
+            frozenRowsOverlayView.isHidden = true
+            frozenColsOverlayView.isHidden = true
+            frozenCornerOverlayView.isHidden = true
+            return
+        }
+
+        let vis = visibleRect
+        var frozenHeight: CGFloat = 0
+        if frozenRows > 0 {
+            let lastRowRect = rect(ofRow: frozenRows - 1)
+            frozenHeight = lastRowRect.maxY
+        }
+        var frozenWidth: CGFloat = 0
+        if frozenCols > 0 {
+            let lastColRect = rect(ofColumn: frozenCols)
+            frozenWidth = lastColRect.maxX
+        }
+
+        // Mostrar fila(s) congeladas fijadas arriba cuando el usuario hizo scroll vertical
+        if frozenRows > 0 {
+            let lineY = max(frozenHeight, vis.minY + frozenHeight)
+            freezeHorizLineLayer.frame = CGRect(x: vis.minX, y: lineY - 1, width: vis.width, height: 2)
+            freezeHorizLineLayer.isHidden = false
+
+            if vis.minY > 1 {
+                frozenRowsOverlayView.frame = CGRect(x: 0, y: vis.minY, width: bounds.width, height: frozenHeight)
+                frozenRowsOverlayView.isHidden = false
+                frozenRowsOverlayView.renderPane(
+                    tableView: self,
+                    coordinator: coordinator,
+                    rowRange: 0..<frozenRows,
+                    colRange: 0..<numberOfColumns
+                )
+            } else {
+                frozenRowsOverlayView.isHidden = true
+            }
+        } else {
+            freezeHorizLineLayer.isHidden = true
+            frozenRowsOverlayView.isHidden = true
+        }
+
+        // Mostrar columna(s) congeladas fijadas a la izquierda cuando el usuario hizo scroll horizontal
+        if frozenCols > 0 {
+            let lineX = max(frozenWidth, vis.minX + frozenWidth)
+            freezeVertLineLayer.frame = CGRect(x: lineX - 1, y: vis.minY, width: 2, height: vis.height)
+            freezeVertLineLayer.isHidden = false
+
+            if vis.minX > 1 {
+                let visibleRows = rows(in: vis)
+                let rStart = max(0, visibleRows.location)
+                let rEnd = min(numberOfRows, visibleRows.location + visibleRows.length)
+                if rStart < rEnd {
+                    let topY = rect(ofRow: rStart).minY
+                    let botY = rect(ofRow: rEnd - 1).maxY
+                    frozenColsOverlayView.frame = CGRect(x: vis.minX, y: topY, width: frozenWidth, height: max(1, botY - topY))
+                    frozenColsOverlayView.isHidden = false
+                    frozenColsOverlayView.renderPane(
+                        tableView: self,
+                        coordinator: coordinator,
+                        rowRange: rStart..<rEnd,
+                        colRange: 0..<(frozenCols + 1),
+                        yOffset: topY
+                    )
+                } else {
+                    frozenColsOverlayView.isHidden = true
+                }
+            } else {
+                frozenColsOverlayView.isHidden = true
+            }
+        } else {
+            freezeVertLineLayer.isHidden = true
+            frozenColsOverlayView.isHidden = true
+        }
+
+        // Esquina superior izquierda cuando tanto filas como columnas están congeladas y hay scroll en ambos ejes
+        if frozenRows > 0 && frozenCols > 0 && (vis.minY > 1 || vis.minX > 1) {
+            frozenCornerOverlayView.frame = CGRect(x: vis.minX, y: vis.minY, width: frozenWidth, height: frozenHeight)
+            frozenCornerOverlayView.isHidden = false
+            frozenCornerOverlayView.renderPane(
+                tableView: self,
+                coordinator: coordinator,
+                rowRange: 0..<frozenRows,
+                colRange: 0..<(frozenCols + 1)
+            )
+        } else {
+            frozenCornerOverlayView.isHidden = true
+        }
     }
 
     private func applySelectionBorderColor() {
@@ -1451,18 +1726,28 @@ private final class SpreadsheetDataCellView: NSView {
 
     private static var fontCache: [FontCacheKey: NSFont] = [:]
 
-    private static func resolvedFont(
+    static func resolvedFont(
         familyName: String?,
         defaultFamily: PreviewFontFamily,
+        defaultFamilyName: String = "",
         pointSize: CGFloat,
         isBold: Bool,
         isItalic: Bool
     ) -> NSFont {
         let clampedSize = max(7.0, min(96.0, pointSize))
-        let canonicalFamily = familyName?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let cacheFamily = (canonicalFamily?.isEmpty == false) ? canonicalFamily! : defaultFamily.rawValue
+        let trimmedCustom = familyName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let trimmedDefault = defaultFamilyName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveFamilyName: String
+        if !trimmedCustom.isEmpty {
+            effectiveFamilyName = trimmedCustom
+        } else if !trimmedDefault.isEmpty {
+            effectiveFamilyName = trimmedDefault
+        } else {
+            effectiveFamilyName = defaultFamily.rawValue
+        }
+
         let key = FontCacheKey(
-            family: cacheFamily,
+            family: effectiveFamilyName,
             sizeTenths: Int((clampedSize * 10).rounded()),
             isBold: isBold,
             isItalic: isItalic
@@ -1472,30 +1757,14 @@ private final class SpreadsheetDataCellView: NSView {
         }
 
         let weight: NSFont.Weight = isBold ? .semibold : .regular
-        var font: NSFont
-        if let custom = canonicalFamily, !custom.isEmpty {
-            let matched = PreviewFontFamily.matching(familyName: custom)
-            if matched != .system || custom.lowercased() == "system" || custom.lowercased() == "sistema" {
-                font = matched.nsFont(size: clampedSize, weight: weight)
-            } else if let direct = NSFontManager.shared.font(
-                withFamily: custom,
-                traits: isBold ? .boldFontMask : [],
-                weight: isBold ? 9 : 5,
-                size: clampedSize
-            ) {
-                font = direct
-            } else {
-                font = defaultFamily.nsFont(size: clampedSize, weight: weight)
-            }
-        } else {
-            font = defaultFamily.nsFont(size: clampedSize, weight: weight)
-        }
+        let font = PreviewFontResolver.resolveNSFont(
+            familyName: effectiveFamilyName,
+            size: clampedSize,
+            weight: weight,
+            italic: isItalic
+        )
 
-        if isItalic {
-            font = NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask)
-        }
-
-        if fontCache.count > 256 {
+        if fontCache.count > 512 {
             fontCache.removeAll(keepingCapacity: true)
         }
         fontCache[key] = font
@@ -1503,14 +1772,29 @@ private final class SpreadsheetDataCellView: NSView {
     }
 
     let textField = NSTextField(string: "")
+    private var topConstraint: NSLayoutConstraint!
+    private var centerYConstraint: NSLayoutConstraint!
+    private var bottomConstraint: NSLayoutConstraint!
+
+    private let topBorderLayer = CALayer()
+    private let bottomBorderLayer = CALayer()
+    private let bottomDoubleInnerLayer = CALayer()
+    private let leftBorderLayer = CALayer()
+    private let rightBorderLayer = CALayer()
+    private let noteTriangleLayer = CAShapeLayer()
+
     private var baseCustomFill: NSColor? = nil
+    private var conditionalFill: NSColor? = nil
     private var hasCustomBorders: Bool = false
+    private var explicitBorders: SpreadsheetCellBorders? = nil
     private var isCurrentlyZebra: Bool = false
     private var isCurrentlySelected: Bool = false
     private var isCurrentlyPrimary: Bool = false
     private var showPrimaryOutline: Bool = true
     private var isCurrentlyEditing: Bool = false
-    private var hadUnderline: Bool = false
+    private var hadAttributedText: Bool = false
+    private var hasNoteIndicator: Bool = false
+    private var currentVerticalAlignment: SpreadsheetVerticalAlignment = .middle
 
     init(identifier: NSUserInterfaceItemIdentifier) {
         super.init(frame: .zero)
@@ -1531,11 +1815,25 @@ private final class SpreadsheetDataCellView: NSView {
         textField.translatesAutoresizingMaskIntoConstraints = false
         addSubview(textField)
 
+        topConstraint = textField.topAnchor.constraint(equalTo: topAnchor, constant: 3)
+        centerYConstraint = textField.centerYAnchor.constraint(equalTo: centerYAnchor)
+        bottomConstraint = textField.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -3)
+
         NSLayoutConstraint.activate([
             textField.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
             textField.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
-            textField.centerYAnchor.constraint(equalTo: centerYAnchor)
+            centerYConstraint
         ])
+
+        for edge in [topBorderLayer, bottomBorderLayer, bottomDoubleInnerLayer, leftBorderLayer, rightBorderLayer] {
+            edge.isHidden = true
+            edge.zPosition = 5
+            layer?.addSublayer(edge)
+        }
+        noteTriangleLayer.fillColor = NSColor(srgbRed: 0.95, green: 0.55, blue: 0.05, alpha: 1.0).cgColor
+        noteTriangleLayer.isHidden = true
+        noteTriangleLayer.zPosition = 6
+        layer?.addSublayer(noteTriangleLayer)
     }
 
     @available(*, unavailable)
@@ -1543,17 +1841,26 @@ private final class SpreadsheetDataCellView: NSView {
         fatalError("init(coder:) has not been implemented")
     }
 
+    override func layout() {
+        super.layout()
+        layoutBorderAndNoteLayers()
+    }
+
     func configure(
         text: String,
         style: SpreadsheetCellStyle?,
         defaultFontFamily: PreviewFontFamily,
+        defaultFontFamilyName: String = "",
         defaultFontSize: Double,
         zoomScale: CGFloat,
         wrapText: Bool,
         isPrimary: Bool,
         isSelected: Bool,
         isZebra: Bool,
-        showPrimaryOutline: Bool
+        showPrimaryOutline: Bool,
+        conditionalOverlay: SpreadsheetConditionalOverlay? = nil,
+        hyperlink: String? = nil,
+        noteText: String? = nil
     ) {
         isCurrentlyPrimary = isPrimary
         isCurrentlySelected = isSelected
@@ -1562,11 +1869,14 @@ private final class SpreadsheetDataCellView: NSView {
 
         let isBold = style?.isBold ?? false
         let isItalic = style?.isItalic ?? false
-        let isUnderline = style?.isUnderline ?? false
+        let hasLink = (hyperlink?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+        let isUnderline = (style?.isUnderline ?? false) || hasLink
+        let isStrikethrough = style?.isStrikethrough ?? false
         let basePt = style?.fontSize ?? defaultFontSize
         let targetFont = Self.resolvedFont(
             familyName: style?.fontFamily,
             defaultFamily: defaultFontFamily,
+            defaultFamilyName: defaultFontFamilyName,
             pointSize: CGFloat(basePt) * zoomScale,
             isBold: isBold,
             isItalic: isItalic
@@ -1587,30 +1897,48 @@ private final class SpreadsheetDataCellView: NSView {
             textField.alignment = targetAlign
         }
 
+        let targetVAlign = style?.verticalAlignment ?? .middle
+        if targetVAlign != currentVerticalAlignment {
+            currentVerticalAlignment = targetVAlign
+            topConstraint.isActive = (targetVAlign == .top)
+            centerYConstraint.isActive = (targetVAlign == .middle)
+            bottomConstraint.isActive = (targetVAlign == .bottom)
+        }
+
         let effectiveWrap = wrapText || (style?.wrapText ?? false)
         textField.usesSingleLineMode = !effectiveWrap
         textField.maximumNumberOfLines = effectiveWrap ? 4 : 1
         textField.lineBreakMode = effectiveWrap ? .byWordWrapping : .byTruncatingTail
 
         let targetColor: NSColor
-        if let hex = style?.textColorHex, let customColor = OfficeColorCodec.nsColor(fromHex: hex) {
+        if hasLink {
+            targetColor = NSColor(srgbRed: 0x0B / 255.0, green: 0x57 / 255.0, blue: 0xD0 / 255.0, alpha: 1.0)
+        } else if let overlayTextHex = conditionalOverlay?.textHex,
+                  let ovColor = OfficeColorCodec.nsColor(fromHex: overlayTextHex) {
+            targetColor = ovColor
+        } else if let hex = style?.textColorHex, let customColor = OfficeColorCodec.nsColor(fromHex: hex) {
             targetColor = customColor
         } else {
             targetColor = SpreadsheetPaperTheme.defaultInk
         }
         textField.textColor = targetColor
 
-        if isUnderline {
-            let attrs: [NSAttributedString.Key: Any] = [
+        if isUnderline || isStrikethrough {
+            var attrs: [NSAttributedString.Key: Any] = [
                 .font: targetFont,
-                .foregroundColor: targetColor,
-                .underlineStyle: NSUnderlineStyle.single.rawValue
+                .foregroundColor: targetColor
             ]
+            if isUnderline {
+                attrs[.underlineStyle] = NSUnderlineStyle.single.rawValue
+            }
+            if isStrikethrough {
+                attrs[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
+            }
             textField.attributedStringValue = NSAttributedString(string: text, attributes: attrs)
-            hadUnderline = true
-        } else if hadUnderline || textField.stringValue != text {
+            hadAttributedText = true
+        } else if hadAttributedText || textField.stringValue != text {
             textField.stringValue = text
-            hadUnderline = false
+            hadAttributedText = false
         }
 
         if let fillHex = style?.fillColorHex, let fill = OfficeColorCodec.nsColor(fromHex: fillHex) {
@@ -1618,9 +1946,27 @@ private final class SpreadsheetDataCellView: NSView {
         } else {
             baseCustomFill = nil
         }
-        hasCustomBorders = style?.hasBorders ?? false
+        if let ovFillHex = conditionalOverlay?.fillHex, let ovFill = OfficeColorCodec.nsColor(fromHex: ovFillHex) {
+            conditionalFill = ovFill
+        } else {
+            conditionalFill = nil
+        }
+
+        explicitBorders = (style?.borders?.isEmpty == false) ? style?.borders : nil
+        hasCustomBorders = (style?.hasBorders ?? false) && (explicitBorders == nil)
+
+        let trimmedNote = noteText?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        hasNoteIndicator = !trimmedNote.isEmpty
+        if hasNoteIndicator {
+            self.toolTip = trimmedNote
+        } else if hasLink, let link = hyperlink {
+            self.toolTip = "⌘+Click: \(link)"
+        } else {
+            self.toolTip = nil
+        }
 
         applyResolvedLayerAppearance()
+        layoutBorderAndNoteLayers()
     }
 
     func updateSelection(isPrimary: Bool, isSelected: Bool, showPrimaryOutline: Bool) {
@@ -1646,11 +1992,11 @@ private final class SpreadsheetDataCellView: NSView {
     }
 
     private func resolvedBackgroundColor() -> NSColor {
-        if let customFill = baseCustomFill {
+        if let effectiveFill = conditionalFill ?? baseCustomFill {
             if isCurrentlySelected {
-                return customFill.blended(withFraction: isCurrentlyPrimary ? 0.28 : 0.18, of: SpreadsheetPaperTheme.editAccent) ?? customFill
+                return effectiveFill.blended(withFraction: isCurrentlyPrimary ? 0.28 : 0.18, of: SpreadsheetPaperTheme.editAccent) ?? effectiveFill
             }
-            return customFill
+            return effectiveFill
         }
         if isCurrentlySelected {
             return SpreadsheetPaperTheme.editAccent.withAlphaComponent(isCurrentlyPrimary ? 0.16 : 0.11)
@@ -1677,6 +2023,222 @@ private final class SpreadsheetDataCellView: NSView {
             } else {
                 layer?.borderColor = nil
                 layer?.borderWidth = 0
+            }
+        }
+    }
+
+    private func layoutBorderAndNoteLayers() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+
+        let b = bounds
+        if let borders = explicitBorders, !borders.isEmpty, b.width > 1, b.height > 1 {
+            let colorCG = (borders.colorHex.flatMap { OfficeColorCodec.nsColor(fromHex: $0) } ?? SpreadsheetPaperTheme.defaultInk).cgColor
+            func thickness(for st: SpreadsheetBorderStyle) -> CGFloat {
+                switch st {
+                case .none: return 0
+                case .thin: return 1.0
+                case .medium: return 2.0
+                case .double: return 1.0
+                }
+            }
+
+            if borders.top != .none {
+                let t = thickness(for: borders.top)
+                topBorderLayer.backgroundColor = colorCG
+                topBorderLayer.frame = CGRect(x: 0, y: 0, width: b.width, height: t)
+                topBorderLayer.isHidden = false
+            } else {
+                topBorderLayer.isHidden = true
+            }
+
+            if borders.bottom != .none {
+                let t = thickness(for: borders.bottom)
+                bottomBorderLayer.backgroundColor = colorCG
+                bottomBorderLayer.frame = CGRect(x: 0, y: b.height - t, width: b.width, height: t)
+                bottomBorderLayer.isHidden = false
+                if borders.bottom == .double {
+                    bottomDoubleInnerLayer.backgroundColor = colorCG
+                    bottomDoubleInnerLayer.frame = CGRect(x: 0, y: max(0, b.height - 3.5), width: b.width, height: 1.0)
+                    bottomDoubleInnerLayer.isHidden = false
+                } else {
+                    bottomDoubleInnerLayer.isHidden = true
+                }
+            } else {
+                bottomBorderLayer.isHidden = true
+                bottomDoubleInnerLayer.isHidden = true
+            }
+
+            if borders.left != .none {
+                let t = thickness(for: borders.left)
+                leftBorderLayer.backgroundColor = colorCG
+                leftBorderLayer.frame = CGRect(x: 0, y: 0, width: t, height: b.height)
+                leftBorderLayer.isHidden = false
+            } else {
+                leftBorderLayer.isHidden = true
+            }
+
+            if borders.right != .none {
+                let t = thickness(for: borders.right)
+                rightBorderLayer.backgroundColor = colorCG
+                rightBorderLayer.frame = CGRect(x: b.width - t, y: 0, width: t, height: b.height)
+                rightBorderLayer.isHidden = false
+            } else {
+                rightBorderLayer.isHidden = true
+            }
+        } else {
+            topBorderLayer.isHidden = true
+            bottomBorderLayer.isHidden = true
+            bottomDoubleInnerLayer.isHidden = true
+            leftBorderLayer.isHidden = true
+            rightBorderLayer.isHidden = true
+        }
+
+        if hasNoteIndicator && b.width > 8 && b.height > 8 {
+            let triSize: CGFloat = 6.5
+            let path = CGMutablePath()
+            path.move(to: CGPoint(x: b.width - triSize, y: 0))
+            path.addLine(to: CGPoint(x: b.width, y: 0))
+            path.addLine(to: CGPoint(x: b.width, y: triSize))
+            path.closeSubpath()
+            noteTriangleLayer.path = path
+            noteTriangleLayer.isHidden = false
+        } else {
+            noteTriangleLayer.isHidden = true
+        }
+    }
+}
+
+// MARK: - Overlay de Celdas Combinadas (Merged Cells)
+
+@MainActor
+private final class SpreadsheetMergedCellsOverlayView: NSView {
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    func rebuild(tableView: SpreadsheetNSTableView, coordinator: NativeSpreadsheetGridView.Coordinator) {
+        subviews.forEach { $0.removeFromSuperview() }
+        let table = coordinator.parent.table
+        let scale = coordinator.zoomScale
+        let maxR = tableView.numberOfRows - 1
+        let maxC = tableView.numberOfColumns - 1
+        guard maxR >= 0, maxC >= 1 else { return }
+
+        for range in table.mergedRanges {
+            guard let dStart = coordinator.displayRow(forDataRow: range.startRow),
+                  let dEnd = coordinator.displayRow(forDataRow: range.endRow) else { continue }
+            let r1 = max(0, min(min(dStart, dEnd), maxR))
+            let r2 = max(r1, min(max(dStart, dEnd), maxR))
+            let c1 = max(1, min(range.startCol + 1, maxC))
+            let c2 = max(c1, min(range.endCol + 1, maxC))
+            let topLeft = tableView.frameOfCell(atColumn: c1, row: r1)
+            let bottomRight = tableView.frameOfCell(atColumn: c2, row: r2)
+            let rect = topLeft.union(bottomRight)
+            guard !rect.isNull, !rect.isEmpty else { continue }
+
+            let origin = range.origin
+            let rawText = coordinator.parent.showFormulas
+                ? (table.formulas[origin] ?? table.value(at: origin.row, col: origin.col))
+                : table.value(at: origin.row, col: origin.col)
+            let cell = SpreadsheetDataCellView(identifier: NSUserInterfaceItemIdentifier("__merge_cell__"))
+            cell.frame = rect
+            cell.configure(
+                text: rawText,
+                style: table.styles[origin],
+                defaultFontFamily: coordinator.parent.fontFamily,
+                defaultFontFamilyName: coordinator.parent.fontFamilyName,
+                defaultFontSize: coordinator.parent.fontSize,
+                zoomScale: scale,
+                wrapText: coordinator.parent.wrapText,
+                isPrimary: false,
+                isSelected: false,
+                isZebra: false,
+                showPrimaryOutline: false,
+                conditionalOverlay: coordinator.parent.conditionalOverlays[origin],
+                hyperlink: table.hyperlinks[origin],
+                noteText: table.notes[origin]
+            )
+            addSubview(cell)
+        }
+    }
+}
+
+// MARK: - Overlay de Paneles Inmovilizados (Freeze Panes)
+
+@MainActor
+private final class SpreadsheetFrozenPaneOverlayView: NSView {
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.backgroundColor = SpreadsheetPaperTheme.paperBackground.cgColor
+        layer?.zPosition = 44
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func renderPane(
+        tableView: SpreadsheetNSTableView,
+        coordinator: NativeSpreadsheetGridView.Coordinator,
+        rowRange: Range<Int>,
+        colRange: Range<Int>,
+        yOffset: CGFloat = 0
+    ) {
+        subviews.forEach { $0.removeFromSuperview() }
+        let table = coordinator.parent.table
+        let scale = coordinator.zoomScale
+        let visibleRows = coordinator.parent.visibleRowIndices
+        let maxCol = min(colRange.upperBound, tableView.numberOfColumns)
+        let maxRow = min(rowRange.upperBound, visibleRows.count)
+
+        for dRow in rowRange.lowerBound..<maxRow {
+            let dataRow = visibleRows[dRow]
+            for tvCol in colRange.lowerBound..<maxCol {
+                var cellRect = tableView.frameOfCell(atColumn: tvCol, row: dRow)
+                cellRect.origin.y -= yOffset
+                if tvCol == 0 {
+                    let rowNum = SpreadsheetRowNumberCellView(identifier: NSUserInterfaceItemIdentifier("__frozen_rn__"))
+                    rowNum.frame = cellRect
+                    rowNum.configure(rowNumber: dataRow + 1, isSelected: false, zoomScale: scale)
+                    rowNum.layer?.borderColor = SpreadsheetPaperTheme.gridlineColor.cgColor
+                    rowNum.layer?.borderWidth = 0.5
+                    addSubview(rowNum)
+                } else {
+                    let dataCol = tvCol - 1
+                    let coord = SpreadsheetCellCoord(row: dataRow, col: dataCol)
+                    let text = coordinator.parent.showFormulas
+                        ? (table.formulas[coord] ?? table.value(at: dataRow, col: dataCol))
+                        : table.value(at: dataRow, col: dataCol)
+                    let cell = SpreadsheetDataCellView(identifier: NSUserInterfaceItemIdentifier("__frozen_cell__"))
+                    cell.frame = cellRect
+                    cell.configure(
+                        text: text,
+                        style: table.styles[coord],
+                        defaultFontFamily: coordinator.parent.fontFamily,
+                        defaultFontFamilyName: coordinator.parent.fontFamilyName,
+                        defaultFontSize: coordinator.parent.fontSize,
+                        zoomScale: scale,
+                        wrapText: coordinator.parent.wrapText,
+                        isPrimary: false,
+                        isSelected: false,
+                        isZebra: coordinator.parent.showZebraStriping && (dRow % 2 == 1),
+                        showPrimaryOutline: false,
+                        conditionalOverlay: coordinator.parent.conditionalOverlays[coord],
+                        hyperlink: table.hyperlinks[coord],
+                        noteText: table.notes[coord]
+                    )
+                    if coordinator.parent.showGridlines && table.styles[coord]?.borders == nil {
+                        cell.layer?.borderColor = SpreadsheetPaperTheme.gridlineColor.cgColor
+                        cell.layer?.borderWidth = 0.5
+                    }
+                    addSubview(cell)
+                }
             }
         }
     }

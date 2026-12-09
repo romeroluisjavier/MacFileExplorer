@@ -212,8 +212,13 @@ public final class FileIconProvider {
 
     /// Obtiene el icono estándar (básico) para un `FileItem` con el tamaño en puntos solicitado.
     public func icon(for item: FileItem, size: CGFloat = 20) -> NSImage {
-        if !item.isNavigableFolder && !item.isPackage && item.fileExtension.lowercased() == "pdf" {
-            return pdfFileIcon(size: size)
+        if !item.isNavigableFolder && !item.isPackage {
+            if let driveIcon = googleWorkspaceIconIfConfigured(for: item.url, size: size) {
+                return driveIcon
+            }
+            if item.fileExtension.lowercased() == "pdf" {
+                return pdfFileIcon(size: size)
+            }
         }
 
         if item.isNavigableFolder {
@@ -259,6 +264,9 @@ public final class FileIconProvider {
         }
 
         let url = URL(fileURLWithPath: path)
+        if let driveIcon = googleWorkspaceIconIfConfigured(for: url, size: size) {
+            return driveIcon
+        }
         if url.pathExtension.lowercased() == "pdf" {
             var isDir: ObjCBool = false
             let exists = FileManager.default.fileExists(atPath: path, isDirectory: &isDir)
@@ -282,6 +290,9 @@ public final class FileIconProvider {
         }
 
         let ext = item.fileExtension.lowercased()
+        if let driveIcon = googleWorkspaceIconIfConfigured(for: item.url, size: size) {
+            return driveIcon
+        }
         if ext == "pdf" {
             return pdfFileIcon(size: size)
         }
@@ -465,6 +476,194 @@ public final class FileIconProvider {
         case .appIcon, .thumbnail:
             return appIcon(for: item, size: size)
         }
+    }
+
+    // MARK: - Íconos Vectoriales de Google Docs / Sheets / Slides / Drive (cuando doble clic abre en Google Drive)
+
+    public enum GoogleWorkspaceIconKind: String, Sendable {
+        case docs
+        case sheets
+        case slides
+        case drivePDF
+    }
+
+    public func googleWorkspaceIconIfConfigured(for url: URL, size: CGFloat = 20) -> NSImage? {
+        guard OfficePreferences.shared.shouldOpenInGoogleDriveOnDoubleClick(url: url) else {
+            return nil
+        }
+        return googleWorkspaceIcon(forExtension: url.pathExtension, size: size)
+    }
+
+    public func googleWorkspaceIcon(forExtension rawExtension: String, size: CGFloat = 20) -> NSImage? {
+        let ext = rawExtension.lowercased()
+        let kind: GoogleWorkspaceIconKind?
+        if ["doc", "docx", "rtf", "odt"].contains(ext) {
+            kind = .docs
+        } else if ["xls", "xlsx", "ods", "csv", "tsv"].contains(ext) {
+            kind = .sheets
+        } else if ["ppt", "pptx", "odp"].contains(ext) {
+            kind = .slides
+        } else if ext == "pdf" {
+            kind = .drivePDF
+        } else {
+            kind = nil
+        }
+        guard let kind else { return nil }
+        return renderGoogleWorkspaceIcon(kind: kind, size: size)
+    }
+
+    private func renderGoogleWorkspaceIcon(kind: GoogleWorkspaceIconKind, size: CGFloat) -> NSImage {
+        let clampedSize = max(12, size)
+        let key = "googleWS::\(kind.rawValue)::\(Int(clampedSize.rounded()))"
+        if let cached = cache.object(forKey: key as NSString) {
+            return cached
+        }
+
+        let image = NSImage(size: NSSize(width: clampedSize, height: clampedSize), flipped: true) { rect in
+            guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
+            let s = min(rect.width, rect.height)
+            ctx.saveGState()
+            ctx.setAllowsAntialiasing(true)
+            ctx.setShouldAntialias(true)
+
+            // Proporciones de página estilo Google Docs / Sheets / Slides
+            let pageW = s * 0.68
+            let pageH = s * 0.84
+            let pageX = (s - pageW) * 0.5
+            let pageY = (s - pageH) * 0.5
+            let r = pageW * 0.13
+            let fold = pageW * 0.28
+
+            let bodyColor: NSColor
+            let topGradColor: NSColor
+            let foldColor: NSColor
+            switch kind {
+            case .docs:
+                topGradColor = NSColor(srgbRed: 0.259, green: 0.522, blue: 0.957, alpha: 1.0) // #4285F4
+                bodyColor = NSColor(srgbRed: 0.165, green: 0.424, blue: 0.855, alpha: 1.0)    // #2A6CDA
+                foldColor = NSColor(srgbRed: 0.098, green: 0.310, blue: 0.690, alpha: 1.0)    // #194FB0
+            case .sheets:
+                topGradColor = NSColor(srgbRed: 0.149, green: 0.678, blue: 0.400, alpha: 1.0) // #26AD66
+                bodyColor = NSColor(srgbRed: 0.059, green: 0.569, blue: 0.318, alpha: 1.0)    // #0F9151
+                foldColor = NSColor(srgbRed: 0.039, green: 0.412, blue: 0.227, alpha: 1.0)    // #0A693A
+            case .slides:
+                topGradColor = NSColor(srgbRed: 0.980, green: 0.745, blue: 0.102, alpha: 1.0) // #FABE1A
+                bodyColor = NSColor(srgbRed: 0.922, green: 0.620, blue: 0.000, alpha: 1.0)    // #EB9E00
+                foldColor = NSColor(srgbRed: 0.780, green: 0.460, blue: 0.000, alpha: 1.0)    // #C77500
+            case .drivePDF:
+                topGradColor = NSColor(srgbRed: 0.918, green: 0.263, blue: 0.208, alpha: 1.0) // #EA4335
+                bodyColor = NSColor(srgbRed: 0.773, green: 0.133, blue: 0.122, alpha: 1.0)    // #C5221F
+                foldColor = NSColor(srgbRed: 0.580, green: 0.075, blue: 0.070, alpha: 1.0)    // #941312
+            }
+
+            // Silueta del documento con esquina superior derecha doblada
+            let docPath = CGMutablePath()
+            docPath.move(to: CGPoint(x: pageX + r, y: pageY))
+            docPath.addLine(to: CGPoint(x: pageX + pageW - fold, y: pageY))
+            docPath.addLine(to: CGPoint(x: pageX + pageW, y: pageY + fold))
+            docPath.addLine(to: CGPoint(x: pageX + pageW, y: pageY + pageH - r))
+            docPath.addQuadCurve(to: CGPoint(x: pageX + pageW - r, y: pageY + pageH), control: CGPoint(x: pageX + pageW, y: pageY + pageH))
+            docPath.addLine(to: CGPoint(x: pageX + r, y: pageY + pageH))
+            docPath.addQuadCurve(to: CGPoint(x: pageX, y: pageY + pageH - r), control: CGPoint(x: pageX, y: pageY + pageH))
+            docPath.addLine(to: CGPoint(x: pageX, y: pageY + r))
+            docPath.addQuadCurve(to: CGPoint(x: pageX + r, y: pageY), control: CGPoint(x: pageX, y: pageY))
+            docPath.closeSubpath()
+
+            // Sombra suave
+            ctx.saveGState()
+            ctx.setShadow(
+                offset: CGSize(width: 0, height: s * 0.025),
+                blur: s * 0.045,
+                color: NSColor(calibratedWhite: 0, alpha: 0.28).cgColor
+            )
+            ctx.setFillColor(bodyColor.cgColor)
+            ctx.addPath(docPath)
+            ctx.fillPath()
+            ctx.restoreGState()
+
+            // Degradado de fondo
+            ctx.saveGState()
+            ctx.addPath(docPath)
+            ctx.clip()
+            let colorSpace = CGColorSpaceCreateDeviceRGB()
+            if let gradient = CGGradient(
+                colorsSpace: colorSpace,
+                colors: [topGradColor.cgColor, bodyColor.cgColor] as CFArray,
+                locations: [0.0, 1.0]
+            ) {
+                ctx.drawLinearGradient(
+                    gradient,
+                    start: CGPoint(x: pageX, y: pageY),
+                    end: CGPoint(x: pageX + pageW, y: pageY + pageH),
+                    options: []
+                )
+            }
+            ctx.restoreGState()
+
+            // Solapa doblada superior derecha
+            let foldPath = CGMutablePath()
+            foldPath.move(to: CGPoint(x: pageX + pageW - fold, y: pageY))
+            foldPath.addLine(to: CGPoint(x: pageX + pageW, y: pageY + fold))
+            foldPath.addLine(to: CGPoint(x: pageX + pageW - fold, y: pageY + fold))
+            foldPath.closeSubpath()
+            ctx.setFillColor(foldColor.cgColor)
+            ctx.addPath(foldPath)
+            ctx.fillPath()
+
+            // Glifo interior blanco característico de cada app de Google Workspace
+            ctx.setFillColor(NSColor.white.withAlphaComponent(0.95).cgColor)
+            ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.95).cgColor)
+
+            let innerX = pageX + pageW * 0.22
+            let innerW = pageW * 0.56
+            let innerY = pageY + pageH * 0.44
+
+            switch kind {
+            case .docs:
+                let lineH = max(1.2, pageH * 0.065)
+                let gap = pageH * 0.125
+                for i in 0..<3 {
+                    let w = i == 2 ? innerW * 0.68 : innerW
+                    let lineRect = CGRect(x: innerX, y: innerY + CGFloat(i) * gap, width: w, height: lineH)
+                    let lp = CGPath(roundedRect: lineRect, cornerWidth: lineH * 0.5, cornerHeight: lineH * 0.5, transform: nil)
+                    ctx.addPath(lp)
+                    ctx.fillPath()
+                }
+            case .sheets:
+                let gridH = pageH * 0.34
+                let gridRect = CGRect(x: innerX, y: innerY, width: innerW, height: gridH)
+                let strokeW = max(1.0, s * 0.045)
+                ctx.setLineWidth(strokeW)
+                ctx.stroke(gridRect)
+                ctx.move(to: CGPoint(x: gridRect.midX, y: gridRect.minY))
+                ctx.addLine(to: CGPoint(x: gridRect.midX, y: gridRect.maxY))
+                ctx.move(to: CGPoint(x: gridRect.minX, y: gridRect.minY + gridH * 0.5))
+                ctx.addLine(to: CGPoint(x: gridRect.maxX, y: gridRect.minY + gridH * 0.5))
+                ctx.strokePath()
+            case .slides:
+                let slideRect = CGRect(x: innerX, y: innerY, width: innerW, height: pageH * 0.34)
+                let strokeW = max(1.0, s * 0.045)
+                ctx.setLineWidth(strokeW)
+                ctx.stroke(slideRect)
+                let innerBox = slideRect.insetBy(dx: innerW * 0.16, dy: slideRect.height * 0.24)
+                ctx.fill(innerBox)
+            case .drivePDF:
+                let badgeFont = NSFont.systemFont(ofSize: max(5.5, pageW * 0.32), weight: .heavy)
+                let attrs: [NSAttributedString.Key: Any] = [
+                    .font: badgeFont,
+                    .foregroundColor: NSColor.white
+                ]
+                let str = NSAttributedString(string: "PDF", attributes: attrs)
+                let textSize = str.size()
+                str.draw(at: NSPoint(x: pageX + (pageW - textSize.width) * 0.5, y: innerY + pageH * 0.04))
+            }
+
+            ctx.restoreGState()
+            return true
+        }
+
+        cache.setObject(image, forKey: key as NSString)
+        return image
     }
 
     // MARK: - Carga Segura de Recursos del Bundle (.app y SwiftPM)

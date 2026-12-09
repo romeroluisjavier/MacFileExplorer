@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Observation
 
@@ -26,7 +27,75 @@ public enum OfficePreviewOpenMode: String, CaseIterable, Identifiable, Sendable 
     }
 }
 
-/// Preferencias persistentes del menú superior **Office** (modo edición, formatos activos, planillas y «Enviar a Drive»).
+/// Estilo visual de la cinta de herramientas unificada en todos los visores y editores rápidos.
+public enum OfficeRibbonVisualStyle: String, CaseIterable, Identifiable, Sendable {
+    case microsoftOffice
+    case googleDrive
+
+    public var id: String { rawValue }
+
+    @MainActor
+    public func localizedTitle(using loc: LocalizationManager = .shared) -> String {
+        switch self {
+        case .microsoftOffice:
+            return loc.text(es: "Microsoft Office", en: "Microsoft Office")
+        case .googleDrive:
+            return loc.text(es: "Google Drive / Docs", en: "Google Drive / Docs")
+        }
+    }
+
+    @MainActor
+    public func localizedShortTitle(using loc: LocalizationManager = .shared) -> String {
+        switch self {
+        case .microsoftOffice:
+            return loc.text(es: "Office", en: "Office")
+        case .googleDrive:
+            return loc.text(es: "Drive", en: "Drive")
+        }
+    }
+
+    public var systemImage: String {
+        switch self {
+        case .microsoftOffice: return "square.grid.2x2.fill"
+        case .googleDrive: return "cloud.fill"
+        }
+    }
+}
+
+/// Unidad de medida para la regla horizontal y sangrías del editor de Word.
+public enum WordRulerUnit: String, CaseIterable, Identifiable, Sendable {
+    case centimeters
+    case inches
+
+    public var id: String { rawValue }
+
+    public var shortUnitLabel: String {
+        switch self {
+        case .centimeters: return "cm"
+        case .inches: return "in"
+        }
+    }
+
+    public var pointsPerUnit: CGFloat {
+        switch self {
+        case .centimeters: return 72.0 / 2.54
+        case .inches: return 72.0
+        }
+    }
+
+    @MainActor
+    public func localizedTitle(using loc: LocalizationManager = .shared) -> String {
+        switch self {
+        case .centimeters:
+            return loc.text(es: "Centímetros (cm)", en: "Centimeters (cm)")
+        case .inches:
+            return loc.text(es: "Pulgadas (in)", en: "Inches (in)")
+        }
+    }
+}
+
+/// Preferencias persistentes del menú superior **Office** (estilo de cinta, modo edición, formatos activos,
+/// regla de Word, planillas y apertura automática en Google Drive).
 @MainActor
 @Observable
 public final class OfficePreferences {
@@ -45,6 +114,14 @@ public final class OfficePreferences {
         static let csvFirstRowIsHeader = "com.macfileexplorer.office.csvFirstRowIsHeader.v1"
         static let spreadsheetWrapText = "com.macfileexplorer.office.spreadsheetWrapText.v1"
         static let isSendToDriveEnabled = "com.macfileexplorer.office.isSendToDriveEnabled.v1"
+        static let ribbonVisualStyle = "com.macfileexplorer.office.ribbonVisualStyle.v1"
+        static let doubleClickOpensInGoogleDrive = "com.macfileexplorer.office.doubleClickOpensInDrive.v1"
+        static let doubleClickDriveWord = "com.macfileexplorer.office.doubleClickDriveWord.v1"
+        static let doubleClickDriveExcel = "com.macfileexplorer.office.doubleClickDriveExcel.v1"
+        static let doubleClickDrivePowerPoint = "com.macfileexplorer.office.doubleClickDrivePowerPoint.v1"
+        static let doubleClickDrivePDF = "com.macfileexplorer.office.doubleClickDrivePDF.v1"
+        static let wordShowRuler = "com.macfileexplorer.office.wordShowRuler.v1"
+        static let wordRulerUnit = "com.macfileexplorer.office.wordRulerUnit.v1"
     }
 
     /// Habilita o deshabilita el modo de edición rápida en Vista Rápida (Word, Excel, PowerPoint y CSV).
@@ -60,6 +137,14 @@ public final class OfficePreferences {
         didSet {
             guard !isBootstrapping else { return }
             defaults.set(defaultOpenMode.rawValue, forKey: Keys.defaultOpenMode)
+        }
+    }
+
+    /// Estilo visual de la barra de herramientas blanca de Vista Rápida (Microsoft Office vs Google Drive / Docs).
+    public var ribbonVisualStyle: OfficeRibbonVisualStyle = .microsoftOffice {
+        didSet {
+            guard !isBootstrapping else { return }
+            defaults.set(ribbonVisualStyle.rawValue, forKey: Keys.ribbonVisualStyle)
         }
     }
 
@@ -119,6 +204,62 @@ public final class OfficePreferences {
         }
     }
 
+    /// Si está activado, al hacer doble clic en documentos seleccionados se suben/copian y abren directamente en Google Drive.
+    public var doubleClickOpensInGoogleDrive: Bool = false {
+        didSet {
+            guard !isBootstrapping else { return }
+            defaults.set(doubleClickOpensInGoogleDrive, forKey: Keys.doubleClickOpensInGoogleDrive)
+        }
+    }
+
+    /// Incluir documentos de Word (`.doc`, `.docx`, `.rtf`, `.odt`) al abrir con doble clic en Google Drive.
+    public var doubleClickDriveWord: Bool = true {
+        didSet {
+            guard !isBootstrapping else { return }
+            defaults.set(doubleClickDriveWord, forKey: Keys.doubleClickDriveWord)
+        }
+    }
+
+    /// Incluir planillas de Excel y CSV (`.xls`, `.xlsx`, `.ods`, `.csv`, `.tsv`) al abrir con doble clic en Google Drive.
+    public var doubleClickDriveExcel: Bool = true {
+        didSet {
+            guard !isBootstrapping else { return }
+            defaults.set(doubleClickDriveExcel, forKey: Keys.doubleClickDriveExcel)
+        }
+    }
+
+    /// Incluir presentaciones de PowerPoint (`.ppt`, `.pptx`, `.odp`) al abrir con doble clic en Google Drive.
+    public var doubleClickDrivePowerPoint: Bool = true {
+        didSet {
+            guard !isBootstrapping else { return }
+            defaults.set(doubleClickDrivePowerPoint, forKey: Keys.doubleClickDrivePowerPoint)
+        }
+    }
+
+    /// Incluir archivos PDF (`.pdf`) al abrir con doble clic en Google Drive.
+    public var doubleClickDrivePDF: Bool = true {
+        didSet {
+            guard !isBootstrapping else { return }
+            defaults.set(doubleClickDrivePDF, forKey: Keys.doubleClickDrivePDF)
+        }
+    }
+
+    /// Muestra u oculta la regla interactiva superior en el editor de Word.
+    public var wordShowRuler: Bool = true {
+        didSet {
+            guard !isBootstrapping else { return }
+            defaults.set(wordShowRuler, forKey: Keys.wordShowRuler)
+        }
+    }
+
+    /// Unidad de medida activa en la regla del editor de Word (`cm` o `in`).
+    public var wordRulerUnit: WordRulerUnit = .centimeters {
+        didSet {
+            guard !isBootstrapping else { return }
+            defaults.set(wordRulerUnit.rawValue, forKey: Keys.wordRulerUnit)
+        }
+    }
+
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         self.isBootstrapping = true
@@ -131,6 +272,12 @@ public final class OfficePreferences {
         } else {
             self.defaultOpenMode = .editor
         }
+        if let rawStyle = defaults.string(forKey: Keys.ribbonVisualStyle),
+           let parsedStyle = OfficeRibbonVisualStyle(rawValue: rawStyle) {
+            self.ribbonVisualStyle = parsedStyle
+        } else {
+            self.ribbonVisualStyle = .microsoftOffice
+        }
         self.enableWordPreview = defaults.object(forKey: Keys.enableWordPreview) as? Bool ?? true
         self.enableExcelPreview = defaults.object(forKey: Keys.enableExcelPreview) as? Bool ?? true
         self.enablePowerPointPreview = defaults.object(forKey: Keys.enablePowerPointPreview) as? Bool ?? true
@@ -138,6 +285,20 @@ public final class OfficePreferences {
         self.csvFirstRowIsHeaderByDefault = defaults.object(forKey: Keys.csvFirstRowIsHeader) as? Bool ?? true
         self.spreadsheetWrapTextByDefault = defaults.object(forKey: Keys.spreadsheetWrapText) as? Bool ?? false
         self.isSendToDriveEnabled = defaults.object(forKey: Keys.isSendToDriveEnabled) as? Bool ?? true
+
+        self.doubleClickOpensInGoogleDrive = defaults.object(forKey: Keys.doubleClickOpensInGoogleDrive) as? Bool ?? false
+        self.doubleClickDriveWord = defaults.object(forKey: Keys.doubleClickDriveWord) as? Bool ?? true
+        self.doubleClickDriveExcel = defaults.object(forKey: Keys.doubleClickDriveExcel) as? Bool ?? true
+        self.doubleClickDrivePowerPoint = defaults.object(forKey: Keys.doubleClickDrivePowerPoint) as? Bool ?? true
+        self.doubleClickDrivePDF = defaults.object(forKey: Keys.doubleClickDrivePDF) as? Bool ?? true
+
+        self.wordShowRuler = defaults.object(forKey: Keys.wordShowRuler) as? Bool ?? true
+        if let rawUnit = defaults.string(forKey: Keys.wordRulerUnit),
+           let parsedUnit = WordRulerUnit(rawValue: rawUnit) {
+            self.wordRulerUnit = parsedUnit
+        } else {
+            self.wordRulerUnit = .centimeters
+        }
     }
 
     /// Indica si la categoría de documento indicada tiene habilitado el visor enriquecido de Office/CSV.
@@ -150,6 +311,25 @@ public final class OfficePreferences {
         }
     }
 
+    /// Determina si al hacer doble clic en `url` debe subirse/abrirse directamente en Google Drive
+    /// según el interruptor maestro y la categoría de archivo habilitada.
+    public func shouldOpenInGoogleDriveOnDoubleClick(url: URL) -> Bool {
+        guard doubleClickOpensInGoogleDrive else { return false }
+        let ext = url.pathExtension.lowercased()
+        switch ext {
+        case "doc", "docx", "rtf", "odt":
+            return doubleClickDriveWord
+        case "xls", "xlsx", "ods", "csv", "tsv":
+            return doubleClickDriveExcel
+        case "ppt", "pptx", "odp":
+            return doubleClickDrivePowerPoint
+        case "pdf":
+            return doubleClickDrivePDF
+        default:
+            return false
+        }
+    }
+
     /// Indica si la vista debe abrir inicialmente en Vista Original (`true`) o en modo Editor (`false`).
     public var shouldOpenInOriginalView: Bool {
         !isOfficeEditingEnabled || defaultOpenMode == .originalView
@@ -158,6 +338,7 @@ public final class OfficePreferences {
     public var isDefaultConfiguration: Bool {
         isOfficeEditingEnabled
             && defaultOpenMode == .editor
+            && ribbonVisualStyle == .microsoftOffice
             && enableWordPreview
             && enableExcelPreview
             && enablePowerPointPreview
@@ -165,11 +346,19 @@ public final class OfficePreferences {
             && csvFirstRowIsHeaderByDefault
             && !spreadsheetWrapTextByDefault
             && isSendToDriveEnabled
+            && !doubleClickOpensInGoogleDrive
+            && doubleClickDriveWord
+            && doubleClickDriveExcel
+            && doubleClickDrivePowerPoint
+            && doubleClickDrivePDF
+            && wordShowRuler
+            && wordRulerUnit == .centimeters
     }
 
     public func resetToDefaults() {
         isOfficeEditingEnabled = true
         defaultOpenMode = .editor
+        ribbonVisualStyle = .microsoftOffice
         enableWordPreview = true
         enableExcelPreview = true
         enablePowerPointPreview = true
@@ -177,5 +366,12 @@ public final class OfficePreferences {
         csvFirstRowIsHeaderByDefault = true
         spreadsheetWrapTextByDefault = false
         isSendToDriveEnabled = true
+        doubleClickOpensInGoogleDrive = false
+        doubleClickDriveWord = true
+        doubleClickDriveExcel = true
+        doubleClickDrivePowerPoint = true
+        doubleClickDrivePDF = true
+        wordShowRuler = true
+        wordRulerUnit = .centimeters
     }
 }

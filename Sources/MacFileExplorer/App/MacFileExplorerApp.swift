@@ -134,6 +134,7 @@ struct MacFileExplorerApp: App {
                         LocalizationManager.shared.applyLanguageToMainMenu()
                         SetupWizardWindowController.shared.refreshLocalizedTitle()
                         TapSettingsWindowController.shared.refreshLocalizedTitle()
+                        OfficeSettingsWindowController.shared.refreshLocalizedTitle()
                     }
                 }
         }
@@ -2029,10 +2030,39 @@ struct MacFileExplorerApp: App {
             }
 
             CommandMenu("Office") {
+                Button {
+                    OfficeSettingsWindowController.shared.show()
+                } label: {
+                    Label(
+                        loc.text(es: "Configuración de Office y Vista Rápida…", en: "Office & Quick Look Settings…"),
+                        systemImage: "slider.horizontal.3"
+                    )
+                }
+
+                Divider()
+
                 Toggle(isOn: $officePrefs.isOfficeEditingEnabled) {
                     Label(
                         loc.text(es: "Activar modo edición en Vista Rápida", en: "Enable Editing Mode in Quick Look"),
                         systemImage: "pencil.and.outline"
+                    )
+                }
+
+                Menu {
+                    Picker(
+                        loc.text(es: "Estilo de barra en Vista Rápida", en: "Preview Ribbon Style"),
+                        selection: $officePrefs.ribbonVisualStyle
+                    ) {
+                        ForEach(OfficeRibbonVisualStyle.allCases) { style in
+                            Label(style.localizedTitle(using: loc), systemImage: style.systemImage)
+                                .tag(style)
+                        }
+                    }
+                    .pickerStyle(.inline)
+                } label: {
+                    Label(
+                        loc.text(es: "Estilo de barra en Vista Rápida", en: "Preview Ribbon Style"),
+                        systemImage: "paintbrush.pointed"
                     )
                 }
 
@@ -2054,6 +2084,33 @@ struct MacFileExplorerApp: App {
                     )
                 }
                 .disabled(!officePrefs.isOfficeEditingEnabled)
+
+                Menu {
+                    Toggle(isOn: $officePrefs.wordShowRuler) {
+                        Label(
+                            loc.text(es: "Mostrar regla de márgenes y sangrías", en: "Show Margin & Indent Ruler"),
+                            systemImage: "ruler"
+                        )
+                    }
+
+                    Divider()
+
+                    Picker(
+                        loc.text(es: "Unidad de la regla", en: "Ruler Unit"),
+                        selection: $officePrefs.wordRulerUnit
+                    ) {
+                        ForEach(WordRulerUnit.allCases) { unit in
+                            Text(unit.localizedTitle(using: loc)).tag(unit)
+                        }
+                    }
+                    .pickerStyle(.inline)
+                    .disabled(!officePrefs.wordShowRuler)
+                } label: {
+                    Label(
+                        loc.text(es: "Regla de Word", en: "Word Ruler"),
+                        systemImage: "ruler"
+                    )
+                }
 
                 Menu {
                     Toggle(isOn: $officePrefs.enableWordPreview) {
@@ -2113,6 +2170,59 @@ struct MacFileExplorerApp: App {
                     Label(
                         loc.text(es: "Activar «Enviar a Drive»", en: "Enable \"Send to Drive\""),
                         systemImage: "icloud.and.arrow.up"
+                    )
+                }
+
+                Menu {
+                    Toggle(isOn: $officePrefs.doubleClickOpensInGoogleDrive) {
+                        Label(
+                            loc.text(
+                                es: "Copiar y abrir en Google Drive al hacer doble clic",
+                                en: "Copy & Open in Google Drive on Double-Click"
+                            ),
+                            systemImage: "cursorarrow.click.2"
+                        )
+                    }
+
+                    Divider()
+
+                    Toggle(isOn: $officePrefs.doubleClickDriveWord) {
+                        Label("Word (.doc, .docx, .rtf, .odt)", systemImage: OfficeDocumentKind.word.symbolName)
+                    }
+                    .disabled(!officePrefs.doubleClickOpensInGoogleDrive)
+
+                    Toggle(isOn: $officePrefs.doubleClickDriveExcel) {
+                        Label(
+                            loc.text(es: "Excel y CSV (.xls, .xlsx, .ods, .csv, .tsv)", en: "Excel & CSV (.xls, .xlsx, .ods, .csv, .tsv)"),
+                            systemImage: OfficeDocumentKind.excel.symbolName
+                        )
+                    }
+                    .disabled(!officePrefs.doubleClickOpensInGoogleDrive)
+
+                    Toggle(isOn: $officePrefs.doubleClickDrivePowerPoint) {
+                        Label("PowerPoint (.ppt, .pptx, .odp)", systemImage: OfficeDocumentKind.powerpoint.symbolName)
+                    }
+                    .disabled(!officePrefs.doubleClickOpensInGoogleDrive)
+
+                    Toggle(isOn: $officePrefs.doubleClickDrivePDF) {
+                        Label("PDF (.pdf)", systemImage: "doc.richtext.fill")
+                    }
+                    .disabled(!officePrefs.doubleClickOpensInGoogleDrive)
+
+                    Divider()
+
+                    Button {
+                        GoogleDriveSettingsWindowController.shared.show()
+                    } label: {
+                        Label(
+                            loc.text(es: "Configurar carpeta de Drive…", en: "Configure Drive Folder…"),
+                            systemImage: "folder.badge.gearshape"
+                        )
+                    }
+                } label: {
+                    Label(
+                        loc.text(es: "Doble clic → Abrir en Google Drive", en: "Double-Click → Open in Google Drive"),
+                        systemImage: "cursorarrow.click.2"
                     )
                 }
 

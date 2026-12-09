@@ -49,14 +49,202 @@ public enum SpreadsheetCellAlignment: String, Codable, Sendable, Equatable, Hash
     case trailing
 }
 
+public enum SpreadsheetVerticalAlignment: String, Codable, Sendable, Equatable, Hashable {
+    case top
+    case middle
+    case bottom
+}
+
+public enum SpreadsheetBorderStyle: String, Codable, Sendable, Equatable, Hashable {
+    case none
+    case thin
+    case medium
+    case double
+
+    public var ooxmlValue: String? {
+        switch self {
+        case .none: return nil
+        case .thin: return "thin"
+        case .medium: return "medium"
+        case .double: return "double"
+        }
+    }
+
+    public static func fromOOXML(_ raw: String?) -> SpreadsheetBorderStyle {
+        guard let v = raw?.lowercased(), !v.isEmpty, v != "none" else { return .none }
+        switch v {
+        case "double": return .double
+        case "medium", "thick", "mediumdashed", "mediumdashdot", "mediumdashdotdot": return .medium
+        default: return .thin
+        }
+    }
+}
+
+public struct SpreadsheetCellBorders: Codable, Sendable, Equatable, Hashable {
+    public var top: SpreadsheetBorderStyle
+    public var bottom: SpreadsheetBorderStyle
+    public var left: SpreadsheetBorderStyle
+    public var right: SpreadsheetBorderStyle
+    public var colorHex: String?
+
+    public init(
+        top: SpreadsheetBorderStyle = .none,
+        bottom: SpreadsheetBorderStyle = .none,
+        left: SpreadsheetBorderStyle = .none,
+        right: SpreadsheetBorderStyle = .none,
+        colorHex: String? = nil
+    ) {
+        self.top = top
+        self.bottom = bottom
+        self.left = left
+        self.right = right
+        self.colorHex = colorHex
+    }
+
+    public var isEmpty: Bool {
+        top == .none && bottom == .none && left == .none && right == .none
+    }
+}
+
+public enum SpreadsheetBorderPreset: String, CaseIterable, Identifiable, Sendable {
+    case allBorders
+    case outsideBox
+    case bottom
+    case thickBottom
+    case topAndDoubleBottom
+    case clear
+
+    public var id: String { rawValue }
+
+    @MainActor
+    public func localizedTitle(using loc: LocalizationManager = .shared) -> String {
+        switch self {
+        case .allBorders: return loc.text(es: "Todos los bordes", en: "All Borders")
+        case .outsideBox: return loc.text(es: "Borde exterior", en: "Outside Borders")
+        case .bottom: return loc.text(es: "Borde inferior", en: "Bottom Border")
+        case .thickBottom: return loc.text(es: "Borde inferior grueso", en: "Thick Bottom Border")
+        case .topAndDoubleBottom: return loc.text(es: "Superior e inferior doble (Contabilidad)", en: "Top & Double Bottom (Accounting)")
+        case .clear: return loc.text(es: "Sin bordes", en: "No Border")
+        }
+    }
+}
+
+public struct SpreadsheetCellRange: Codable, Sendable, Equatable, Hashable {
+    public var startRow: Int
+    public var startCol: Int
+    public var endRow: Int
+    public var endCol: Int
+
+    public init(startRow: Int, startCol: Int, endRow: Int, endCol: Int) {
+        self.startRow = min(startRow, endRow)
+        self.startCol = min(startCol, endCol)
+        self.endRow = max(startRow, endRow)
+        self.endCol = max(startCol, endCol)
+    }
+
+    public var rowSpan: Int { max(1, endRow - startRow + 1) }
+    public var colSpan: Int { max(1, endCol - startCol + 1) }
+    public var origin: SpreadsheetCellCoord { SpreadsheetCellCoord(row: startRow, col: startCol) }
+
+    public func contains(row: Int, col: Int) -> Bool {
+        row >= startRow && row <= endRow && col >= startCol && col <= endCol
+    }
+
+    public func isOrigin(row: Int, col: Int) -> Bool {
+        row == startRow && col == startCol
+    }
+
+    public func overlaps(_ other: SpreadsheetCellRange) -> Bool {
+        startRow <= other.endRow && endRow >= other.startRow &&
+        startCol <= other.endCol && endCol >= other.startCol
+    }
+
+    public var excelRef: String {
+        let a = "\(SpreadsheetTableData.excelColumnName(for: max(0, startCol)))\(startRow + 1)"
+        let b = "\(SpreadsheetTableData.excelColumnName(for: max(0, endCol)))\(endRow + 1)"
+        return "\(a):\(b)"
+    }
+
+    public init?(excelRef: String) {
+        let parts = excelRef.split(separator: ":").map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+        guard parts.count == 2,
+              let a = Self.parseCoord(parts[0]),
+              let b = Self.parseCoord(parts[1]) else {
+            return nil
+        }
+        self.init(startRow: a.row, startCol: a.col, endRow: b.row, endCol: b.col)
+    }
+
+    private static func parseCoord(_ ref: String) -> SpreadsheetCellCoord? {
+        var letters = ""
+        var digits = ""
+        for ch in ref {
+            if ch.isLetter { letters.append(ch) }
+            else if ch.isNumber { digits.append(ch) }
+        }
+        guard let col = SpreadsheetTableData.excelColumnIndex(from: letters),
+              let rowOne = Int(digits), rowOne >= 1 else {
+            return nil
+        }
+        return SpreadsheetCellCoord(row: rowOne - 1, col: col)
+    }
+}
+
+public enum SpreadsheetConditionalRuleKind: String, CaseIterable, Identifiable, Codable, Sendable, Equatable, Hashable {
+    case positiveNegative
+    case highlightDuplicates
+    case top10Percent
+    case heatScale
+
+    public var id: String { rawValue }
+
+    @MainActor
+    public func localizedTitle(using loc: LocalizationManager = .shared) -> String {
+        switch self {
+        case .positiveNegative:
+            return loc.text(es: "Positivos verde / Negativos rojo", en: "Positive Green / Negative Red")
+        case .highlightDuplicates:
+            return loc.text(es: "Resaltar valores duplicados", en: "Highlight Duplicate Values")
+        case .top10Percent:
+            return loc.text(es: "Top 10% más altos", en: "Top 10% Highest Values")
+        case .heatScale:
+            return loc.text(es: "Escala de calor (Rojo → Verde)", en: "Color Heat Scale (Red → Green)")
+        }
+    }
+}
+
+public struct SpreadsheetConditionalRule: Identifiable, Codable, Sendable, Equatable, Hashable {
+    public let id: UUID
+    public var kind: SpreadsheetConditionalRuleKind
+    public var columnIndex: Int?
+    public var range: SpreadsheetCellRange?
+
+    public init(
+        id: UUID = UUID(),
+        kind: SpreadsheetConditionalRuleKind,
+        columnIndex: Int? = nil,
+        range: SpreadsheetCellRange? = nil
+    ) {
+        self.id = id
+        self.kind = kind
+        self.columnIndex = columnIndex
+        self.range = range
+    }
+}
+
 public enum SpreadsheetNumberFormat: String, CaseIterable, Identifiable, Codable, Sendable, Equatable, Hashable {
     case general
     case currency
+    case accounting
     case percent
     case integer
     case twoDecimals
     case thousands
     case date
+    case longDate
+    case time
+    case scientific
+    case text
 
     public var id: String { rawValue }
 
@@ -65,11 +253,16 @@ public enum SpreadsheetNumberFormat: String, CaseIterable, Identifiable, Codable
         switch self {
         case .general: return loc.text(es: "General", en: "General")
         case .currency: return loc.text(es: "Moneda ($)", en: "Currency ($)")
+        case .accounting: return loc.text(es: "Contabilidad ($ (1,234.56))", en: "Accounting ($ (1,234.56))")
         case .percent: return loc.text(es: "Porcentaje (%)", en: "Percent (%)")
         case .integer: return loc.text(es: "Entero (0)", en: "Integer (0)")
         case .twoDecimals: return loc.text(es: "2 Decimales (0.00)", en: "2 Decimals (0.00)")
-        case .thousands: return loc.text(es: "Miles (1,234.56)", en: "Thousands (1,234.56)")
-        case .date: return loc.text(es: "Fecha (AAAA-MM-DD)", en: "Date (YYYY-MM-DD)")
+        case .thousands: return loc.text(es: "Número / Miles (1,234.56)", en: "Number / Thousands (1,234.56)")
+        case .date: return loc.text(es: "Fecha corta (AAAA-MM-DD)", en: "Short Date (YYYY-MM-DD)")
+        case .longDate: return loc.text(es: "Fecha larga (10 jul 2026)", en: "Long Date (Jul 10, 2026)")
+        case .time: return loc.text(es: "Hora (HH:mm:ss)", en: "Time (HH:mm:ss)")
+        case .scientific: return loc.text(es: "Científica (0.00E+00)", en: "Scientific (0.00E+00)")
+        case .text: return loc.text(es: "Texto sin formato (@)", en: "Plain Text (@)")
         }
     }
 
@@ -81,8 +274,13 @@ public enum SpreadsheetNumberFormat: String, CaseIterable, Identifiable, Codable
         case .twoDecimals: return 2
         case .thousands: return 4
         case .percent: return 10
+        case .scientific: return 11
         case .date: return 14
-        case .currency: return 44
+        case .longDate: return 15
+        case .time: return 21
+        case .currency: return 7
+        case .accounting: return 44
+        case .text: return 49
         }
     }
 
@@ -92,14 +290,22 @@ public enum SpreadsheetNumberFormat: String, CaseIterable, Identifiable, Codable
         case 2: return .twoDecimals
         case 3, 4: return .thousands
         case 9, 10: return .percent
-        case 14...22: return .date
-        case 5, 6, 7, 8, 41, 42, 43, 44: return .currency
+        case 11: return .scientific
+        case 14, 16, 17, 22: return .date
+        case 15: return .longDate
+        case 18, 19, 20, 21: return .time
+        case 5, 6, 7, 8: return .currency
+        case 41, 42, 43, 44: return .accounting
+        case 49: return .text
         default: return nil
         }
     }
 
     /// Interpreta un `formatCode` personalizado de `xl/styles.xml` (fechas, monedas, porcentajes, decimales).
     public static func fromOOXMLFormatCode(_ rawCode: String) -> SpreadsheetNumberFormat? {
+        if rawCode.trimmingCharacters(in: .whitespacesAndNewlines) == "@" {
+            return .text
+        }
         // Tomar primera sección (valores positivos) ignorando literales entre comillas y corchetes de color/locale
         let firstSection = rawCode.split(separator: ";").first.map(String.init) ?? rawCode
         var cleaned = ""
@@ -144,16 +350,25 @@ public enum SpreadsheetNumberFormat: String, CaseIterable, Identifiable, Codable
 
         let lower = cleaned.lowercased()
         if lower.contains("%") { return .percent }
+        if lower.contains("e+") || lower.contains("e-") { return .scientific }
         if sawCurrencyBracket || lower.contains("$") || lower.contains("€") || lower.contains("£") || lower.contains("¥") {
+            if rawCode.contains("_(") || rawCode.contains("* ") {
+                return .accounting
+            }
             return .currency
         }
-        // Detectar tokens de fecha (`yy`, `yyyy`, `dd`, o `m` combinado con `d`/`y`)
+        // Detectar hora pura (`h:mm`, `hh:mm:ss`) sin tokens de fecha
         let hasDateToken = lower.contains("yy")
             || lower.contains("dd")
             || (lower.contains("d") && (lower.contains("m") || lower.contains("y")))
             || (lower.contains("m") && lower.contains("y"))
+        let hasTimeToken = lower.contains("h") && (lower.contains(":") || lower.contains("s"))
         if hasDateToken {
+            if lower.contains("mmm") { return .longDate }
             return .date
+        }
+        if hasTimeToken {
+            return .time
         }
         if lower.contains("#,##0") || lower.contains("#,###") {
             return .thousands
@@ -191,6 +406,32 @@ public enum SpreadsheetNumberFormat: String, CaseIterable, Identifiable, Codable
             return String(format: "%04d-%02d-%02d %02d:%02d", y, m, d, hh, mm)
         }
         return String(format: "%04d-%02d-%02d", y, m, d)
+    }
+
+    public static func longDateString(fromExcelSerial serial: Double, use1904DateSystem: Bool = false) -> String? {
+        guard let iso = dateString(fromExcelSerial: serial, use1904DateSystem: use1904DateSystem) else { return nil }
+        return longDateString(fromISO: iso)
+    }
+
+    public static func longDateString(fromISO iso: String) -> String? {
+        let datePart = iso.split(separator: " ").first.map(String.init) ?? iso
+        let segs = datePart.split(separator: "-")
+        guard segs.count == 3, let y = Int(segs[0]), let m = Int(segs[1]), let d = Int(segs[2]),
+              m >= 1, m <= 12, d >= 1, d <= 31 else {
+            return nil
+        }
+        let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+        return "\(months[m - 1]) \(d), \(y)"
+    }
+
+    public static func timeString(fromExcelSerial serial: Double) -> String? {
+        guard serial.isFinite, serial >= 0 else { return nil }
+        let fraction = serial - floor(serial)
+        let totalSeconds = Int((fraction * 86400.0).rounded()) % 86400
+        let hh = totalSeconds / 3600
+        let mm = (totalSeconds % 3600) / 60
+        let ss = totalSeconds % 60
+        return String(format: "%02d:%02d:%02d", hh, mm, ss)
     }
 
     /// Convierte una fecha textual (`YYYY-MM-DD` o `YYYY-MM-DD HH:mm`) de vuelta a número serial de Excel.
@@ -240,13 +481,85 @@ public enum SpreadsheetNumberFormat: String, CaseIterable, Identifiable, Codable
         return serial
     }
 
+    /// Aumenta o disminuye la cantidad de decimales visibles en una celda numérica (`delta: +1` o `-1`).
+    public static func adjustDecimals(raw: String, delta: Int) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !trimmed.hasPrefix("=") else { return raw }
+        let isPercent = trimmed.hasSuffix("%")
+        let hasDollar = trimmed.contains("$")
+        let hasComma = trimmed.contains(",")
+        let isAccountingNeg = trimmed.contains("(") && trimmed.contains(")")
+
+        guard let num = CSVDocumentEngine.parseFlexibleNumber(trimmed) else { return raw }
+
+        // Detectar dígitos decimales actuales
+        var stripped = trimmed
+            .replacingOccurrences(of: "%", with: "")
+            .replacingOccurrences(of: "$", with: "")
+            .replacingOccurrences(of: "(", with: "")
+            .replacingOccurrences(of: ")", with: "")
+            .trimmingCharacters(in: .whitespaces)
+        if hasComma && stripped.contains(".") {
+            stripped = stripped.replacingOccurrences(of: ",", with: "")
+        }
+        let currentDecimals: Int
+        if let dotIdx = stripped.lastIndex(of: ".") {
+            let frac = stripped[stripped.index(after: dotIdx)...]
+            currentDecimals = frac.filter(\.isNumber).count
+        } else {
+            currentDecimals = 0
+        }
+        let nextDecimals = max(0, min(8, currentDecimals + delta))
+
+        let fmt = NumberFormatter()
+        fmt.locale = Locale(identifier: "en_US")
+        fmt.numberStyle = .decimal
+        fmt.usesGroupingSeparator = hasComma || hasDollar
+        fmt.minimumFractionDigits = nextDecimals
+        fmt.maximumFractionDigits = nextDecimals
+
+        let absFormatted = fmt.string(from: NSNumber(value: abs(num))) ?? String(format: "%.\(nextDecimals)f", abs(num))
+        if isPercent {
+            let sign = num < 0 ? "-" : ""
+            return "\(sign)\(absFormatted)%"
+        }
+        if hasDollar {
+            if num < 0 {
+                return isAccountingNeg ? "$ (\(absFormatted))" : "-$\(absFormatted)"
+            }
+            return "$\(absFormatted)"
+        }
+        return num < 0 ? "-\(absFormatted)" : absFormatted
+    }
+
     /// Formatea un valor textual numérico según el formato elegido; conserva texto no numérico intacto.
     public func formatValue(_ raw: String) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, !trimmed.hasPrefix("=") else { return raw }
 
+        if self == .text {
+            return raw
+        }
+
         if self == .date {
             if let serial = Double(trimmed), let formatted = Self.dateString(fromExcelSerial: serial) {
+                return formatted
+            }
+            return raw
+        }
+
+        if self == .longDate {
+            if let serial = Double(trimmed), let formatted = Self.longDateString(fromExcelSerial: serial) {
+                return formatted
+            }
+            if let formatted = Self.longDateString(fromISO: trimmed) {
+                return formatted
+            }
+            return raw
+        }
+
+        if self == .time {
+            if let serial = Double(trimmed), let formatted = Self.timeString(fromExcelSerial: serial) {
                 return formatted
             }
             return raw
@@ -278,6 +591,20 @@ public enum SpreadsheetNumberFormat: String, CaseIterable, Identifiable, Codable
             fmt.maximumFractionDigits = 2
             return fmt.string(from: NSNumber(value: num)) ?? String(format: "$%.2f", num)
 
+        case .accounting:
+            if wasPercent { num /= 100.0 }
+            let fmt = NumberFormatter()
+            fmt.locale = Locale(identifier: "en_US")
+            fmt.numberStyle = .decimal
+            fmt.usesGroupingSeparator = true
+            fmt.minimumFractionDigits = 2
+            fmt.maximumFractionDigits = 2
+            let body = fmt.string(from: NSNumber(value: abs(num))) ?? String(format: "%.2f", abs(num))
+            if abs(num) < 0.000001 {
+                return "$ -"
+            }
+            return num < 0 ? "$ (\(body))" : "$ \(body)"
+
         case .percent:
             let pctValue = wasPercent ? num : (abs(num) <= 1.0 && num != 0 ? num * 100.0 : num)
             let fmt = NumberFormatter()
@@ -307,7 +634,16 @@ public enum SpreadsheetNumberFormat: String, CaseIterable, Identifiable, Codable
             fmt.maximumFractionDigits = 2
             return fmt.string(from: NSNumber(value: num)) ?? String(format: "%.2f", num)
 
-        case .date:
+        case .scientific:
+            if wasPercent { num /= 100.0 }
+            let fmt = NumberFormatter()
+            fmt.locale = Locale(identifier: "en_US_POSIX")
+            fmt.numberStyle = .scientific
+            fmt.positiveFormat = "0.00E+00"
+            fmt.negativeFormat = "-0.00E+00"
+            return fmt.string(from: NSNumber(value: num)) ?? String(format: "%.2E", num)
+
+        case .date, .longDate, .time, .text:
             return raw
         }
     }
@@ -325,6 +661,9 @@ public struct SpreadsheetCellStyle: Codable, Sendable, Equatable, Hashable {
     public var numberFormat: SpreadsheetNumberFormat?
     public var wrapText: Bool
     public var hasBorders: Bool
+    public var isStrikethrough: Bool
+    public var verticalAlignment: SpreadsheetVerticalAlignment
+    public var borders: SpreadsheetCellBorders?
 
     public init(
         isBold: Bool = false,
@@ -337,7 +676,10 @@ public struct SpreadsheetCellStyle: Codable, Sendable, Equatable, Hashable {
         fontSize: Double? = nil,
         numberFormat: SpreadsheetNumberFormat? = nil,
         wrapText: Bool = false,
-        hasBorders: Bool = false
+        hasBorders: Bool = false,
+        isStrikethrough: Bool = false,
+        verticalAlignment: SpreadsheetVerticalAlignment = .middle,
+        borders: SpreadsheetCellBorders? = nil
     ) {
         self.isBold = isBold
         self.isItalic = isItalic
@@ -349,16 +691,23 @@ public struct SpreadsheetCellStyle: Codable, Sendable, Equatable, Hashable {
         self.fontSize = fontSize
         self.numberFormat = numberFormat
         self.wrapText = wrapText
-        self.hasBorders = hasBorders
+        let normalizedBorders = (borders?.isEmpty == true) ? nil : borders
+        self.borders = normalizedBorders
+        self.hasBorders = hasBorders || (normalizedBorders != nil)
+        self.isStrikethrough = isStrikethrough
+        self.verticalAlignment = verticalAlignment
     }
 
     public var isDefault: Bool {
         !isBold
             && !isItalic
             && !isUnderline
+            && !isStrikethrough
             && !wrapText
             && !hasBorders
+            && (borders == nil || borders?.isEmpty == true)
             && alignment == .leading
+            && verticalAlignment == .middle
             && textColorHex == nil
             && fillColorHex == nil
             && fontFamily == nil
@@ -455,6 +804,34 @@ public struct SpreadsheetSelectionStats: Sendable, Equatable {
     )
 }
 
+public struct SpreadsheetAdvancedStats: Sendable, Equatable {
+    public let totalSelected: Int
+    public let nonEmptyCount: Int
+    public let numericCount: Int
+    public let uniqueCount: Int
+    public let sum: Double
+    public let average: Double
+    public let min: Double
+    public let max: Double
+    public let median: Double
+    public let stdDev: Double
+
+    public static let empty = SpreadsheetAdvancedStats(
+        totalSelected: 0, nonEmptyCount: 0, numericCount: 0, uniqueCount: 0,
+        sum: 0, average: 0, min: 0, max: 0, median: 0, stdDev: 0
+    )
+}
+
+public struct SpreadsheetConditionalOverlay: Sendable, Equatable {
+    public let fillHex: String
+    public let textHex: String?
+
+    public init(fillHex: String, textHex: String? = nil) {
+        self.fillHex = fillHex
+        self.textHex = textHex
+    }
+}
+
 /// Representación tabular en memoria compartida por CSV y cada hoja de un libro Excel.
 public struct SpreadsheetTableData: Sendable, Equatable {
     public var sheetName: String
@@ -478,6 +855,22 @@ public struct SpreadsheetTableData: Sendable, Equatable {
     public var originalRawValues: [SpreadsheetCellCoord: String]
     /// Indica si el libro usa el sistema de fechas 1904 de Excel Mac.
     public var use1904DateSystem: Bool
+    /// Rangos de celdas combinadas (`<mergeCells>` en `.xlsx`).
+    public var mergedRanges: [SpreadsheetCellRange]
+    /// Cantidad de filas superiores inmovilizadas (Freeze Panes).
+    public var frozenRows: Int
+    /// Cantidad de columnas izquierdas inmovilizadas (Freeze Panes).
+    public var frozenColumns: Int
+    /// Hipervínculos asociados a celdas (`https://...`, `mailto:...`, etc.).
+    public var hyperlinks: [SpreadsheetCellCoord: String]
+    /// Notas o comentarios adjuntos a celdas.
+    public var notes: [SpreadsheetCellCoord: String]
+    /// Hoja protegida / bloqueada contra edición accidental.
+    public var isProtected: Bool
+    /// Reglas de formato condicional activas en la hoja.
+    public var conditionalRules: [SpreadsheetConditionalRule]
+    /// Color opcional de la pestaña de hoja (RGB hex 6 dígitos).
+    public var tabColorHex: String?
 
     public init(
         sheetName: String = "Sheet1",
@@ -489,7 +882,15 @@ public struct SpreadsheetTableData: Sendable, Equatable {
         originalStyleIndices: [SpreadsheetCellCoord: Int] = [:],
         originalStylesSnapshot: [SpreadsheetCellCoord: SpreadsheetCellStyle] = [:],
         originalRawValues: [SpreadsheetCellCoord: String] = [:],
-        use1904DateSystem: Bool = false
+        use1904DateSystem: Bool = false,
+        mergedRanges: [SpreadsheetCellRange] = [],
+        frozenRows: Int = 0,
+        frozenColumns: Int = 0,
+        hyperlinks: [SpreadsheetCellCoord: String] = [:],
+        notes: [SpreadsheetCellCoord: String] = [:],
+        isProtected: Bool = false,
+        conditionalRules: [SpreadsheetConditionalRule] = [],
+        tabColorHex: String? = nil
     ) {
         self.sheetName = sheetName
         let maxCols = max(1, rows.map(\.count).max() ?? 1)
@@ -508,6 +909,14 @@ public struct SpreadsheetTableData: Sendable, Equatable {
         self.originalStylesSnapshot = originalStylesSnapshot
         self.originalRawValues = originalRawValues
         self.use1904DateSystem = use1904DateSystem
+        self.mergedRanges = mergedRanges
+        self.frozenRows = max(0, frozenRows)
+        self.frozenColumns = max(0, frozenColumns)
+        self.hyperlinks = hyperlinks
+        self.notes = notes
+        self.isProtected = isProtected
+        self.conditionalRules = conditionalRules
+        self.tabColorHex = tabColorHex
     }
 
     public mutating func normalizeDimensions() {
@@ -574,6 +983,18 @@ public struct SpreadsheetTableData: Sendable, Equatable {
             maxUsedRow = max(maxUsedRow, coord.row)
             maxUsedCol = max(maxUsedCol, coord.col)
         }
+        for (coord, url) in hyperlinks where !url.isEmpty {
+            maxUsedRow = max(maxUsedRow, coord.row)
+            maxUsedCol = max(maxUsedCol, coord.col)
+        }
+        for (coord, note) in notes where !note.isEmpty {
+            maxUsedRow = max(maxUsedRow, coord.row)
+            maxUsedCol = max(maxUsedCol, coord.col)
+        }
+        for range in mergedRanges {
+            maxUsedRow = max(maxUsedRow, range.endRow)
+            maxUsedCol = max(maxUsedCol, range.endCol)
+        }
 
         let targetRows = max(1, maxUsedRow + 1)
         let targetCols = max(1, maxUsedCol + 1)
@@ -593,6 +1014,17 @@ public struct SpreadsheetTableData: Sendable, Equatable {
             }
         }
 
+        let filteredMerges = mergedRanges.compactMap { range -> SpreadsheetCellRange? in
+            guard range.startRow < targetRows, range.startCol < targetCols else { return nil }
+            let clipped = SpreadsheetCellRange(
+                startRow: range.startRow,
+                startCol: range.startCol,
+                endRow: min(range.endRow, targetRows - 1),
+                endCol: min(range.endCol, targetCols - 1)
+            )
+            return (clipped.rowSpan > 1 || clipped.colSpan > 1) ? clipped : nil
+        }
+
         return SpreadsheetTableData(
             sheetName: sheetName,
             rows: trimmedRows,
@@ -603,7 +1035,15 @@ public struct SpreadsheetTableData: Sendable, Equatable {
             originalStyleIndices: originalStyleIndices.filter { $0.key.row < targetRows && $0.key.col < targetCols },
             originalStylesSnapshot: originalStylesSnapshot.filter { $0.key.row < targetRows && $0.key.col < targetCols },
             originalRawValues: originalRawValues.filter { $0.key.row < targetRows && $0.key.col < targetCols },
-            use1904DateSystem: use1904DateSystem
+            use1904DateSystem: use1904DateSystem,
+            mergedRanges: filteredMerges,
+            frozenRows: frozenRows,
+            frozenColumns: frozenColumns,
+            hyperlinks: hyperlinks.filter { $0.key.row < targetRows && $0.key.col < targetCols },
+            notes: notes.filter { $0.key.row < targetRows && $0.key.col < targetCols },
+            isProtected: isProtected,
+            conditionalRules: conditionalRules,
+            tabColorHex: tabColorHex
         )
     }
 
@@ -653,6 +1093,8 @@ public struct SpreadsheetTableData: Sendable, Equatable {
         originalStyleIndices = Self.remapCoordDict(originalStyleIndices, transform: transform)
         originalStylesSnapshot = Self.remapCoordDict(originalStylesSnapshot, transform: transform)
         originalRawValues = Self.remapCoordDict(originalRawValues, transform: transform)
+        hyperlinks = Self.remapCoordDict(hyperlinks, transform: transform)
+        notes = Self.remapCoordDict(notes, transform: transform)
     }
 
     /// Inserta una fila en `index` re-indexando automáticamente `styles`, `formulas` y metadatos de las filas inferiores.
@@ -670,6 +1112,16 @@ public struct SpreadsheetTableData: Sendable, Equatable {
 
         remapAllCoordMaps { coord in
             SpreadsheetCellCoord(row: coord.row >= clamped ? coord.row + 1 : coord.row, col: coord.col)
+        }
+        if !mergedRanges.isEmpty {
+            mergedRanges = mergedRanges.map { r in
+                SpreadsheetCellRange(
+                    startRow: r.startRow >= clamped ? r.startRow + 1 : r.startRow,
+                    startCol: r.startCol,
+                    endRow: r.endRow >= clamped ? r.endRow + 1 : r.endRow,
+                    endCol: r.endCol
+                )
+            }
         }
         if !rowHeights.isEmpty {
             var nextHeights: [Int: Double] = [:]
@@ -689,6 +1141,8 @@ public struct SpreadsheetTableData: Sendable, Equatable {
         let rowOrigIdx = originalStyleIndices.filter { $0.key.row == index }
         let rowOrigSnap = originalStylesSnapshot.filter { $0.key.row == index }
         let rowOrigRaw = originalRawValues.filter { $0.key.row == index }
+        let rowLinks = hyperlinks.filter { $0.key.row == index }
+        let rowNotes = notes.filter { $0.key.row == index }
         let rowH = rowHeights[index]
         let insertIdx = index + 1
         insertRow(at: insertIdx, values: copiedRow)
@@ -707,6 +1161,12 @@ public struct SpreadsheetTableData: Sendable, Equatable {
         for (coord, raw) in rowOrigRaw {
             originalRawValues[SpreadsheetCellCoord(row: insertIdx, col: coord.col)] = raw
         }
+        for (coord, link) in rowLinks {
+            hyperlinks[SpreadsheetCellCoord(row: insertIdx, col: coord.col)] = link
+        }
+        for (coord, note) in rowNotes {
+            notes[SpreadsheetCellCoord(row: insertIdx, col: coord.col)] = note
+        }
         if let rowH {
             rowHeights[insertIdx] = rowH
         }
@@ -720,6 +1180,16 @@ public struct SpreadsheetTableData: Sendable, Equatable {
         remapAllCoordMaps { coord in
             if coord.row == index { return nil }
             return SpreadsheetCellCoord(row: coord.row > index ? coord.row - 1 : coord.row, col: coord.col)
+        }
+        if !mergedRanges.isEmpty {
+            mergedRanges = mergedRanges.compactMap { r in
+                if r.startRow == index && r.endRow == index { return nil }
+                let ns = r.startRow > index ? r.startRow - 1 : r.startRow
+                let ne = r.endRow >= index ? r.endRow - 1 : r.endRow
+                guard ns <= ne else { return nil }
+                let mapped = SpreadsheetCellRange(startRow: ns, startCol: r.startCol, endRow: ne, endCol: r.endCol)
+                return (mapped.rowSpan > 1 || mapped.colSpan > 1) ? mapped : nil
+            }
         }
         if !rowHeights.isEmpty {
             var nextHeights: [Int: Double] = [:]
@@ -747,6 +1217,16 @@ public struct SpreadsheetTableData: Sendable, Equatable {
         remapAllCoordMaps { coord in
             SpreadsheetCellCoord(row: coord.row, col: coord.col >= clamped ? coord.col + 1 : coord.col)
         }
+        if !mergedRanges.isEmpty {
+            mergedRanges = mergedRanges.map { r in
+                SpreadsheetCellRange(
+                    startRow: r.startRow,
+                    startCol: r.startCol >= clamped ? r.startCol + 1 : r.startCol,
+                    endRow: r.endRow,
+                    endCol: r.endCol >= clamped ? r.endCol + 1 : r.endCol
+                )
+            }
+        }
         if !columnWidths.isEmpty {
             var nextWidths: [Int: Double] = [:]
             for (c, w) in columnWidths {
@@ -769,6 +1249,16 @@ public struct SpreadsheetTableData: Sendable, Equatable {
         remapAllCoordMaps { coord in
             if coord.col == index { return nil }
             return SpreadsheetCellCoord(row: coord.row, col: coord.col > index ? coord.col - 1 : coord.col)
+        }
+        if !mergedRanges.isEmpty {
+            mergedRanges = mergedRanges.compactMap { r in
+                if r.startCol == index && r.endCol == index { return nil }
+                let ns = r.startCol > index ? r.startCol - 1 : r.startCol
+                let ne = r.endCol >= index ? r.endCol - 1 : r.endCol
+                guard ns <= ne else { return nil }
+                let mapped = SpreadsheetCellRange(startRow: r.startRow, startCol: ns, endRow: r.endRow, endCol: ne)
+                return (mapped.rowSpan > 1 || mapped.colSpan > 1) ? mapped : nil
+            }
         }
         if !columnWidths.isEmpty {
             var nextWidths: [Int: Double] = [:]
@@ -935,8 +1425,365 @@ public struct SpreadsheetTableData: Sendable, Equatable {
         remapAllCoordMaps { coord in
             SpreadsheetCellCoord(row: coord.col, col: coord.row)
         }
+        mergedRanges = mergedRanges.map { r in
+            SpreadsheetCellRange(startRow: r.startCol, startCol: r.startRow, endRow: r.endCol, endCol: r.endRow)
+        }
         columnWidths = [:]
         rowHeights = [:]
+    }
+
+    // MARK: - Combinación de Celdas, Bordes, Series, Texto a Columnas y Formato Condicional
+
+    public func mergedRange(containing row: Int, col: Int) -> SpreadsheetCellRange? {
+        mergedRanges.first { $0.contains(row: row, col: col) }
+    }
+
+    /// Combina un rango de celdas conservando el primer valor no vacío en la celda de origen.
+    @discardableResult
+    public mutating func mergeCells(in range: SpreadsheetCellRange) -> Bool {
+        guard range.rowSpan > 1 || range.colSpan > 1 else { return false }
+        ensureBounds(row: range.endRow, col: range.endCol)
+        mergedRanges.removeAll { $0.overlaps(range) }
+        var firstNonEmpty = value(at: range.startRow, col: range.startCol)
+        if firstNonEmpty.isEmpty {
+            outer: for r in range.startRow...range.endRow {
+                for c in range.startCol...range.endCol {
+                    let v = value(at: r, col: c)
+                    if !v.isEmpty {
+                        firstNonEmpty = v
+                        break outer
+                    }
+                }
+            }
+        }
+        setValue(firstNonEmpty, at: range.startRow, col: range.startCol)
+        for r in range.startRow...range.endRow {
+            for c in range.startCol...range.endCol {
+                if r == range.startRow && c == range.startCol { continue }
+                rows[r][c] = ""
+                formulas.removeValue(forKey: SpreadsheetCellCoord(row: r, col: c))
+            }
+        }
+        mergedRanges.append(range)
+        return true
+    }
+
+    /// Descombina cualquier rango combinado que se solape con `range`.
+    @discardableResult
+    public mutating func unmergeCells(overlapping range: SpreadsheetCellRange) -> Int {
+        let before = mergedRanges.count
+        mergedRanges.removeAll { $0.overlaps(range) }
+        return before - mergedRanges.count
+    }
+
+    /// Aplica un preset de bordes sobre un conjunto de coordenadas seleccionadas.
+    public mutating func applyBorderPreset(
+        _ preset: SpreadsheetBorderPreset,
+        to coords: Set<SpreadsheetCellCoord>,
+        colorHex: String = "1F2937"
+    ) {
+        guard !coords.isEmpty else { return }
+        let minR = coords.map(\.row).min() ?? 0
+        let maxR = coords.map(\.row).max() ?? 0
+        let minC = coords.map(\.col).min() ?? 0
+        let maxC = coords.map(\.col).max() ?? 0
+
+        for coord in coords {
+            ensureBounds(row: coord.row, col: coord.col)
+            var style = styles[coord] ?? SpreadsheetCellStyle()
+            switch preset {
+            case .allBorders:
+                style.borders = SpreadsheetCellBorders(top: .thin, bottom: .thin, left: .thin, right: .thin, colorHex: colorHex)
+                style.hasBorders = true
+            case .outsideBox:
+                var b = style.borders ?? SpreadsheetCellBorders(colorHex: colorHex)
+                if coord.row == minR { b.top = .thin }
+                if coord.row == maxR { b.bottom = .thin }
+                if coord.col == minC { b.left = .thin }
+                if coord.col == maxC { b.right = .thin }
+                b.colorHex = colorHex
+                style.borders = b.isEmpty ? nil : b
+                style.hasBorders = (style.borders != nil)
+            case .bottom:
+                var b = style.borders ?? SpreadsheetCellBorders(colorHex: colorHex)
+                b.bottom = .thin
+                b.colorHex = colorHex
+                style.borders = b
+                style.hasBorders = true
+            case .thickBottom:
+                var b = style.borders ?? SpreadsheetCellBorders(colorHex: colorHex)
+                b.bottom = .medium
+                b.colorHex = colorHex
+                style.borders = b
+                style.hasBorders = true
+            case .topAndDoubleBottom:
+                var b = style.borders ?? SpreadsheetCellBorders(colorHex: colorHex)
+                b.top = .thin
+                b.bottom = .double
+                b.colorHex = colorHex
+                style.borders = b
+                style.hasBorders = true
+            case .clear:
+                style.borders = nil
+                style.hasBorders = false
+            }
+            if style.isDefault {
+                styles.removeValue(forKey: coord)
+            } else {
+                styles[coord] = style
+            }
+        }
+    }
+
+    /// Divide los valores de una columna en múltiples columnas a la derecha usando `delimiter`. Devuelve columnas insertadas.
+    @discardableResult
+    public mutating func splitColumnToColumns(colIdx: Int, delimiter: String, startRow: Int = 0) -> Int {
+        guard colIdx >= 0, colIdx < columnCount, !delimiter.isEmpty else { return 0 }
+        let clampedStart = max(0, min(startRow, rows.count))
+        var maxParts = 1
+        var splitResults: [Int: [String]] = [:]
+
+        for r in clampedStart..<rows.count {
+            let val = colIdx < rows[r].count ? rows[r][colIdx] : ""
+            guard !val.isEmpty else { continue }
+            let parts = val.components(separatedBy: delimiter).map { $0.trimmingCharacters(in: .whitespaces) }
+            if parts.count > 1 {
+                splitResults[r] = parts
+                maxParts = max(maxParts, parts.count)
+            }
+        }
+        guard maxParts > 1 else { return 0 }
+
+        let extraCols = maxParts - 1
+        for offset in 0..<extraCols {
+            insertColumn(at: colIdx + 1 + offset)
+        }
+        if clampedStart > 0 && !rows.isEmpty {
+            let baseHeader = colIdx < rows[0].count ? rows[0][colIdx] : Self.excelColumnName(for: colIdx)
+            for offset in 1..<maxParts {
+                if rows[0][colIdx + offset].isEmpty {
+                    rows[0][colIdx + offset] = "\(baseHeader)_\(offset + 1)"
+                }
+            }
+        }
+        for (r, parts) in splitResults {
+            for (idx, part) in parts.enumerated() {
+                setValue(part, at: r, col: colIdx + idx)
+            }
+        }
+        return extraCols
+    }
+
+    /// Relleno hacia abajo / serie automática (`⌘D`):
+    /// Si las 2 primeras filas de una columna en la selección son numéricas, continúa la progresión aritmética; si no, copia hacia abajo.
+    @discardableResult
+    public mutating func seriesFillDown(in coords: Set<SpreadsheetCellCoord>) -> Int {
+        guard !coords.isEmpty else { return 0 }
+        let byCol = Dictionary(grouping: coords, by: \.col)
+        var changed = 0
+
+        for (col, colCoords) in byCol {
+            let sortedRows = colCoords.map(\.row).sorted()
+            guard sortedRows.count >= 2 else { continue }
+            let firstRow = sortedRows[0]
+            let firstVal = value(at: firstRow, col: col)
+            let secondRow = sortedRows[1]
+            let secondVal = value(at: secondRow, col: col)
+
+            if sortedRows.count >= 3,
+               let n1 = CSVDocumentEngine.parseFlexibleNumber(firstVal),
+               let n2 = CSVDocumentEngine.parseFlexibleNumber(secondVal),
+               !secondVal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                let step = n2 - n1
+                for idx in 2..<sortedRows.count {
+                    let targetRow = sortedRows[idx]
+                    let nextNum = n1 + step * Double(idx)
+                    let text = (nextNum.rounded() == nextNum && abs(nextNum) < 1e15)
+                        ? String(format: "%.0f", nextNum)
+                        : String(format: "%.2f", nextNum)
+                    setValue(text, at: targetRow, col: col)
+                    changed += 1
+                }
+            } else {
+                let firstStyle = styles[SpreadsheetCellCoord(row: firstRow, col: col)]
+                for idx in 1..<sortedRows.count {
+                    let targetRow = sortedRows[idx]
+                    setValue(firstVal, at: targetRow, col: col)
+                    if let firstStyle {
+                        styles[SpreadsheetCellCoord(row: targetRow, col: col)] = firstStyle
+                    }
+                    changed += 1
+                }
+            }
+        }
+        return changed
+    }
+
+    /// Devuelve el conjunto de coordenadas con valores duplicados (no vacíos, insensible a mayúsculas/espacios) dentro de `coords`.
+    public func duplicateCoords(in coords: [SpreadsheetCellCoord]) -> Set<SpreadsheetCellCoord> {
+        var buckets: [String: [SpreadsheetCellCoord]] = [:]
+        for coord in coords {
+            let norm = value(at: coord.row, col: coord.col)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .lowercased()
+            guard !norm.isEmpty else { continue }
+            buckets[norm, default: []].append(coord)
+        }
+        var dupes = Set<SpreadsheetCellCoord>()
+        for (_, list) in buckets where list.count > 1 {
+            for c in list { dupes.insert(c) }
+        }
+        return dupes
+    }
+
+    /// Evalúa las reglas de formato condicional activas y produce colores de relleno/texto dinámicos sin destruir el estilo base.
+    public func evaluateConditionalOverlays(startRow: Int = 0) -> [SpreadsheetCellCoord: SpreadsheetConditionalOverlay] {
+        guard !conditionalRules.isEmpty else { return [:] }
+        var overlays: [SpreadsheetCellCoord: SpreadsheetConditionalOverlay] = [:]
+
+        for rule in conditionalRules {
+            let targetCoords: [SpreadsheetCellCoord]
+            if let range = rule.range {
+                var list: [SpreadsheetCellCoord] = []
+                let maxR = min(rows.count - 1, range.endRow)
+                let maxC = min(columnCount - 1, range.endCol)
+                if range.startRow <= maxR && range.startCol <= maxC {
+                    for r in range.startRow...maxR {
+                        for c in range.startCol...maxC {
+                            list.append(SpreadsheetCellCoord(row: r, col: c))
+                        }
+                    }
+                }
+                targetCoords = list
+            } else if let col = rule.columnIndex, col >= 0, col < columnCount {
+                let firstR = max(0, min(startRow, rows.count))
+                targetCoords = (firstR..<rows.count).map { SpreadsheetCellCoord(row: $0, col: col) }
+            } else {
+                var list: [SpreadsheetCellCoord] = []
+                let firstR = max(0, min(startRow, rows.count))
+                for r in firstR..<rows.count {
+                    for c in 0..<columnCount {
+                        list.append(SpreadsheetCellCoord(row: r, col: c))
+                    }
+                }
+                targetCoords = list
+            }
+
+            switch rule.kind {
+            case .positiveNegative:
+                for coord in targetCoords {
+                    guard let num = CSVDocumentEngine.parseFlexibleNumber(value(at: coord.row, col: coord.col)) else { continue }
+                    if num > 0 {
+                        overlays[coord] = SpreadsheetConditionalOverlay(fillHex: "DCFCE7", textHex: "166534")
+                    } else if num < 0 {
+                        overlays[coord] = SpreadsheetConditionalOverlay(fillHex: "FEE2E2", textHex: "991B1B")
+                    }
+                }
+
+            case .highlightDuplicates:
+                for coord in duplicateCoords(in: targetCoords) {
+                    overlays[coord] = SpreadsheetConditionalOverlay(fillHex: "FEF3C7", textHex: "92400E")
+                }
+
+            case .top10Percent:
+                var pairs: [(SpreadsheetCellCoord, Double)] = []
+                for coord in targetCoords {
+                    if let num = CSVDocumentEngine.parseFlexibleNumber(value(at: coord.row, col: coord.col)) {
+                        pairs.append((coord, num))
+                    }
+                }
+                guard !pairs.isEmpty else { continue }
+                let sortedNums = pairs.map(\.1).sorted()
+                let thresholdIdx = max(0, Int(Double(sortedNums.count - 1) * 0.90))
+                let threshold = sortedNums[thresholdIdx]
+                for (coord, num) in pairs where num >= threshold {
+                    overlays[coord] = SpreadsheetConditionalOverlay(fillHex: "DBEAFE", textHex: "1E40AF")
+                }
+
+            case .heatScale:
+                var pairs: [(SpreadsheetCellCoord, Double)] = []
+                for coord in targetCoords {
+                    if let num = CSVDocumentEngine.parseFlexibleNumber(value(at: coord.row, col: coord.col)) {
+                        pairs.append((coord, num))
+                    }
+                }
+                guard let minV = pairs.map(\.1).min(), let maxV = pairs.map(\.1).max(), maxV > minV else { continue }
+                for (coord, num) in pairs {
+                    let t = max(0.0, min(1.0, (num - minV) / (maxV - minV)))
+                    // Interpolación suave Rojo (#FCA5A5) -> Amarillo (#FEF08A) -> Verde (#86EFAC)
+                    let r: Double
+                    let g: Double
+                    let b: Double
+                    if t < 0.5 {
+                        let u = t * 2.0
+                        r = 252 + (254 - 252) * u
+                        g = 165 + (240 - 165) * u
+                        b = 165 + (138 - 165) * u
+                    } else {
+                        let u = (t - 0.5) * 2.0
+                        r = 254 + (134 - 254) * u
+                        g = 240 + (239 - 240) * u
+                        b = 138 + (172 - 138) * u
+                    }
+                    let hex = String(format: "%02X%02X%02X", Int(r.rounded()), Int(g.rounded()), Int(b.rounded()))
+                    overlays[coord] = SpreadsheetConditionalOverlay(fillHex: hex, textHex: "111827")
+                }
+            }
+        }
+        return overlays
+    }
+
+    /// Calcula estadísticas avanzadas (Conteo, No vacías, Numéricas, Únicas, Suma, Promedio, Mín, Máx, Mediana, Desv. Estándar).
+    public static func computeAdvancedStats(for values: [String]) -> SpreadsheetAdvancedStats {
+        guard !values.isEmpty else { return .empty }
+        var nonEmpty = 0
+        var uniqueValues = Set<String>()
+        var numbers: [Double] = []
+        numbers.reserveCapacity(values.count)
+
+        for raw in values {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                nonEmpty += 1
+                uniqueValues.insert(trimmed.lowercased())
+                if let parsed = CSVDocumentEngine.parseFlexibleNumber(trimmed) {
+                    numbers.append(parsed)
+                }
+            }
+        }
+
+        guard !numbers.isEmpty else {
+            return SpreadsheetAdvancedStats(
+                totalSelected: values.count,
+                nonEmptyCount: nonEmpty,
+                numericCount: 0,
+                uniqueCount: uniqueValues.count,
+                sum: 0, average: 0, min: 0, max: 0, median: 0, stdDev: 0
+            )
+        }
+
+        let sorted = numbers.sorted()
+        let count = Double(sorted.count)
+        let sum = sorted.reduce(0, +)
+        let avg = sum / count
+        let median: Double = (sorted.count % 2 == 1)
+            ? sorted[sorted.count / 2]
+            : (sorted[sorted.count / 2 - 1] + sorted[sorted.count / 2]) / 2.0
+        let variance = sorted.reduce(0.0) { $0 + pow($1 - avg, 2.0) } / count
+        let stdDev = sqrt(variance)
+
+        return SpreadsheetAdvancedStats(
+            totalSelected: values.count,
+            nonEmptyCount: nonEmpty,
+            numericCount: sorted.count,
+            uniqueCount: uniqueValues.count,
+            sum: sum,
+            average: avg,
+            min: sorted.first ?? 0,
+            max: sorted.last ?? 0,
+            median: median,
+            stdDev: stdDev
+        )
     }
 
     /// Evalúa fórmulas rápidas estándar (`=SUM(A2:A10)`, `=AVERAGE(...)`, `=MIN(...)`, `=MAX(...)`, `=COUNT(...)`).
@@ -1479,11 +2326,22 @@ public enum CSVDocumentEngine {
             var parts: [String] = []
             if st.isBold { parts.append("font-weight:700") }
             if st.isItalic { parts.append("font-style:italic") }
-            if st.isUnderline { parts.append("text-decoration:underline") }
+            if st.isUnderline && st.isStrikethrough {
+                parts.append("text-decoration:underline line-through")
+            } else if st.isUnderline {
+                parts.append("text-decoration:underline")
+            } else if st.isStrikethrough {
+                parts.append("text-decoration:line-through")
+            }
             switch st.alignment {
             case .leading: break
             case .center: parts.append("text-align:center")
             case .trailing: parts.append("text-align:right")
+            }
+            switch st.verticalAlignment {
+            case .top: parts.append("vertical-align:top")
+            case .middle: parts.append("vertical-align:middle")
+            case .bottom: parts.append("vertical-align:bottom")
             }
             if let fg = st.textColorHex?.replacingOccurrences(of: "#", with: ""), fg.count >= 6 {
                 parts.append("color:#\(fg.suffix(6))")
@@ -1583,7 +2441,7 @@ public enum CSVDocumentEngine {
 
     // MARK: - Ordenamiento Inteligente (Numérico, Fechas y Texto Natural)
 
-    /// Parsea números con formatos internacionales (`$1,234.50`, `1.234,50`, `-42%`, `€ 99,90`).
+    /// Parsea números con formatos internacionales (`$1,234.50`, `1.234,50`, `-42%`, `€ 99,90`, `$ (1,234.50)`).
     public static func parseFlexibleNumber(_ raw: String) -> Double? {
         var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !s.isEmpty else { return nil }
@@ -1593,6 +2451,15 @@ public enum CSVDocumentEngine {
         // Remover monedas y espacios
         for token in ["US$", "ARS", "USD", "EUR", "$", "€", "£", "¥", " "] {
             s = s.replacingOccurrences(of: token, with: "")
+        }
+        guard !s.isEmpty else { return nil }
+
+        // Soportar paréntesis contables para negativos: `(1,234.50)` -> `-1,234.50`
+        var isAccountingNegative = false
+        if s.hasPrefix("(") && s.hasSuffix(")") && s.count > 2 {
+            s.removeFirst()
+            s.removeLast()
+            isAccountingNegative = true
         }
         guard !s.isEmpty else { return nil }
 
@@ -1619,8 +2486,9 @@ public enum CSVDocumentEngine {
             }
         }
 
-        guard let num = Double(s), num.isFinite else { return nil }
-        return isPercent ? num : num
+        guard var num = Double(s), num.isFinite else { return nil }
+        if isAccountingNegative { num = -abs(num) }
+        return num
     }
 
     public static func compareCellValues(_ lhs: String, _ rhs: String) -> ComparisonResult {

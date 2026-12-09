@@ -1,8 +1,9 @@
 import AppKit
+import CoreText
 import Foundation
 import SwiftUI
 
-// MARK: - Paleta y Métricas de la Cinta Unificada de Vista Rápida (Office + macOS)
+// MARK: - Paleta y Métricas de la Cinta Unificada de Vista Rápida (Microsoft Office + Google Drive)
 
 /// Variantes visuales compartidas para los botones de la cinta unificada de vista previa.
 public enum PreviewRibbonButtonVariant: Sendable, Equatable {
@@ -13,8 +14,9 @@ public enum PreviewRibbonButtonVariant: Sendable, Equatable {
     case destructive
 }
 
-/// Sistema visual unificado (colores, superficies, espaciados y acentos por formato)
-/// compartido por los 8 visores y editores rápidos (PDF, Imágenes, Word, Excel, PowerPoint, Markdown, JSON, CSV).
+/// Sistema visual unificado siempre claro/blanco (con soporte en tiempo real para estilos
+/// **Microsoft Office** y **Google Drive / Docs**) compartido por los 8 visores y editores rápidos
+/// (PDF, Imágenes, Word, Excel, PowerPoint, Markdown, JSON, CSV).
 public enum PreviewRibbonPalette {
     public static let controlHeight: CGFloat = PreviewToolbarMetrics.controlHeight
     public static let compactControlHeight: CGFloat = 22
@@ -23,58 +25,79 @@ public enum PreviewRibbonPalette {
     public static let labelFontSize: CGFloat = PreviewToolbarMetrics.labelFontSize
     public static let cornerRadius: CGFloat = PreviewToolbarMetrics.cornerRadius
 
-    public static let rowHorizontalPadding: CGFloat = 12
-    public static let primaryRowVerticalPadding: CGFloat = 6
-    public static let secondaryRowVerticalPadding: CGFloat = 5
-    public static let itemSpacing: CGFloat = 6
+    public static let rowHorizontalPadding: CGFloat = 10
+    public static let primaryRowVerticalPadding: CGFloat = 5
+    public static let secondaryRowVerticalPadding: CGFloat = 4
+    public static let itemSpacing: CGFloat = 5
     public static let groupSpacing: CGFloat = 4
 
-    // Superficies y bordes semánticos (compatibles con modo claro y oscuro de macOS)
-    public static var primaryRowBackground: Color {
-        Color(nsColor: .windowBackgroundColor).opacity(0.94)
-    }
+    // MARK: Tokens Auténticos — Microsoft 365 Fluent White Ribbon
 
-    public static var secondaryRowBackground: Color {
-        Color.primary.opacity(0.028)
-    }
+    /// Fondo perla exterior del Ribbon de Microsoft 365 (`#F3F2F1`).
+    public static let officePearlSurface = Color(red: 0.953, green: 0.949, blue: 0.945)
+    /// Tarjeta blanca elevada de comandos de Microsoft 365 (`#FFFFFF`).
+    public static let officeCardSurface = Color.white
+    /// Borde fino de tarjeta y divisores de Microsoft 365 (`#E1DFDD`).
+    public static let officeBorder = Color(red: 0.882, green: 0.875, blue: 0.867)
+    /// Borde de cajas de texto/desplegables estilo Office (`#C8C6C4`).
+    public static let officeInputBorder = Color(red: 0.784, green: 0.776, blue: 0.769)
+    /// Tinta oscura de alto contraste para iconos y textos en Office (`#201F1E`).
+    public static let officeInk = Color(red: 0.125, green: 0.122, blue: 0.118)
+    /// Tinta secundaria de Office (`#605E5C`).
+    public static let officeSecondaryInk = Color(red: 0.376, green: 0.369, blue: 0.361)
+    /// Azul primario clásico de Office (`#185ABD`).
+    public static let officePrimaryBlue = Color(red: 0.094, green: 0.353, blue: 0.741)
+    /// Relleno activo azul hielo de Office (`#D0E4FB`).
+    public static let officeActiveFill = Color(red: 0.816, green: 0.894, blue: 0.984)
+    /// Relleno hover suave de Office (`#F3F2F1`).
+    public static let officeHoverFill = Color(red: 0.937, green: 0.933, blue: 0.929)
+    /// Relleno pressed de Office (`#E8E6E4`).
+    public static let officePressedFill = Color(red: 0.902, green: 0.898, blue: 0.890)
 
-    public static var footerBackground: Color {
-        Color(nsColor: .windowBackgroundColor).opacity(0.95)
-    }
+    // MARK: Tokens Auténticos — Google Workspace (Docs / Sheets / Slides)
 
-    public static var hairlineBorder: Color {
-        Color.primary.opacity(0.11)
-    }
+    /// Fondo exterior blanco puro de Google Docs (`#FFFFFF`).
+    public static let googleOuterSurface = Color.white
+    /// Barra cápsula azul hielo icónica de Google Workspace (`#EDF2FA`).
+    public static let googlePillSurface = Color(red: 0.929, green: 0.949, blue: 0.980)
+    /// Borde sutil de la barra píldora de Google (`#DFE7F5`).
+    public static let googleBorder = Color(red: 0.875, green: 0.906, blue: 0.961)
+    /// Divisor vertical fino de Google (`#C7D0DD`).
+    public static let googleDivider = Color(red: 0.780, green: 0.816, blue: 0.867)
+    /// Tinta grafito Material Design de Google (`#444746`).
+    public static let googleInk = Color(red: 0.267, green: 0.278, blue: 0.275)
+    /// Tinta secundaria de Google (`#5F6368`).
+    public static let googleSecondaryInk = Color(red: 0.373, green: 0.388, blue: 0.408)
+    /// Azul primario Google Workspace (`#0B57D0`).
+    public static let googlePrimaryBlue = Color(red: 0.043, green: 0.341, blue: 0.816)
+    /// Relleno activo de píldora Google (`#D3E3FD`).
+    public static let googleActiveFill = Color(red: 0.827, green: 0.890, blue: 0.992)
+    /// Relleno hover suave dentro de la barra `#EDF2FA` (`#DDE5F3`).
+    public static let googleHoverFill = Color(red: 0.867, green: 0.898, blue: 0.953)
+    /// Relleno pressed en barra Google (`#D0DDF2`).
+    public static let googlePressedFill = Color(red: 0.816, green: 0.867, blue: 0.949)
 
-    public static var controlFill: Color {
-        Color.primary.opacity(0.065)
-    }
+    // MARK: Superficies y Colores Retrocompatibles (siempre claros / blancos)
 
-    public static var controlHoverFill: Color {
-        Color.primary.opacity(0.115)
-    }
+    public static var primaryRowBackground: Color { officeCardSurface }
+    public static var secondaryRowBackground: Color { officePearlSurface }
+    public static var footerBackground: Color { officePearlSurface }
+    public static var hairlineBorder: Color { officeBorder }
+    public static var controlFill: Color { Color.black.opacity(0.04) }
+    public static var controlHoverFill: Color { officeHoverFill }
+    public static var controlPressedFill: Color { officePressedFill }
+    public static var controlStroke: Color { officeBorder }
+    public static var dirtyIndicatorColor: Color { Color.orange }
 
-    public static var controlPressedFill: Color {
-        Color.primary.opacity(0.165)
-    }
-
-    public static var controlStroke: Color {
-        Color.primary.opacity(0.11)
-    }
-
-    public static var dirtyIndicatorColor: Color {
-        Color.orange
-    }
-
-    /// Color azul Office unificado de alto contraste (claro/oscuro) que identifica los botones de edición en todos los visores.
+    /// Color azul Office unificado de alto contraste que identifica los botones de edición en todos los visores.
     public static let unifiedEditAccent = Color(red: 0.12, green: 0.45, blue: 0.92)
 
     public static func activeFill(accent: Color = PreviewRibbonPalette.unifiedEditAccent, hovered: Bool = false) -> Color {
-        accent.opacity(hovered ? 0.28 : 0.20)
+        accent.opacity(hovered ? 0.24 : 0.17)
     }
 
     public static func activeStroke(accent: Color = PreviewRibbonPalette.unifiedEditAccent) -> Color {
-        accent.opacity(0.55)
+        accent.opacity(0.45)
     }
 
     // Todos los acentos de vista previa apuntan al mismo color identificador de edición para uniformidad total
@@ -86,74 +109,225 @@ public enum PreviewRibbonPalette {
     public static let csvAccent = unifiedEditAccent
     public static let markdownAccent = unifiedEditAccent
     public static let jsonAccent = unifiedEditAccent
+
+    // MARK: Helpers Sensibles al Estilo Visual Activo (.microsoftOffice vs .googleDrive)
+
+    public static func outerBackground(for style: OfficeRibbonVisualStyle) -> Color {
+        switch style {
+        case .microsoftOffice: return officePearlSurface
+        case .googleDrive: return googleOuterSurface
+        }
+    }
+
+    public static func cardBackground(for style: OfficeRibbonVisualStyle) -> Color {
+        switch style {
+        case .microsoftOffice: return officeCardSurface
+        case .googleDrive: return googlePillSurface
+        }
+    }
+
+    public static func cardBorder(for style: OfficeRibbonVisualStyle) -> Color {
+        switch style {
+        case .microsoftOffice: return officeBorder
+        case .googleDrive: return googleBorder
+        }
+    }
+
+    public static func cardCornerRadius(for style: OfficeRibbonVisualStyle) -> CGFloat {
+        switch style {
+        case .microsoftOffice: return 8
+        case .googleDrive: return 18
+        }
+    }
+
+    public static func controlCornerRadius(for style: OfficeRibbonVisualStyle) -> CGFloat {
+        switch style {
+        case .microsoftOffice: return 5
+        case .googleDrive: return 13
+        }
+    }
+
+    public static func inputCornerRadius(for style: OfficeRibbonVisualStyle) -> CGFloat {
+        switch style {
+        case .microsoftOffice: return 4
+        case .googleDrive: return 8
+        }
+    }
+
+    public static func primaryAccent(for style: OfficeRibbonVisualStyle) -> Color {
+        switch style {
+        case .microsoftOffice: return officePrimaryBlue
+        case .googleDrive: return googlePrimaryBlue
+        }
+    }
+
+    public static func inkColor(for style: OfficeRibbonVisualStyle) -> Color {
+        switch style {
+        case .microsoftOffice: return officeInk
+        case .googleDrive: return googleInk
+        }
+    }
+
+    public static func secondaryInkColor(for style: OfficeRibbonVisualStyle) -> Color {
+        switch style {
+        case .microsoftOffice: return officeSecondaryInk
+        case .googleDrive: return googleSecondaryInk
+        }
+    }
+
+    public static func dividerColor(for style: OfficeRibbonVisualStyle) -> Color {
+        switch style {
+        case .microsoftOffice: return officeBorder
+        case .googleDrive: return googleDivider
+        }
+    }
+
+    public static func activeFill(for style: OfficeRibbonVisualStyle, hovered: Bool = false) -> Color {
+        switch style {
+        case .microsoftOffice:
+            return hovered ? Color(red: 0.745, green: 0.855, blue: 0.976) : officeActiveFill
+        case .googleDrive:
+            return hovered ? Color(red: 0.761, green: 0.851, blue: 0.988) : googleActiveFill
+        }
+    }
+
+    public static func activeStroke(for style: OfficeRibbonVisualStyle) -> Color {
+        switch style {
+        case .microsoftOffice: return officePrimaryBlue.opacity(0.42)
+        case .googleDrive: return googlePrimaryBlue.opacity(0.28)
+        }
+    }
+
+    public static func controlFill(for style: OfficeRibbonVisualStyle, hovered: Bool, pressed: Bool) -> Color {
+        switch style {
+        case .microsoftOffice:
+            if pressed { return officePressedFill }
+            return hovered ? officeHoverFill : Color.black.opacity(0.025)
+        case .googleDrive:
+            if pressed { return googlePressedFill }
+            return hovered ? googleHoverFill : Color.clear
+        }
+    }
+
+    public static func controlStroke(for style: OfficeRibbonVisualStyle, hovered: Bool) -> Color {
+        switch style {
+        case .microsoftOffice:
+            return hovered ? officeInputBorder : officeBorder.opacity(0.85)
+        case .googleDrive:
+            return hovered ? googleDivider.opacity(0.65) : Color.clear
+        }
+    }
+
+    public static func inputBackground(for style: OfficeRibbonVisualStyle, hovered: Bool) -> Color {
+        switch style {
+        case .microsoftOffice:
+            return hovered ? Color(red: 0.985, green: 0.985, blue: 0.985) : Color.white
+        case .googleDrive:
+            return hovered ? googleHoverFill : Color.white.opacity(0.72)
+        }
+    }
+
+    public static func inputBorder(for style: OfficeRibbonVisualStyle, hovered: Bool) -> Color {
+        switch style {
+        case .microsoftOffice:
+            return hovered ? officeSecondaryInk.opacity(0.55) : officeInputBorder
+        case .googleDrive:
+            return hovered ? googleDivider : googleBorder
+        }
+    }
+
+    public static func footerBackground(for style: OfficeRibbonVisualStyle) -> Color {
+        switch style {
+        case .microsoftOffice: return officePearlSurface
+        case .googleDrive: return googleOuterSurface
+        }
+    }
+
+    public static func footerTopBorder(for style: OfficeRibbonVisualStyle) -> Color {
+        switch style {
+        case .microsoftOffice: return officeBorder
+        case .googleDrive: return Color(red: 0.890, green: 0.890, blue: 0.890)
+        }
+    }
 }
 
-// MARK: - Estilo de Botón de la Cinta Unificada
+// MARK: - Estilo de Botón de la Cinta Unificada (Sensible a Office vs Google Drive)
 
-/// Estilo interactivo con hover, estado activo, acento personalizable y altura fija de `26 pt`.
+/// Estilo interactivo con hover, estado activo, adaptación en vivo a `OfficePreferences.shared.ribbonVisualStyle`
+/// y altura fija de `26 pt` sobre superficie clara de alto contraste.
 public struct PreviewRibbonButtonStyle: ButtonStyle {
     public let variant: PreviewRibbonButtonVariant
     public let accentColor: Color
     public let isHovered: Bool
     public let height: CGFloat
+    public let explicitStyle: OfficeRibbonVisualStyle?
 
     public init(
         variant: PreviewRibbonButtonVariant = .standard,
         accentColor: Color = PreviewRibbonPalette.unifiedEditAccent,
         isHovered: Bool = false,
-        height: CGFloat = PreviewRibbonPalette.controlHeight
+        height: CGFloat = PreviewRibbonPalette.controlHeight,
+        style: OfficeRibbonVisualStyle? = nil
     ) {
         self.variant = variant
         self.accentColor = accentColor
         self.isHovered = isHovered
         self.height = height
+        self.explicitStyle = style
     }
 
     public func makeBody(configuration: Configuration) -> some View {
+        let visualStyle = explicitStyle ?? OfficePreferences.shared.ribbonVisualStyle
+        let primaryBlue = PreviewRibbonPalette.primaryAccent(for: visualStyle)
+        let cornerRadius = PreviewRibbonPalette.controlCornerRadius(for: visualStyle)
         let isPressed = configuration.isPressed
 
         let fill: Color = {
             switch variant {
             case .prominent:
-                if isPressed { return accentColor.opacity(0.80) }
-                return isHovered ? accentColor.opacity(0.92) : accentColor
+                if isPressed { return primaryBlue.opacity(0.82) }
+                return isHovered ? primaryBlue.opacity(0.92) : primaryBlue
             case .active:
-                if isPressed { return accentColor.opacity(0.30) }
-                return PreviewRibbonPalette.activeFill(accent: accentColor, hovered: isHovered)
+                if isPressed { return primaryBlue.opacity(0.28) }
+                return PreviewRibbonPalette.activeFill(for: visualStyle, hovered: isHovered)
             case .standard:
-                if isPressed { return PreviewRibbonPalette.controlPressedFill }
-                return isHovered ? PreviewRibbonPalette.controlHoverFill : PreviewRibbonPalette.controlFill
+                return PreviewRibbonPalette.controlFill(for: visualStyle, hovered: isHovered, pressed: isPressed)
             case .subtle:
-                if isPressed { return PreviewRibbonPalette.controlPressedFill }
-                return isHovered ? PreviewRibbonPalette.controlHoverFill : .clear
+                if isPressed {
+                    return visualStyle == .googleDrive ? PreviewRibbonPalette.googlePressedFill : PreviewRibbonPalette.officePressedFill
+                }
+                if isHovered {
+                    return visualStyle == .googleDrive ? PreviewRibbonPalette.googleHoverFill : PreviewRibbonPalette.officeHoverFill
+                }
+                return .clear
             case .destructive:
-                if isPressed { return Color.red.opacity(0.28) }
-                return isHovered ? Color.red.opacity(0.18) : Color.red.opacity(0.11)
+                if isPressed { return Color.red.opacity(0.24) }
+                return isHovered ? Color.red.opacity(0.15) : Color.red.opacity(0.09)
             }
         }()
 
         let stroke: Color = {
             switch variant {
             case .prominent:
-                return Color.white.opacity(0.16)
+                return Color.white.opacity(0.14)
             case .active:
-                return PreviewRibbonPalette.activeStroke(accent: accentColor)
+                return PreviewRibbonPalette.activeStroke(for: visualStyle)
             case .standard:
-                return PreviewRibbonPalette.controlStroke
+                return PreviewRibbonPalette.controlStroke(for: visualStyle, hovered: isHovered)
             case .subtle:
-                return isHovered ? PreviewRibbonPalette.controlStroke : .clear
+                return (isHovered && visualStyle == .microsoftOffice) ? PreviewRibbonPalette.officeBorder : .clear
             case .destructive:
-                return Color.red.opacity(0.32)
+                return Color.red.opacity(0.28)
             }
         }()
 
         let fg: Color = {
             switch variant {
             case .prominent: return .white
-            case .active: return accentColor
-            case .standard: return .primary
-            case .subtle: return .primary
-            case .destructive: return .red
+            case .active: return primaryBlue
+            case .standard: return PreviewRibbonPalette.inkColor(for: visualStyle)
+            case .subtle: return PreviewRibbonPalette.inkColor(for: visualStyle)
+            case .destructive: return Color(red: 0.78, green: 0.14, blue: 0.14)
             }
         }()
 
@@ -161,26 +335,126 @@ public struct PreviewRibbonButtonStyle: ButtonStyle {
             .foregroundStyle(fg)
             .frame(height: height)
             .background(
-                RoundedRectangle(cornerRadius: PreviewRibbonPalette.cornerRadius, style: .continuous)
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                     .fill(fill)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: PreviewRibbonPalette.cornerRadius, style: .continuous)
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                     .strokeBorder(stroke, lineWidth: 0.75)
             )
-            .contentShape(RoundedRectangle(cornerRadius: PreviewRibbonPalette.cornerRadius, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
     }
 }
 
-// MARK: - Contenedor Principal de la Cinta Unificada (Fila 1 + Fila 2 Opcional/Colapsable)
+// MARK: - Selector Rápido 1-Clic de Estilo Visual (Office ↔ Drive)
+
+/// Píldora compacta integrada en la cinta para cambiar instantáneamente entre **Microsoft Office**
+/// y **Google Drive / Docs** desde cualquier visor.
+public struct PreviewRibbonStyleSwitcher: View {
+    @ViewState private var isHovered: Bool = false
+
+    private var loc: LocalizationManager { LocalizationManager.shared }
+    private var prefs: OfficePreferences { OfficePreferences.shared }
+
+    public init() {}
+
+    public var body: some View {
+        let style = prefs.ribbonVisualStyle
+        let ink = PreviewRibbonPalette.inkColor(for: style)
+        let secondaryInk = PreviewRibbonPalette.secondaryInkColor(for: style)
+        let primaryBlue = PreviewRibbonPalette.primaryAccent(for: style)
+        let cornerRadius = PreviewRibbonPalette.controlCornerRadius(for: style)
+
+        Menu {
+            Section(loc.text(es: "Estilo de barra", en: "Toolbar Style")) {
+                ForEach(OfficeRibbonVisualStyle.allCases) { option in
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.18)) {
+                            prefs.ribbonVisualStyle = option
+                        }
+                    } label: {
+                        HStack {
+                            Label(option.localizedTitle(using: loc), systemImage: option.systemImage)
+                            if style == option {
+                                Image(systemName: "checkmark")
+                            }
+                        }
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: style.systemImage)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(primaryBlue)
+                Text(style.localizedShortTitle(using: loc))
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(ink)
+                    .lineLimit(1)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 7.5, weight: .semibold))
+                    .foregroundStyle(secondaryInk)
+            }
+            .padding(.horizontal, 8)
+            .frame(height: PreviewRibbonPalette.controlHeight)
+            .background(
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .fill(PreviewRibbonPalette.controlFill(for: style, hovered: isHovered, pressed: false))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .strokeBorder(PreviewRibbonPalette.controlStroke(for: style, hovered: isHovered), lineWidth: 0.75)
+            )
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .onHover { isHovered = $0 }
+        .help(loc.text(es: "Cambiar estilo visual de la cinta (Microsoft Office / Google Drive)", en: "Switch ribbon visual style (Microsoft Office / Google Drive)"))
+    }
+}
+
+// MARK: - Agrupador Opcional de Sección para la Cinta (Estilo Office)
+
+/// Agrupa controles relacionados con espaciado compacto y etiqueta opcional sutil en estilo Microsoft Office.
+public struct PreviewRibbonGroup<Content: View>: View {
+    public let label: String?
+    private let content: Content
+
+    public init(
+        _ label: String? = nil,
+        @ViewBuilder content: () -> Content
+    ) {
+        self.label = label
+        self.content = content()
+    }
+
+    public var body: some View {
+        let style = OfficePreferences.shared.ribbonVisualStyle
+        VStack(spacing: 1.5) {
+            HStack(spacing: PreviewRibbonPalette.groupSpacing) {
+                content
+            }
+            if let label, !label.isEmpty, style == .microsoftOffice {
+                Text(label)
+                    .font(.system(size: 8.5, weight: .medium))
+                    .foregroundStyle(PreviewRibbonPalette.officeSecondaryInk.opacity(0.85))
+                    .lineLimit(1)
+            }
+        }
+    }
+}
+
+// MARK: - Contenedor Principal de la Cinta Unificada (Siempre Blanca · Office / Google Drive)
 
 /// Contenedor unificado de 1 o 2 filas para todos los visores y editores de Vista Rápida.
-/// - Fila 1 (`primary`): acciones principales con desplazamiento horizontal fluido.
-/// - Fila 2 (`secondary`, opcional): tira de formato o herramientas contextuales, siempre visible o colapsable mediante `isSecondaryExpanded`.
+/// Siempre renderiza en superficie clara/blanca (incluso con macOS en Modo Oscuro) para integrarse
+/// con el papel blanco del documento y adaptarse en vivo a **Microsoft Office** o **Google Drive / Docs**.
 public struct PreviewRibbonContainer<Primary: View, Secondary: View>: View {
     private let accentColor: Color
     private let isSecondaryExpanded: Binding<Bool>?
     private let secondaryToggleTitle: String?
+    private let showStyleSwitcher: Bool
     private let hasSecondaryContent: Bool
     private let primaryContent: Primary
     private let secondaryContent: Secondary
@@ -191,12 +465,14 @@ public struct PreviewRibbonContainer<Primary: View, Secondary: View>: View {
         accentColor: Color = PreviewRibbonPalette.unifiedEditAccent,
         isSecondaryExpanded: Binding<Bool>? = nil,
         secondaryToggleTitle: String? = nil,
+        showStyleSwitcher: Bool = true,
         @ViewBuilder primary: () -> Primary,
         @ViewBuilder secondary: () -> Secondary
     ) {
         self.accentColor = PreviewRibbonPalette.unifiedEditAccent
         self.isSecondaryExpanded = isSecondaryExpanded
         self.secondaryToggleTitle = secondaryToggleTitle
+        self.showStyleSwitcher = showStyleSwitcher
         self.hasSecondaryContent = Secondary.self != EmptyView.self
         self.primaryContent = primary()
         self.secondaryContent = secondary()
@@ -208,56 +484,131 @@ public struct PreviewRibbonContainer<Primary: View, Secondary: View>: View {
     }
 
     public var body: some View {
+        let style = OfficePreferences.shared.ribbonVisualStyle
+        let cardCorner = PreviewRibbonPalette.cardCornerRadius(for: style)
+        let cardBg = PreviewRibbonPalette.cardBackground(for: style)
+        let cardBorder = PreviewRibbonPalette.cardBorder(for: style)
+        let outerBg = PreviewRibbonPalette.outerBackground(for: style)
+
         VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: PreviewRibbonPalette.itemSpacing) {
-                        primaryContent
-                    }
-                    .padding(.horizontal, PreviewRibbonPalette.rowHorizontalPadding)
-                    .padding(.vertical, PreviewRibbonPalette.primaryRowVerticalPadding)
-                }
+            VStack(spacing: style == .googleDrive ? 5 : 0) {
+                if style == .microsoftOffice {
+                    // Microsoft 365 Fluent White Ribbon: tarjeta blanca elevada sobre fondo perla #F3F2F1
+                    VStack(spacing: 0) {
+                        primaryStrip(style: style)
 
-                if hasSecondaryContent, let binding = isSecondaryExpanded {
-                    Divider()
-                        .frame(height: 18)
-                        .padding(.leading, 4)
+                        if shouldShowSecondaryRow {
+                            Rectangle()
+                                .fill(PreviewRibbonPalette.officeBorder.opacity(0.85))
+                                .frame(height: 0.75)
+                                .padding(.horizontal, 8)
 
-                    PreviewRibbonPillButton(
-                        secondaryToggleTitle ?? loc.text(es: "Formato", en: "Format"),
-                        systemName: binding.wrappedValue ? "chevron.up" : "chevron.down",
-                        variant: binding.wrappedValue ? .active : .subtle,
-                        accentColor: accentColor,
-                        help: binding.wrappedValue
-                            ? loc.text(es: "Ocultar barra de formato y herramientas", en: "Hide format & tools bar")
-                            : loc.text(es: "Mostrar barra de formato y herramientas", en: "Show format & tools bar")
-                    ) {
-                        withAnimation(.easeInOut(duration: 0.16)) {
-                            binding.wrappedValue.toggle()
+                            secondaryStrip(style: style)
+                                .transition(.opacity.combined(with: .move(edge: .top)))
                         }
                     }
+                    .background(
+                        RoundedRectangle(cornerRadius: cardCorner, style: .continuous)
+                            .fill(cardBg)
+                            .shadow(color: Color.black.opacity(0.055), radius: 2.5, x: 0, y: 1)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: cardCorner, style: .continuous)
+                            .strokeBorder(cardBorder, lineWidth: 0.85)
+                    )
                     .padding(.horizontal, 8)
-                }
-            }
-            .background(PreviewRibbonPalette.primaryRowBackground)
+                    .padding(.vertical, 6)
+                } else {
+                    // Google Workspace: píldoras suaves azul hielo #EDF2FA sobre contenedor blanco puro #FFFFFF
+                    primaryStrip(style: style)
+                        .background(
+                            RoundedRectangle(cornerRadius: cardCorner, style: .continuous)
+                                .fill(cardBg)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: cardCorner, style: .continuous)
+                                .strokeBorder(cardBorder, lineWidth: 0.75)
+                        )
+                        .padding(.horizontal, 10)
+                        .padding(.top, 6)
+                        .padding(.bottom, shouldShowSecondaryRow ? 0 : 6)
 
-            if shouldShowSecondaryRow {
-                Rectangle()
-                    .fill(PreviewRibbonPalette.hairlineBorder)
-                    .frame(height: 0.75)
-
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: PreviewRibbonPalette.itemSpacing) {
-                        secondaryContent
+                    if shouldShowSecondaryRow {
+                        secondaryStrip(style: style)
+                            .background(
+                                RoundedRectangle(cornerRadius: cardCorner, style: .continuous)
+                                    .fill(cardBg)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: cardCorner, style: .continuous)
+                                    .strokeBorder(cardBorder, lineWidth: 0.75)
+                            )
+                            .padding(.horizontal, 10)
+                            .padding(.bottom, 6)
+                            .transition(.opacity.combined(with: .move(edge: .top)))
                     }
-                    .padding(.horizontal, PreviewRibbonPalette.rowHorizontalPadding)
-                    .padding(.vertical, PreviewRibbonPalette.secondaryRowVerticalPadding)
                 }
-                .background(PreviewRibbonPalette.secondaryRowBackground)
-                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+            .background(outerBg)
+
+            Rectangle()
+                .fill(style == .microsoftOffice ? PreviewRibbonPalette.officeBorder : Color(red: 0.89, green: 0.89, blue: 0.89))
+                .frame(height: 0.75)
+        }
+        .environment(\.colorScheme, .light)
+    }
+
+    @ViewBuilder
+    private func primaryStrip(style: OfficeRibbonVisualStyle) -> some View {
+        HStack(spacing: 0) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: PreviewRibbonPalette.itemSpacing) {
+                    primaryContent
+                }
+                .padding(.horizontal, PreviewRibbonPalette.rowHorizontalPadding)
+                .padding(.vertical, PreviewRibbonPalette.primaryRowVerticalPadding)
             }
 
-            Divider()
+            if showStyleSwitcher || (hasSecondaryContent && isSecondaryExpanded != nil) {
+                Rectangle()
+                    .fill(PreviewRibbonPalette.dividerColor(for: style))
+                    .frame(width: 0.75, height: 18)
+                    .padding(.leading, 4)
+
+                HStack(spacing: 4) {
+                    if showStyleSwitcher {
+                        PreviewRibbonStyleSwitcher()
+                    }
+
+                    if hasSecondaryContent, let binding = isSecondaryExpanded {
+                        PreviewRibbonPillButton(
+                            secondaryToggleTitle ?? loc.text(es: "Formato", en: "Format"),
+                            systemName: binding.wrappedValue ? "chevron.up" : "chevron.down",
+                            variant: binding.wrappedValue ? .active : .subtle,
+                            accentColor: accentColor,
+                            help: binding.wrappedValue
+                                ? loc.text(es: "Ocultar barra de formato y herramientas", en: "Hide format & tools bar")
+                                : loc.text(es: "Mostrar barra de formato y herramientas", en: "Show format & tools bar")
+                        ) {
+                            withAnimation(.easeInOut(duration: 0.16)) {
+                                binding.wrappedValue.toggle()
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 8)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func secondaryStrip(style: OfficeRibbonVisualStyle) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: PreviewRibbonPalette.itemSpacing) {
+                secondaryContent
+            }
+            .padding(.horizontal, PreviewRibbonPalette.rowHorizontalPadding)
+            .padding(.vertical, PreviewRibbonPalette.secondaryRowVerticalPadding)
         }
     }
 }
@@ -265,18 +616,20 @@ public struct PreviewRibbonContainer<Primary: View, Secondary: View>: View {
 public extension PreviewRibbonContainer where Secondary == EmptyView {
     init(
         accentColor: Color = PreviewRibbonPalette.unifiedEditAccent,
+        showStyleSwitcher: Bool = true,
         @ViewBuilder primary: () -> Primary
     ) {
         self.accentColor = PreviewRibbonPalette.unifiedEditAccent
         self.isSecondaryExpanded = nil
         self.secondaryToggleTitle = nil
+        self.showStyleSwitcher = showStyleSwitcher
         self.hasSecondaryContent = false
         self.primaryContent = primary()
         self.secondaryContent = EmptyView()
     }
 }
 
-// MARK: - Barra Inferior de Estado Unificada (Estadísticas + Estado + Zoom Rápido)
+// MARK: - Barra Inferior de Estado Unificada (Siempre Clara · Office / Google Drive)
 
 /// Pie de estado unificado para todos los visores: estadísticas a la izquierda, mensaje de estado/toast
 /// en el centro y controles rápidos opcionales (zoom + etiqueta de formato) a la derecha.
@@ -320,12 +673,19 @@ public struct PreviewStatusFooterBar<Trailing: View>: View {
     }
 
     public var body: some View {
+        let style = OfficePreferences.shared.ribbonVisualStyle
+        let primaryBlue = PreviewRibbonPalette.primaryAccent(for: style)
+        let secondaryInk = PreviewRibbonPalette.secondaryInkColor(for: style)
+
         VStack(spacing: 0) {
-            Divider()
+            Rectangle()
+                .fill(PreviewRibbonPalette.footerTopBorder(for: style))
+                .frame(height: 0.75)
+
             HStack(spacing: 10) {
                 Text(statsText)
                     .font(.system(size: 11, weight: .regular))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(secondaryInk)
                     .monospacedDigit()
                     .lineLimit(1)
 
@@ -333,17 +693,17 @@ public struct PreviewStatusFooterBar<Trailing: View>: View {
                     HStack(spacing: 4) {
                         Image(systemName: isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
                             .font(.system(size: 10.5, weight: .semibold))
-                            .foregroundStyle(isError ? Color.orange : PreviewRibbonPalette.unifiedEditAccent)
+                            .foregroundStyle(isError ? Color.orange : primaryBlue)
                         Text(statusMessage)
                             .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(isError ? Color.orange : PreviewRibbonPalette.unifiedEditAccent)
+                            .foregroundStyle(isError ? Color.orange : primaryBlue)
                             .lineLimit(1)
                     }
                     .padding(.horizontal, 7)
                     .padding(.vertical, 2)
                     .background(
                         Capsule(style: .continuous)
-                            .fill((isError ? Color.orange : PreviewRibbonPalette.unifiedEditAccent).opacity(0.12))
+                            .fill((isError ? Color.orange : primaryBlue).opacity(0.12))
                     )
                     .transition(.opacity)
                 }
@@ -369,19 +729,20 @@ public struct PreviewStatusFooterBar<Trailing: View>: View {
                 if let badgeText, !badgeText.isEmpty {
                     Text(badgeText)
                         .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(badgeColor)
-                        .padding(.horizontal, 6)
+                        .foregroundStyle(badgeColor == .secondary ? secondaryInk : badgeColor)
+                        .padding(.horizontal, 6.5)
                         .padding(.vertical, 2)
                         .background(
                             Capsule(style: .continuous)
-                                .fill(badgeColor.opacity(0.11))
+                                .fill((badgeColor == .secondary ? secondaryInk : badgeColor).opacity(0.11))
                         )
                 }
             }
-            .padding(.horizontal, PreviewRibbonPalette.rowHorizontalPadding)
+            .padding(.horizontal, 12)
             .padding(.vertical, 5)
-            .background(PreviewRibbonPalette.footerBackground)
+            .background(PreviewRibbonPalette.footerBackground(for: style))
         }
+        .environment(\.colorScheme, .light)
         .animation(.easeInOut(duration: 0.18), value: statusMessage)
     }
 }
@@ -470,6 +831,9 @@ public struct PreviewSaveActionGroup: View {
     }
 
     public var body: some View {
+        let style = OfficePreferences.shared.ribbonVisualStyle
+        let primaryBlue = PreviewRibbonPalette.primaryAccent(for: style)
+
         HStack(spacing: PreviewRibbonPalette.groupSpacing) {
             Button(action: onSave) {
                 HStack(spacing: 6) {
@@ -483,17 +847,18 @@ public struct PreviewSaveActionGroup: View {
                             .frame(width: 6, height: 6)
                             .overlay(
                                 Circle()
-                                    .stroke(Color.white.opacity(saveVariant == .prominent ? 0.65 : 0.2), lineWidth: 0.75)
+                                    .stroke(Color.white.opacity(saveVariant == .prominent ? 0.72 : 0.25), lineWidth: 0.75)
                             )
                     }
                 }
-                .padding(.horizontal, 10)
+                .padding(.horizontal, style == .googleDrive ? 11 : 10)
             }
             .buttonStyle(
                 PreviewRibbonButtonStyle(
                     variant: saveVariant,
-                    accentColor: PreviewRibbonPalette.unifiedEditAccent,
-                    isHovered: isSaveHovered && !isSaveDisabled
+                    accentColor: primaryBlue,
+                    isHovered: isSaveHovered && !isSaveDisabled,
+                    style: style
                 )
             )
             .disabled(isSaveDisabled)
@@ -513,8 +878,9 @@ public struct PreviewSaveActionGroup: View {
             .buttonStyle(
                 PreviewRibbonButtonStyle(
                     variant: .standard,
-                    accentColor: PreviewRibbonPalette.unifiedEditAccent,
-                    isHovered: isSaveAsHovered && !isSaveAsDisabled
+                    accentColor: primaryBlue,
+                    isHovered: isSaveAsHovered && !isSaveAsDisabled,
+                    style: style
                 )
             )
             .disabled(isSaveAsDisabled)
@@ -557,15 +923,16 @@ public struct PreviewCopyActionButton: View {
     }
 
     public var body: some View {
+        let style = OfficePreferences.shared.ribbonVisualStyle
         Button(action: action) {
             if compact {
                 Image(systemName: systemName)
-                    .font(.system(size: PreviewRibbonPalette.iconSize, weight: .medium))
+                    .font(.system(size: PreviewRibbonPalette.iconSize, weight: style == .googleDrive ? .regular : .medium))
                     .frame(width: PreviewRibbonPalette.iconButtonWidth, height: PreviewRibbonPalette.controlHeight)
             } else {
                 HStack(spacing: 5) {
                     Image(systemName: systemName)
-                        .font(.system(size: PreviewRibbonPalette.iconSize, weight: .medium))
+                        .font(.system(size: PreviewRibbonPalette.iconSize, weight: style == .googleDrive ? .regular : .medium))
                     Text(title ?? loc.text(es: "Copiar", en: "Copy"))
                         .font(.system(size: PreviewRibbonPalette.labelFontSize, weight: .medium))
                         .lineLimit(1)
@@ -576,7 +943,8 @@ public struct PreviewCopyActionButton: View {
         .buttonStyle(
             PreviewRibbonButtonStyle(
                 variant: .standard,
-                isHovered: isHovered && !disabled
+                isHovered: isHovered && !disabled,
+                style: style
             )
         )
         .disabled(disabled)
@@ -675,19 +1043,27 @@ public struct PreviewZoomControls: View {
     }
 
     private var stepWidth: CGFloat {
-        compact ? 22 : 26
+        compact ? 22 : 25
     }
 
     private var canZoomOut: Bool { zoomPercent > minZoom }
     private var canZoomIn: Bool { zoomPercent < maxZoom }
 
     public var body: some View {
+        let style = OfficePreferences.shared.ribbonVisualStyle
+        let ink = PreviewRibbonPalette.inkColor(for: style)
+        let secondaryInk = PreviewRibbonPalette.secondaryInkColor(for: style)
+        let hoverFill = style == .googleDrive ? PreviewRibbonPalette.googleHoverFill : PreviewRibbonPalette.officeHoverFill
+        let dividerCol = PreviewRibbonPalette.dividerColor(for: style)
+        let corner = style == .googleDrive ? (compact ? 11.0 : 13.0) : PreviewRibbonPalette.inputCornerRadius(for: style)
+
         HStack(spacing: 0) {
             Button(action: onZoomOut) {
                 Image(systemName: "minus")
-                    .font(.system(size: compact ? 10 : 11.5, weight: .semibold))
+                    .font(.system(size: compact ? 10 : 11, weight: .semibold))
+                    .foregroundStyle(ink)
                     .frame(width: stepWidth, height: controlHeight)
-                    .background(isOutHovered && canZoomOut ? PreviewRibbonPalette.controlHoverFill : .clear)
+                    .background(isOutHovered && canZoomOut ? hoverFill : .clear)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -697,7 +1073,7 @@ public struct PreviewZoomControls: View {
             .help(loc.text(es: "Alejar (⌘-)", en: "Zoom Out (⌘-)"))
 
             Rectangle()
-                .fill(PreviewRibbonPalette.controlStroke)
+                .fill(dividerCol)
                 .frame(width: 0.75, height: controlHeight - 8)
 
             Menu {
@@ -729,13 +1105,14 @@ public struct PreviewZoomControls: View {
                 HStack(spacing: 3) {
                     Text("\(zoomPercent)%")
                         .font(.system(size: compact ? 10.5 : 11.5, weight: .medium).monospacedDigit())
+                        .foregroundStyle(ink)
                     Image(systemName: "chevron.down")
                         .font(.system(size: compact ? 7 : 8, weight: .semibold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(secondaryInk)
                 }
                 .frame(minWidth: compact ? 44 : 52, minHeight: controlHeight, maxHeight: controlHeight)
                 .padding(.horizontal, 4)
-                .background(isMenuHovered ? PreviewRibbonPalette.controlHoverFill : .clear)
+                .background(isMenuHovered ? hoverFill : .clear)
                 .contentShape(Rectangle())
             }
             .menuStyle(.borderlessButton)
@@ -745,14 +1122,15 @@ public struct PreviewZoomControls: View {
             .help(loc.text(es: "Elegir nivel de zoom", en: "Choose zoom level"))
 
             Rectangle()
-                .fill(PreviewRibbonPalette.controlStroke)
+                .fill(dividerCol)
                 .frame(width: 0.75, height: controlHeight - 8)
 
             Button(action: onZoomIn) {
                 Image(systemName: "plus")
-                    .font(.system(size: compact ? 10 : 11.5, weight: .semibold))
+                    .font(.system(size: compact ? 10 : 11, weight: .semibold))
+                    .foregroundStyle(ink)
                     .frame(width: stepWidth, height: controlHeight)
-                    .background(isInHovered && canZoomIn ? PreviewRibbonPalette.controlHoverFill : .clear)
+                    .background(isInHovered && canZoomIn ? hoverFill : .clear)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -762,21 +1140,205 @@ public struct PreviewZoomControls: View {
             .help(loc.text(es: "Acercar (⌘+)", en: "Zoom In (⌘+)"))
         }
         .background(
-            RoundedRectangle(cornerRadius: PreviewRibbonPalette.cornerRadius, style: .continuous)
-                .fill(PreviewRibbonPalette.controlFill)
+            RoundedRectangle(cornerRadius: corner, style: .continuous)
+                .fill(PreviewRibbonPalette.inputBackground(for: style, hovered: false))
         )
-        .clipShape(RoundedRectangle(cornerRadius: PreviewRibbonPalette.cornerRadius, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: PreviewRibbonPalette.cornerRadius, style: .continuous)
-                .strokeBorder(PreviewRibbonPalette.controlStroke, lineWidth: 0.75)
+            RoundedRectangle(cornerRadius: corner, style: .continuous)
+                .strokeBorder(PreviewRibbonPalette.inputBorder(for: style, hovered: false), lineWidth: 0.75)
         )
     }
 }
 
-// MARK: - Controles Unificados de Tipografía y Tamaño (Estilo Office)
+// MARK: - Catálogo Expandido de Fuentes (Microsoft Office + Google Docs + Editorial + Mac) y Resolver Métrico
 
-/// Familias tipográficas unificadas disponibles en todos los visores y editores de Vista Rápida.
+/// Categoría editorial utilizada para agrupar las fuentes en el selector tipográfico unificado.
+public enum PreviewFontCategory: String, CaseIterable, Identifiable, Sendable {
+    case microsoftOffice
+    case googleModernSans
+    case serifEditorial
+    case monospace
+
+    public var id: String { rawValue }
+
+    @MainActor
+    public func localizedTitle(using loc: LocalizationManager = .shared) -> String {
+        switch self {
+        case .microsoftOffice:
+            return loc.text(es: "Microsoft Office", en: "Microsoft Office")
+        case .googleModernSans:
+            return loc.text(es: "Google / Sans moderno", en: "Google / Modern Sans")
+        case .serifEditorial:
+            return loc.text(es: "Serif / Editorial", en: "Serif / Editorial")
+        case .monospace:
+            return loc.text(es: "Monoespaciadas", en: "Monospace")
+        }
+    }
+}
+
+/// Resolvedor métrico-compatible para familias tipográficas de Windows/Office, Google Docs y macOS.
+/// Busca primero la familia instalada exacta y, si no está instalada en macOS, selecciona el equivalente
+/// métricamente más fiel (ej. `Aptos`/`Calibri` → `Carlito`/`Helvetica Neue`, `Cambria` → `Caladea`/`Georgia`).
+public enum PreviewFontResolver {
+    public static let metricCompatibleFallbacks: [String: [String]] = [
+        "aptos": ["Aptos", "Carlito", "Helvetica Neue", "SF Pro Text", "Arial"],
+        "aptos display": ["Aptos Display", "Aptos", "Carlito", "Helvetica Neue"],
+        "aptos narrow": ["Aptos Narrow", "Arial Narrow", "Helvetica Neue"],
+        "calibri": ["Calibri", "Carlito", "Helvetica Neue", "Arial"],
+        "calibri light": ["Calibri Light", "Calibri", "Carlito", "Helvetica Neue"],
+        "cambria": ["Cambria", "Caladea", "Georgia", "Times New Roman"],
+        "cambria math": ["Cambria Math", "Cambria", "Georgia"],
+        "segoe ui": ["Segoe UI", "SF Pro Text", "Helvetica Neue", "Lucida Grande"],
+        "consolas": ["Consolas", "Menlo", "SF Mono", "Courier New"],
+        "garamond": ["Garamond", "Apple Garamond", "Baskerville", "Georgia"],
+        "book antiqua": ["Book Antiqua", "Palatino", "Georgia"],
+        "century gothic": ["Century Gothic", "Avenir Next", "Futura", "Helvetica Neue"],
+        "tahoma": ["Tahoma", "Verdana", "Helvetica Neue"],
+        "trebuchet ms": ["Trebuchet MS", "Verdana", "Helvetica Neue"],
+        "candara": ["Candara", "Optima", "Avenir Next", "Helvetica Neue"],
+        "corbel": ["Corbel", "Avenir Next", "Optima", "Helvetica Neue"],
+        "constantia": ["Constantia", "Georgia", "Palatino"],
+        "franklin gothic": ["Franklin Gothic Medium", "Franklin Gothic", "Helvetica Neue", "Arial"],
+        "arial narrow": ["Arial Narrow", "Helvetica Neue", "Arial"],
+        "comic sans ms": ["Comic Sans MS", "Chalkboard SE", "Marker Felt"],
+        "impact": ["Impact", "Arial Black", "Helvetica Neue"],
+        "lucida grande": ["Lucida Grande", "Helvetica Neue", "Arial"],
+        "roboto": ["Roboto", "Helvetica Neue", "Arial"],
+        "open sans": ["Open Sans", "Helvetica Neue", "Arial"],
+        "lato": ["Lato", "Avenir Next", "Helvetica Neue"],
+        "montserrat": ["Montserrat", "Avenir Next", "Futura", "Helvetica Neue"],
+        "inter": ["Inter", "SF Pro Text", "Helvetica Neue"],
+        "merriweather": ["Merriweather", "Georgia", "Palatino"],
+        "source code pro": ["Source Code Pro", "Menlo", "SF Mono", "Courier New"]
+    ]
+
+    /// Lista ordenada y deduplicada de todas las familias de fuentes instaladas en este Mac.
+    public static func installedFamilyNames() -> [String] {
+        let cfNames = (CTFontManagerCopyAvailableFontFamilyNames() as? [String]) ?? []
+        let filtered = cfNames.filter { name in
+            let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            return !trimmed.isEmpty && !trimmed.hasPrefix(".")
+        }
+        return Array(Set(filtered)).sorted {
+            $0.localizedCaseInsensitiveCompare($1) == .orderedAscending
+        }
+    }
+
+    /// Resuelve un `NSFont` fiel para cualquier nombre de familia (instalada en macOS o equivalente métrico Office/Google).
+    public static func resolveNSFont(
+        familyName: String,
+        size: CGFloat,
+        weight: NSFont.Weight = .regular,
+        italic: Bool = false
+    ) -> NSFont {
+        let clampedSize = max(6, size)
+        let trimmed = familyName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lower = trimmed.lowercased()
+
+        let isBold = weight.rawValue >= NSFont.Weight.semibold.rawValue
+        let fontManagerWeight: Int = {
+            if weight.rawValue >= NSFont.Weight.heavy.rawValue { return 11 }
+            if weight.rawValue >= NSFont.Weight.bold.rawValue { return 9 }
+            if weight.rawValue >= NSFont.Weight.semibold.rawValue { return 8 }
+            if weight.rawValue >= NSFont.Weight.medium.rawValue { return 6 }
+            if weight.rawValue <= NSFont.Weight.light.rawValue { return 3 }
+            return 5
+        }()
+
+        var traits: NSFontTraitMask = []
+        if isBold { traits.insert(.boldFontMask) }
+        if italic { traits.insert(.italicFontMask) }
+
+        func applySymbolicTraits(_ font: NSFont) -> NSFont {
+            var result = font
+            if isBold {
+                result = NSFontManager.shared.convert(result, toHaveTrait: .boldFontMask)
+            }
+            if italic {
+                result = NSFontManager.shared.convert(result, toHaveTrait: .italicFontMask)
+            }
+            return result
+        }
+
+        if trimmed.isEmpty || lower == "system" || lower == "sistema" || lower == "sf pro" || lower == "sf pro text" || lower.hasPrefix(".applesystem") {
+            return applySymbolicTraits(NSFont.systemFont(ofSize: clampedSize, weight: weight))
+        }
+
+        if lower == "sf mono" {
+            return applySymbolicTraits(NSFont.monospacedSystemFont(ofSize: clampedSize, weight: weight))
+        }
+
+        // Construir lista ordenada de candidatos: familia solicitada + equivalentes métricos
+        var candidates: [String] = [trimmed]
+        if let mapped = metricCompatibleFallbacks[lower] {
+            for candidate in mapped where !candidates.contains(where: { $0.caseInsensitiveCompare(candidate) == .orderedSame }) {
+                candidates.append(candidate)
+            }
+        }
+
+        for candidate in candidates {
+            let candidateLower = candidate.lowercased()
+            if candidateLower == "sf pro text" || candidateLower == "sf pro" {
+                return applySymbolicTraits(NSFont.systemFont(ofSize: clampedSize, weight: weight))
+            }
+            if candidateLower == "sf mono" {
+                return applySymbolicTraits(NSFont.monospacedSystemFont(ofSize: clampedSize, weight: weight))
+            }
+
+            if let exact = NSFontManager.shared.font(
+                withFamily: candidate,
+                traits: traits,
+                weight: fontManagerWeight,
+                size: clampedSize
+            ) {
+                return exact
+            }
+            if let fallbackBase = NSFontManager.shared.font(
+                withFamily: candidate,
+                traits: [],
+                weight: 5,
+                size: clampedSize
+            ) {
+                return applySymbolicTraits(fallbackBase)
+            }
+            if let named = NSFont(name: candidate, size: clampedSize) {
+                return applySymbolicTraits(named)
+            }
+        }
+
+        return applySymbolicTraits(NSFont.systemFont(ofSize: clampedSize, weight: weight))
+    }
+
+    /// Resuelve un `SwiftUI.Font` usando el mismo resolvedor métrico para renderizar previsualizaciones y elementos de menú en su tipografía real.
+    public static func resolveSwiftUIFont(
+        familyName: String,
+        size: CGFloat,
+        weight: Font.Weight = .regular,
+        italic: Bool = false
+    ) -> Font {
+        let nsWeight: NSFont.Weight = {
+            switch weight {
+            case .ultraLight: return .ultraLight
+            case .thin: return .thin
+            case .light: return .light
+            case .medium: return .medium
+            case .semibold: return .semibold
+            case .bold: return .bold
+            case .heavy: return .heavy
+            case .black: return .black
+            default: return .regular
+            }
+        }()
+        let resolved = resolveNSFont(familyName: familyName, size: size, weight: nsWeight, italic: italic)
+        return Font(resolved as CTFont)
+    }
+}
+
+/// Familias tipográficas unificadas disponibles en todos los visores y editores de Vista Rápida
+/// (Microsoft Office + Google Docs + Editorial + Monoespaciadas).
 public enum PreviewFontFamily: String, CaseIterable, Identifiable, Sendable {
+    // 12 casos originales preservados intactos
     case system = "System"
     case sfPro = "SF Pro"
     case helveticaNeue = "Helvetica Neue"
@@ -790,9 +1352,45 @@ public enum PreviewFontFamily: String, CaseIterable, Identifiable, Sendable {
     case menlo = "Menlo"
     case sfMono = "SF Mono"
 
+    // Microsoft Office clásicos y modernos
+    case aptos = "Aptos"
+    case calibri = "Calibri"
+    case cambria = "Cambria"
+    case segoeUI = "Segoe UI"
+    case arialNarrow = "Arial Narrow"
+    case tahoma = "Tahoma"
+    case trebuchetMS = "Trebuchet MS"
+    case garamond = "Garamond"
+    case centuryGothic = "Century Gothic"
+    case bookAntiqua = "Book Antiqua"
+    case candara = "Candara"
+    case corbel = "Corbel"
+    case constantia = "Constantia"
+    case franklinGothic = "Franklin Gothic"
+    case comicSansMS = "Comic Sans MS"
+    case impact = "Impact"
+    case lucidaGrande = "Lucida Grande"
+    case consolas = "Consolas"
+
+    // Editorial y clásicas de macOS
+    case baskerville = "Baskerville"
+    case didot = "Didot"
+    case futura = "Futura"
+    case gillSans = "Gill Sans"
+    case optima = "Optima"
+
+    // Google Docs / Sans modernos y monoespaciada editorial
+    case roboto = "Roboto"
+    case openSans = "Open Sans"
+    case lato = "Lato"
+    case montserrat = "Montserrat"
+    case inter = "Inter"
+    case merriweather = "Merriweather"
+    case sourceCodePro = "Source Code Pro"
+
     public var id: String { rawValue }
 
-    /// Nombre canónico de familia compatible con AppKit (`NSFont`) y OOXML.
+    /// Nombre canónico de familia compatible con AppKit (`NSFont`), OOXML y Google Docs.
     public var familyName: String { rawValue }
 
     @MainActor
@@ -807,38 +1405,37 @@ public enum PreviewFontFamily: String, CaseIterable, Identifiable, Sendable {
 
     public var isMonospaced: Bool {
         switch self {
-        case .courierNew, .menlo, .sfMono:
+        case .courierNew, .menlo, .sfMono, .consolas, .sourceCodePro:
             return true
         default:
             return false
         }
     }
 
-    public func swiftUIFont(size: CGFloat, weight: Font.Weight = .regular) -> Font {
+    public var category: PreviewFontCategory {
         switch self {
-        case .system, .sfPro:
-            return .system(size: size, weight: weight, design: .default)
-        case .sfMono:
-            return .system(size: size, weight: weight, design: .monospaced)
-        default:
-            return .custom(rawValue, size: size).weight(weight)
+        case .aptos, .calibri, .cambria, .segoeUI, .arial, .arialNarrow,
+             .timesNewRoman, .verdana, .tahoma, .trebuchetMS, .georgia,
+             .garamond, .centuryGothic, .bookAntiqua, .candara, .corbel,
+             .constantia, .franklinGothic, .comicSansMS, .impact:
+            return .microsoftOffice
+        case .system, .sfPro, .helveticaNeue, .avenirNext, .lucidaGrande,
+             .roboto, .openSans, .lato, .montserrat, .inter,
+             .futura, .gillSans, .optima:
+            return .googleModernSans
+        case .palatino, .baskerville, .didot, .merriweather:
+            return .serifEditorial
+        case .sfMono, .menlo, .consolas, .courierNew, .sourceCodePro:
+            return .monospace
         }
     }
 
+    public func swiftUIFont(size: CGFloat, weight: Font.Weight = .regular) -> Font {
+        PreviewFontResolver.resolveSwiftUIFont(familyName: rawValue, size: size, weight: weight)
+    }
+
     public func nsFont(size: CGFloat, weight: NSFont.Weight = .regular) -> NSFont {
-        switch self {
-        case .system, .sfPro:
-            return NSFont.systemFont(ofSize: size, weight: weight)
-        case .sfMono:
-            return NSFont.monospacedSystemFont(ofSize: size, weight: weight)
-        default:
-            let traits: NSFontTraitMask = weight.rawValue >= NSFont.Weight.semibold.rawValue ? .boldFontMask : []
-            let fontWeight = weight.rawValue >= NSFont.Weight.semibold.rawValue ? 9 : 5
-            if let resolved = NSFontManager.shared.font(withFamily: rawValue, traits: traits, weight: fontWeight, size: size) {
-                return resolved
-            }
-            return NSFont(name: rawValue, size: size) ?? NSFont.systemFont(ofSize: size, weight: weight)
-        }
+        PreviewFontResolver.resolveNSFont(familyName: rawValue, size: size, weight: weight)
     }
 
     public static func matching(familyName: String) -> PreviewFontFamily {
@@ -850,8 +1447,73 @@ public enum PreviewFontFamily: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-/// Grupo unificado estilo Microsoft Office para seleccionar familia tipográfica, tamaño de fuente (`8–64 pt`)
-/// y botones rápidos `A-` / `A+`.
+/// Catálogo estructurado de tipografías agrupadas por categoría editorial + fuentes instaladas del Mac.
+public enum PreviewFontCatalog {
+    public struct Section: Identifiable, Sendable {
+        public let id: String
+        public let category: PreviewFontCategory
+        public let families: [PreviewFontFamily]
+
+        public init(category: PreviewFontCategory, families: [PreviewFontFamily]) {
+            self.id = category.rawValue
+            self.category = category
+            self.families = families
+        }
+    }
+
+    /// Secciones curadas de 42 fuentes (Microsoft Office, Google / Modern Sans, Serif / Editorial, Monospace).
+    public static let curatedSections: [Section] = [
+        Section(
+            category: .microsoftOffice,
+            families: [
+                .aptos, .calibri, .cambria, .segoeUI, .arial, .arialNarrow,
+                .timesNewRoman, .verdana, .tahoma, .trebuchetMS, .georgia,
+                .garamond, .centuryGothic, .bookAntiqua, .candara, .corbel,
+                .constantia, .franklinGothic, .comicSansMS, .impact
+            ]
+        ),
+        Section(
+            category: .googleModernSans,
+            families: [
+                .system, .sfPro, .helveticaNeue, .avenirNext, .lucidaGrande,
+                .roboto, .openSans, .lato, .montserrat, .inter,
+                .futura, .gillSans, .optima
+            ]
+        ),
+        Section(
+            category: .serifEditorial,
+            families: [
+                .palatino, .baskerville, .didot, .merriweather
+            ]
+        ),
+        Section(
+            category: .monospace,
+            families: [
+                .sfMono, .menlo, .consolas, .courierNew, .sourceCodePro
+            ]
+        )
+    ]
+
+    public static let curatedFamilyNames: [String] = curatedSections.flatMap { $0.families.map(\.familyName) }
+
+    /// Todas las familias tipográficas instaladas actualmente en macOS (leídas dinámicamente).
+    public static var allInstalledMacFonts: [String] {
+        PreviewFontResolver.installedFamilyNames()
+    }
+
+    public static func sections(filteredBy allowed: [PreviewFontFamily]) -> [Section] {
+        let allowedSet = Set(allowed)
+        return curatedSections.compactMap { section in
+            let kept = section.families.filter { allowedSet.contains($0) }
+            guard !kept.isEmpty else { return nil }
+            return Section(category: section.category, families: kept)
+        }
+    }
+}
+
+/// Grupo unificado estilo Microsoft Office / Google Docs para seleccionar familia tipográfica (con vista previa
+/// real de cada fuente, secciones agrupadas y submenú de todas las fuentes del Mac), tamaño (`8–64 pt`)
+/// y controles rápidos `A-`/`A+` (Office) o `- 12 +` (Google Docs).
 public struct PreviewFontControls: View {
     public static let standardSizes: [Double] = [8, 9, 10, 11, 12, 13, 14, 16, 18, 20, 24, 28, 36, 48, 64]
 
@@ -865,12 +1527,15 @@ public struct PreviewFontControls: View {
     public let disabled: Bool
     public let accentColor: Color
     public let onSelectFamily: ((PreviewFontFamily) -> Void)?
+    private let onSelectRawFamilyName: ((String) -> Void)?
     public let onSelectSize: (Double) -> Void
     public let onDecreaseSize: () -> Void
     public let onIncreaseSize: () -> Void
 
     @ViewState private var isFamilyHovered: Bool = false
     @ViewState private var isSizeHovered: Bool = false
+    @ViewState private var isMinusHovered: Bool = false
+    @ViewState private var isPlusHovered: Bool = false
 
     private var loc: LocalizationManager { LocalizationManager.shared }
 
@@ -898,6 +1563,7 @@ public struct PreviewFontControls: View {
         self.disabled = disabled
         self.accentColor = PreviewRibbonPalette.unifiedEditAccent
         self.onSelectFamily = onSelectFamily
+        self.onSelectRawFamilyName = nil
         self.onSelectSize = onSelectSize
         self.onDecreaseSize = onDecreaseSize ?? {
             onSelectSize(Self.previousSize(from: fontSize, in: availableSizes, minSize: minSize))
@@ -935,6 +1601,7 @@ public struct PreviewFontControls: View {
         self.onSelectFamily = { family in
             onSelectFamilyName(family.familyName)
         }
+        self.onSelectRawFamilyName = onSelectFamilyName
         self.onSelectSize = onSelectSize
         self.onDecreaseSize = onDecreaseSize ?? {
             onSelectSize(Self.previousSize(from: fontSize, in: availableSizes, minSize: minSize))
@@ -969,28 +1636,67 @@ public struct PreviewFontControls: View {
     }
 
     private var activeFamilyLabel: String {
+        if let custom = customFamilyDisplayName,
+           custom.lowercased() != "system", custom.lowercased() != "sistema" {
+            return custom
+        }
         if let selectedFamily {
-            if selectedFamily == .system, let custom = customFamilyDisplayName,
-               custom.lowercased() != "system", custom.lowercased() != "sistema" {
-                return custom
-            }
             return selectedFamily.displayName
         }
-        return customFamilyDisplayName ?? PreviewFontFamily.system.displayName
+        return PreviewFontFamily.system.displayName
+    }
+
+    private func isFamilyCurrentlySelected(_ family: PreviewFontFamily) -> Bool {
+        if let custom = customFamilyDisplayName, !custom.isEmpty {
+            return custom.caseInsensitiveCompare(family.familyName) == .orderedSame
+                || (family == .system && (custom.lowercased() == "system" || custom.lowercased() == "sistema"))
+        }
+        return selectedFamily == family
     }
 
     public var body: some View {
+        let style = OfficePreferences.shared.ribbonVisualStyle
+        let ink = PreviewRibbonPalette.inkColor(for: style)
+        let secondaryInk = PreviewRibbonPalette.secondaryInkColor(for: style)
+        let inputCorner = PreviewRibbonPalette.inputCornerRadius(for: style)
+
         HStack(spacing: PreviewRibbonPalette.groupSpacing) {
+            // 1. Menú de Familia Tipográfica (agrupado por categoría + fuentes instaladas del Mac)
             if let onSelectFamily, selectedFamily != nil {
+                let groupedSections = PreviewFontCatalog.sections(filteredBy: availableFamilies)
                 Menu {
-                    ForEach(availableFamilies) { family in
-                        Button {
-                            onSelectFamily(family)
-                        } label: {
-                            HStack {
-                                Text(family.displayName)
-                                if selectedFamily == family {
-                                    Image(systemName: "checkmark")
+                    ForEach(groupedSections) { section in
+                        Section(section.category.localizedTitle(using: loc)) {
+                            ForEach(section.families) { family in
+                                Button {
+                                    onSelectFamily(family)
+                                } label: {
+                                    HStack {
+                                        Text(family.displayName)
+                                            .font(PreviewFontResolver.resolveSwiftUIFont(familyName: family.familyName, size: 13))
+                                        if isFamilyCurrentlySelected(family) {
+                                            Image(systemName: "checkmark")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if let onSelectRawFamilyName {
+                        Divider()
+                        Menu(loc.text(es: "Todas las fuentes del Mac", en: "All Installed Mac Fonts")) {
+                            ForEach(PreviewFontCatalog.allInstalledMacFonts, id: \.self) { macFamily in
+                                Button {
+                                    onSelectRawFamilyName(macFamily)
+                                } label: {
+                                    HStack {
+                                        Text(macFamily)
+                                            .font(PreviewFontResolver.resolveSwiftUIFont(familyName: macFamily, size: 13))
+                                        if activeFamilyLabel.caseInsensitiveCompare(macFamily) == .orderedSame {
+                                            Image(systemName: "checkmark")
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -999,22 +1705,32 @@ public struct PreviewFontControls: View {
                     HStack(spacing: 4) {
                         Text(activeFamilyLabel)
                             .font(.system(size: PreviewRibbonPalette.labelFontSize, weight: .medium))
+                            .foregroundStyle(ink)
                             .lineLimit(1)
                             .truncationMode(.tail)
                         Spacer(minLength: 2)
                         Image(systemName: "chevron.down")
-                            .font(.system(size: 8.5, weight: .semibold))
-                            .foregroundStyle(.secondary)
+                            .font(.system(size: 8, weight: .semibold))
+                            .foregroundStyle(secondaryInk)
                     }
                     .padding(.horizontal, 8)
-                    .frame(width: 122, height: PreviewRibbonPalette.controlHeight)
+                    .frame(width: 126, height: PreviewRibbonPalette.controlHeight)
                     .background(
-                        RoundedRectangle(cornerRadius: PreviewRibbonPalette.cornerRadius, style: .continuous)
-                            .fill(isFamilyHovered && !disabled ? PreviewRibbonPalette.controlHoverFill : PreviewRibbonPalette.controlFill)
+                        RoundedRectangle(cornerRadius: style == .googleDrive ? 13 : inputCorner, style: .continuous)
+                            .fill(
+                                style == .googleDrive
+                                    ? (isFamilyHovered && !disabled ? PreviewRibbonPalette.googleHoverFill : Color.clear)
+                                    : PreviewRibbonPalette.inputBackground(for: style, hovered: isFamilyHovered && !disabled)
+                            )
                     )
                     .overlay(
-                        RoundedRectangle(cornerRadius: PreviewRibbonPalette.cornerRadius, style: .continuous)
-                            .strokeBorder(PreviewRibbonPalette.controlStroke, lineWidth: 0.75)
+                        RoundedRectangle(cornerRadius: style == .googleDrive ? 13 : inputCorner, style: .continuous)
+                            .strokeBorder(
+                                style == .googleDrive
+                                    ? (isFamilyHovered && !disabled ? PreviewRibbonPalette.googleDivider : Color.clear)
+                                    : PreviewRibbonPalette.inputBorder(for: style, hovered: isFamilyHovered && !disabled),
+                                lineWidth: 0.75
+                            )
                     )
                 }
                 .menuStyle(.borderlessButton)
@@ -1026,13 +1742,105 @@ public struct PreviewFontControls: View {
                 .help(loc.text(es: "Familia de fuente", en: "Font family"))
             }
 
+            // 2. Tamaño de fuente + paso rápido (Office: [12 pt ▾][A-][A+] vs Google Docs: [- [12] +])
+            if style == .googleDrive {
+                googleFontSizeStepper(ink: ink, secondaryInk: secondaryInk)
+            } else {
+                officeFontSizeControls(ink: ink, secondaryInk: secondaryInk, inputCorner: inputCorner)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func officeFontSizeControls(ink: Color, secondaryInk: Color, inputCorner: CGFloat) -> some View {
+        Menu {
+            ForEach(availableSizes, id: \.self) { size in
+                Button {
+                    onSelectSize(size)
+                } label: {
+                    HStack {
+                        Text("\(Int(size.rounded())) pt")
+                        if abs(fontSize - size) < 0.4 {
+                            Image(systemName: "checkmark")
+                        }
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 3) {
+                Text("\(Int(fontSize.rounded())) pt")
+                    .font(.system(size: PreviewRibbonPalette.labelFontSize, weight: .medium).monospacedDigit())
+                    .foregroundStyle(ink)
+                    .lineLimit(1)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8, weight: .semibold))
+                    .foregroundStyle(secondaryInk)
+            }
+            .padding(.horizontal, 7)
+            .frame(minWidth: 58, minHeight: PreviewRibbonPalette.controlHeight, maxHeight: PreviewRibbonPalette.controlHeight)
+            .background(
+                RoundedRectangle(cornerRadius: inputCorner, style: .continuous)
+                    .fill(PreviewRibbonPalette.inputBackground(for: .microsoftOffice, hovered: isSizeHovered && !disabled))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: inputCorner, style: .continuous)
+                    .strokeBorder(PreviewRibbonPalette.inputBorder(for: .microsoftOffice, hovered: isSizeHovered && !disabled), lineWidth: 0.75)
+            )
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .disabled(disabled)
+        .opacity(disabled ? 0.42 : 1.0)
+        .onHover { isSizeHovered = $0 }
+        .help(loc.text(es: "Tamaño de fuente", en: "Font size"))
+
+        PreviewRibbonIconButton(
+            "textformat.size.smaller",
+            accentColor: accentColor,
+            help: loc.text(es: "Reducir tamaño de fuente (A-)", en: "Decrease font size (A-)"),
+            disabled: disabled || fontSize <= minSize,
+            action: onDecreaseSize
+        )
+
+        PreviewRibbonIconButton(
+            "textformat.size.larger",
+            accentColor: accentColor,
+            help: loc.text(es: "Aumentar tamaño de fuente (A+)", en: "Increase font size (A+)"),
+            disabled: disabled || fontSize >= maxSize,
+            action: onIncreaseSize
+        )
+    }
+
+    @ViewBuilder
+    private func googleFontSizeStepper(ink: Color, secondaryInk: Color) -> some View {
+        let canDec = !disabled && fontSize > minSize
+        let canInc = !disabled && fontSize < maxSize
+
+        HStack(spacing: 2) {
+            Button(action: onDecreaseSize) {
+                Image(systemName: "minus")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(ink)
+                    .frame(width: 24, height: PreviewRibbonPalette.controlHeight)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(isMinusHovered && canDec ? PreviewRibbonPalette.googleHoverFill : .clear)
+                    )
+            }
+            .buttonStyle(.plain)
+            .disabled(!canDec)
+            .opacity(canDec ? 1.0 : 0.36)
+            .onHover { isMinusHovered = $0 }
+            .help(loc.text(es: "Reducir tamaño de fuente (A-)", en: "Decrease font size (A-)"))
+
             Menu {
                 ForEach(availableSizes, id: \.self) { size in
                     Button {
                         onSelectSize(size)
                     } label: {
                         HStack {
-                            Text("\(Int(size.rounded())) pt")
+                            Text("\(Int(size.rounded()))")
                             if abs(fontSize - size) < 0.4 {
                                 Image(systemName: "checkmark")
                             }
@@ -1040,24 +1848,18 @@ public struct PreviewFontControls: View {
                     }
                 }
             } label: {
-                HStack(spacing: 3) {
-                    Text("\(Int(fontSize.rounded())) pt")
-                        .font(.system(size: PreviewRibbonPalette.labelFontSize, weight: .medium).monospacedDigit())
-                        .lineLimit(1)
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 8, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                }
-                .padding(.horizontal, 7)
-                .frame(minWidth: 58, minHeight: PreviewRibbonPalette.controlHeight, maxHeight: PreviewRibbonPalette.controlHeight)
-                .background(
-                    RoundedRectangle(cornerRadius: PreviewRibbonPalette.cornerRadius, style: .continuous)
-                        .fill(isSizeHovered && !disabled ? PreviewRibbonPalette.controlHoverFill : PreviewRibbonPalette.controlFill)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: PreviewRibbonPalette.cornerRadius, style: .continuous)
-                        .strokeBorder(PreviewRibbonPalette.controlStroke, lineWidth: 0.75)
-                )
+                Text("\(Int(fontSize.rounded()))")
+                    .font(.system(size: PreviewRibbonPalette.labelFontSize, weight: .medium).monospacedDigit())
+                    .foregroundStyle(ink)
+                    .frame(width: 34, height: PreviewRibbonPalette.controlHeight - 2)
+                    .background(
+                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                            .fill(isSizeHovered && !disabled ? Color.white : Color.white.opacity(0.75))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                            .strokeBorder(PreviewRibbonPalette.googleDivider, lineWidth: 0.75)
+                    )
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
@@ -1067,21 +1869,21 @@ public struct PreviewFontControls: View {
             .onHover { isSizeHovered = $0 }
             .help(loc.text(es: "Tamaño de fuente", en: "Font size"))
 
-            PreviewRibbonIconButton(
-                "textformat.size.smaller",
-                accentColor: accentColor,
-                help: loc.text(es: "Reducir tamaño de fuente (A-)", en: "Decrease font size (A-)"),
-                disabled: disabled || fontSize <= minSize,
-                action: onDecreaseSize
-            )
-
-            PreviewRibbonIconButton(
-                "textformat.size.larger",
-                accentColor: accentColor,
-                help: loc.text(es: "Aumentar tamaño de fuente (A+)", en: "Increase font size (A+)"),
-                disabled: disabled || fontSize >= maxSize,
-                action: onIncreaseSize
-            )
+            Button(action: onIncreaseSize) {
+                Image(systemName: "plus")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(ink)
+                    .frame(width: 24, height: PreviewRibbonPalette.controlHeight)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(isPlusHovered && canInc ? PreviewRibbonPalette.googleHoverFill : .clear)
+                    )
+            }
+            .buttonStyle(.plain)
+            .disabled(!canInc)
+            .opacity(canInc ? 1.0 : 0.36)
+            .onHover { isPlusHovered = $0 }
+            .help(loc.text(es: "Aumentar tamaño de fuente (A+)", en: "Increase font size (A+)"))
         }
     }
 }
@@ -1097,8 +1899,9 @@ public struct PreviewRibbonDivider: View {
     }
 
     public var body: some View {
+        let style = OfficePreferences.shared.ribbonVisualStyle
         Rectangle()
-            .fill(PreviewRibbonPalette.hairlineBorder)
+            .fill(PreviewRibbonPalette.dividerColor(for: style))
             .frame(width: 1, height: height)
             .padding(.horizontal, 2)
     }
@@ -1135,10 +1938,13 @@ public struct PreviewRibbonIconButton: View {
     }
 
     public var body: some View {
+        let style = OfficePreferences.shared.ribbonVisualStyle
+        let iconWeight: Font.Weight = active ? .semibold : (style == .googleDrive ? .regular : .medium)
+
         Button(action: action) {
             ZStack(alignment: .topTrailing) {
                 Image(systemName: systemName)
-                    .font(.system(size: PreviewRibbonPalette.iconSize, weight: active ? .semibold : .medium))
+                    .font(.system(size: PreviewRibbonPalette.iconSize, weight: iconWeight))
                     .frame(width: PreviewRibbonPalette.iconButtonWidth, height: PreviewRibbonPalette.controlHeight)
 
                 if let badgeDot {
@@ -1152,8 +1958,9 @@ public struct PreviewRibbonIconButton: View {
         .buttonStyle(
             PreviewRibbonButtonStyle(
                 variant: active ? .active : .standard,
-                accentColor: PreviewRibbonPalette.unifiedEditAccent,
-                isHovered: isHovered && !disabled
+                accentColor: PreviewRibbonPalette.primaryAccent(for: style),
+                isHovered: isHovered && !disabled,
+                style: style
             )
         )
         .disabled(disabled)
@@ -1239,13 +2046,16 @@ public struct PreviewRibbonToggleButton: View {
     }
 
     public var body: some View {
+        let style = OfficePreferences.shared.ribbonVisualStyle
+        let iconWeight: Font.Weight = isOn ? .semibold : (style == .googleDrive ? .regular : .medium)
+
         Button(action: action) {
             switch content {
             case let .symbol(name, title):
                 if let title, !title.isEmpty {
                     HStack(spacing: 5) {
                         Image(systemName: name)
-                            .font(.system(size: PreviewRibbonPalette.iconSize - 0.5, weight: isOn ? .semibold : .medium))
+                            .font(.system(size: PreviewRibbonPalette.iconSize - 0.5, weight: iconWeight))
                         Text(title)
                             .font(.system(size: PreviewRibbonPalette.labelFontSize, weight: isOn ? .semibold : .medium))
                             .lineLimit(1)
@@ -1253,14 +2063,14 @@ public struct PreviewRibbonToggleButton: View {
                     .padding(.horizontal, 8)
                 } else {
                     Image(systemName: name)
-                        .font(.system(size: PreviewRibbonPalette.iconSize, weight: isOn ? .semibold : .medium))
+                        .font(.system(size: PreviewRibbonPalette.iconSize, weight: iconWeight))
                         .frame(width: PreviewRibbonPalette.iconButtonWidth, height: PreviewRibbonPalette.controlHeight)
                 }
             case let .character(text, bold, italic, underline, strikethrough):
                 Text(text)
                     .font(
                         .system(
-                            size: PreviewRibbonPalette.iconSize,
+                            size: PreviewRibbonPalette.iconSize + 0.5,
                             weight: bold ? .bold : .semibold,
                             design: italic ? .serif : .default
                         )
@@ -1274,8 +2084,9 @@ public struct PreviewRibbonToggleButton: View {
         .buttonStyle(
             PreviewRibbonButtonStyle(
                 variant: isOn ? .active : .standard,
-                accentColor: PreviewRibbonPalette.unifiedEditAccent,
-                isHovered: isHovered && !disabled
+                accentColor: PreviewRibbonPalette.primaryAccent(for: style),
+                isHovered: isHovered && !disabled,
+                style: style
             )
         )
         .disabled(disabled)
@@ -1319,11 +2130,16 @@ public struct PreviewRibbonPillButton: View {
     }
 
     public var body: some View {
+        let style = OfficePreferences.shared.ribbonVisualStyle
+        let iconWeight: Font.Weight = (variant == .prominent || variant == .active)
+            ? .semibold
+            : (style == .googleDrive ? .regular : .medium)
+
         Button(action: action) {
             HStack(spacing: 5) {
                 if let systemName, !systemName.isEmpty {
                     Image(systemName: systemName)
-                        .font(.system(size: PreviewRibbonPalette.iconSize - 0.5, weight: variant == .prominent ? .semibold : .medium))
+                        .font(.system(size: PreviewRibbonPalette.iconSize - 0.5, weight: iconWeight))
                 }
                 Text(title)
                     .font(.system(size: PreviewRibbonPalette.labelFontSize, weight: variant == .prominent || variant == .active ? .semibold : .medium))
@@ -1339,8 +2155,9 @@ public struct PreviewRibbonPillButton: View {
         .buttonStyle(
             PreviewRibbonButtonStyle(
                 variant: variant,
-                accentColor: PreviewRibbonPalette.unifiedEditAccent,
-                isHovered: isHovered && !disabled
+                accentColor: PreviewRibbonPalette.primaryAccent(for: style),
+                isHovered: isHovered && !disabled,
+                style: style
             )
         )
         .disabled(disabled)
@@ -1363,10 +2180,14 @@ public struct PreviewRibbonDefaultMenuLabel: View {
     }
 
     public var body: some View {
+        let style = OfficePreferences.shared.ribbonVisualStyle
+        let iconWeight: Font.Weight = active ? .semibold : (style == .googleDrive ? .regular : .medium)
+        let secondaryInk = PreviewRibbonPalette.secondaryInkColor(for: style)
+
         HStack(spacing: 4) {
             if let systemName, !systemName.isEmpty {
                 Image(systemName: systemName)
-                    .font(.system(size: PreviewRibbonPalette.iconSize - 0.5, weight: active ? .semibold : .medium))
+                    .font(.system(size: PreviewRibbonPalette.iconSize - 0.5, weight: iconWeight))
             }
             if let title, !title.isEmpty {
                 Text(title)
@@ -1374,8 +2195,8 @@ public struct PreviewRibbonDefaultMenuLabel: View {
                     .lineLimit(1)
             }
             Image(systemName: "chevron.down")
-                .font(.system(size: 8.5, weight: .semibold))
-                .foregroundStyle(active ? .primary : .secondary)
+                .font(.system(size: 8, weight: .semibold))
+                .foregroundStyle(active ? PreviewRibbonPalette.primaryAccent(for: style) : secondaryInk)
         }
         .padding(.horizontal, title == nil ? 7 : 9)
     }
@@ -1409,24 +2230,31 @@ public struct PreviewRibbonMenu<LabelContent: View, MenuContent: View>: View {
     }
 
     public var body: some View {
+        let style = OfficePreferences.shared.ribbonVisualStyle
+        let primaryBlue = PreviewRibbonPalette.primaryAccent(for: style)
+        let ink = PreviewRibbonPalette.inkColor(for: style)
+        let corner = PreviewRibbonPalette.controlCornerRadius(for: style)
+
         Menu {
             menuContent
         } label: {
             labelContent
-                .foregroundStyle(active ? PreviewRibbonPalette.unifiedEditAccent : .primary)
+                .foregroundStyle(active ? primaryBlue : ink)
                 .frame(height: PreviewRibbonPalette.controlHeight)
                 .background(
-                    RoundedRectangle(cornerRadius: PreviewRibbonPalette.cornerRadius, style: .continuous)
+                    RoundedRectangle(cornerRadius: corner, style: .continuous)
                         .fill(
                             active
-                                ? PreviewRibbonPalette.activeFill(accent: PreviewRibbonPalette.unifiedEditAccent, hovered: isHovered && !disabled)
-                                : (isHovered && !disabled ? PreviewRibbonPalette.controlHoverFill : PreviewRibbonPalette.controlFill)
+                                ? PreviewRibbonPalette.activeFill(for: style, hovered: isHovered && !disabled)
+                                : PreviewRibbonPalette.controlFill(for: style, hovered: isHovered && !disabled, pressed: false)
                         )
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: PreviewRibbonPalette.cornerRadius, style: .continuous)
+                    RoundedRectangle(cornerRadius: corner, style: .continuous)
                         .strokeBorder(
-                            active ? PreviewRibbonPalette.activeStroke(accent: PreviewRibbonPalette.unifiedEditAccent) : PreviewRibbonPalette.controlStroke,
+                            active
+                                ? PreviewRibbonPalette.activeStroke(for: style)
+                                : PreviewRibbonPalette.controlStroke(for: style, hovered: isHovered && !disabled),
                             lineWidth: 0.75
                         )
                 )
@@ -1550,7 +2378,7 @@ public struct PreviewColorSwatch: Identifiable, Sendable, Equatable {
     ]
 }
 
-/// Selector compacto estilo Office con icono + barra indicadora de color + popover de muestras y selector personalizado.
+/// Selector compacto estilo Office / Google Docs con icono + barra indicadora de color + popover claro de muestras y selector personalizado.
 public struct PreviewRibbonColorPicker: View {
     public let systemName: String
     public let selectedHex: String?
@@ -1612,10 +2440,13 @@ public struct PreviewRibbonColorPicker: View {
         if let hex = normalizedSelectedHex, let c = OfficeColorCodec.swiftUIColor(fromHex: hex) {
             return c
         }
-        return Color.primary.opacity(0.65)
+        return PreviewRibbonPalette.officeInk
     }
 
     public var body: some View {
+        let style = OfficePreferences.shared.ribbonVisualStyle
+        let secondaryInk = PreviewRibbonPalette.secondaryInkColor(for: style)
+
         Button {
             if let hex = normalizedSelectedHex, let c = OfficeColorCodec.swiftUIColor(fromHex: hex) {
                 customSwiftUIColor = c
@@ -1624,27 +2455,34 @@ public struct PreviewRibbonColorPicker: View {
         } label: {
             HStack(spacing: 3) {
                 VStack(spacing: 1.5) {
-                    Image(systemName: systemName)
-                        .font(.system(size: PreviewRibbonPalette.iconSize - 1, weight: .semibold))
+                    if systemName == "textformat" {
+                        Text("A")
+                            .font(.system(size: 12.5, weight: .bold))
+                            .frame(height: 12)
+                    } else {
+                        Image(systemName: systemName)
+                            .font(.system(size: PreviewRibbonPalette.iconSize - 1, weight: style == .googleDrive ? .regular : .semibold))
+                    }
                     RoundedRectangle(cornerRadius: 1, style: .continuous)
                         .fill(resolvedIndicatorColor)
-                        .frame(width: 14, height: 2.5)
+                        .frame(width: 14, height: 2.8)
                         .overlay(
                             RoundedRectangle(cornerRadius: 1, style: .continuous)
-                                .stroke(Color.primary.opacity(0.18), lineWidth: 0.4)
+                                .stroke(Color.black.opacity(0.16), lineWidth: 0.4)
                         )
                 }
                 Image(systemName: "chevron.down")
-                    .font(.system(size: 8, weight: .semibold))
-                    .foregroundStyle(.secondary)
+                    .font(.system(size: 7.5, weight: .semibold))
+                    .foregroundStyle(secondaryInk)
             }
             .padding(.horizontal, 6)
         }
         .buttonStyle(
             PreviewRibbonButtonStyle(
                 variant: isPresented ? .active : .standard,
-                accentColor: PreviewRibbonPalette.unifiedEditAccent,
-                isHovered: isHovered && !disabled
+                accentColor: PreviewRibbonPalette.primaryAccent(for: style),
+                isHovered: isHovered && !disabled,
+                style: style
             )
         )
         .disabled(disabled)
@@ -1653,15 +2491,18 @@ public struct PreviewRibbonColorPicker: View {
         .help(help)
         .popover(isPresented: $isPresented, arrowEdge: .bottom) {
             colorPopoverContent
+                .environment(\.colorScheme, .light)
         }
     }
 
     private var colorPopoverContent: some View {
+        let style = OfficePreferences.shared.ribbonVisualStyle
+        let primaryBlue = PreviewRibbonPalette.primaryAccent(for: style)
         let columns = Array(repeating: GridItem(.fixed(22), spacing: 6), count: 4)
         return VStack(alignment: .leading, spacing: 10) {
             Text(help)
                 .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(PreviewRibbonPalette.secondaryInkColor(for: style))
 
             if allowNone, let onClear {
                 Button {
@@ -1671,16 +2512,17 @@ public struct PreviewRibbonColorPicker: View {
                     HStack(spacing: 6) {
                         Image(systemName: "nosign")
                             .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(PreviewRibbonPalette.secondaryInkColor(for: style))
                         Text(noneTitle ?? loc.text(es: "Sin color / Automático", en: "No Color / Automatic"))
                             .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(PreviewRibbonPalette.inkColor(for: style))
                         Spacer()
                     }
                     .padding(.horizontal, 8)
                     .padding(.vertical, 5)
                     .background(
                         RoundedRectangle(cornerRadius: 5, style: .continuous)
-                            .fill(PreviewRibbonPalette.controlFill)
+                            .fill(PreviewRibbonPalette.officePearlSurface)
                     )
                 }
                 .buttonStyle(.plain)
@@ -1700,7 +2542,7 @@ public struct PreviewRibbonColorPicker: View {
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 5, style: .continuous)
                                         .strokeBorder(
-                                            isSelected ? PreviewRibbonPalette.unifiedEditAccent : Color.primary.opacity(0.22),
+                                            isSelected ? primaryBlue : Color.black.opacity(0.20),
                                             lineWidth: isSelected ? 2 : 0.75
                                         )
                                 )
@@ -1734,12 +2576,14 @@ public struct PreviewRibbonColorPicker: View {
                         isPresented = false
                     }
                     .buttonStyle(.borderedProminent)
+                    .tint(primaryBlue)
                     .controlSize(.mini)
                 }
             }
         }
         .padding(12)
         .frame(width: 196)
+        .background(Color.white)
     }
 }
 
@@ -1821,10 +2665,15 @@ public struct PreviewRibbonSearchField: View {
     }
 
     public var body: some View {
+        let style = OfficePreferences.shared.ribbonVisualStyle
+        let ink = PreviewRibbonPalette.inkColor(for: style)
+        let secondaryInk = PreviewRibbonPalette.secondaryInkColor(for: style)
+        let corner = style == .googleDrive ? 13.0 : PreviewRibbonPalette.inputCornerRadius(for: style)
+
         HStack(spacing: 5) {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: PreviewRibbonPalette.iconSize - 1, weight: .medium))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(secondaryInk)
 
             TextField(
                 placeholder ?? loc.text(es: "Buscar (⌘F)…", en: "Find (⌘F)…"),
@@ -1832,6 +2681,7 @@ public struct PreviewRibbonSearchField: View {
             )
             .textFieldStyle(.plain)
             .font(.system(size: PreviewRibbonPalette.labelFontSize))
+            .foregroundStyle(ink)
             .frame(width: width)
             .onSubmit {
                 onSubmit?()
@@ -1840,7 +2690,7 @@ public struct PreviewRibbonSearchField: View {
             if let matchStatus, !matchStatus.isEmpty, !text.isEmpty {
                 Text(matchStatus)
                     .font(.system(size: 10.5, weight: .medium).monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(secondaryInk)
                     .lineLimit(1)
             }
 
@@ -1849,7 +2699,7 @@ public struct PreviewRibbonSearchField: View {
                     Button(action: onPrevious) {
                         Image(systemName: "chevron.up")
                             .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(secondaryInk)
                     }
                     .buttonStyle(.plain)
                     .help(loc.text(es: "Coincidencia anterior", en: "Previous match"))
@@ -1859,7 +2709,7 @@ public struct PreviewRibbonSearchField: View {
                     Button(action: onNext) {
                         Image(systemName: "chevron.down")
                             .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(secondaryInk)
                     }
                     .buttonStyle(.plain)
                     .help(loc.text(es: "Siguiente coincidencia", en: "Next match"))
@@ -1871,7 +2721,7 @@ public struct PreviewRibbonSearchField: View {
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .font(.system(size: 11.5))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(secondaryInk)
                 }
                 .buttonStyle(.plain)
                 .help(loc.text(es: "Limpiar búsqueda", en: "Clear search"))
@@ -1880,12 +2730,12 @@ public struct PreviewRibbonSearchField: View {
         .padding(.horizontal, 8)
         .frame(height: PreviewRibbonPalette.controlHeight)
         .background(
-            RoundedRectangle(cornerRadius: PreviewRibbonPalette.cornerRadius, style: .continuous)
-                .fill(PreviewRibbonPalette.controlFill)
+            RoundedRectangle(cornerRadius: corner, style: .continuous)
+                .fill(PreviewRibbonPalette.inputBackground(for: style, hovered: false))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: PreviewRibbonPalette.cornerRadius, style: .continuous)
-                .strokeBorder(PreviewRibbonPalette.controlStroke, lineWidth: 0.75)
+            RoundedRectangle(cornerRadius: corner, style: .continuous)
+                .strokeBorder(PreviewRibbonPalette.inputBorder(for: style, hovered: false), lineWidth: 0.75)
         )
     }
 }

@@ -974,13 +974,21 @@ public final class ExplorerViewModel {
 
     // MARK: - Apertura de Elementos y Vista Rápida (Quick Look / Preview.app)
 
-    /// Abre un elemento: si es carpeta navegable, entra en ella; si es archivo o aplicación, lo abre con `NSWorkspace`.
+    /// Abre un elemento: si es carpeta navegable, entra en ella; si es un documento Office/PDF
+    /// con «Abrir en Google Drive al hacer doble clic» activado, lo copia a la carpeta configurada
+    /// de Drive y lo abre allí; en caso contrario, lo abre con la aplicación local predeterminada vía `NSWorkspace`.
     public func openItem(_ item: FileItem) {
         if item.isNavigableFolder {
             navigate(to: item.url, recordHistory: true)
-        } else {
-            NSWorkspace.shared.open(item.url)
+            return
         }
+
+        if OfficePreferences.shared.shouldOpenInGoogleDriveOnDoubleClick(url: item.url) {
+            GoogleDriveUploadService.shared.sendFileToDriveAndOpen(item.url)
+            return
+        }
+
+        NSWorkspace.shared.open(item.url)
     }
 
     /// Elemento activo para previsualizar en Quick Look (Barra espaciadora).

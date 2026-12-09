@@ -95,6 +95,56 @@ public enum ReleaseNotesCatalog {
 
     public static let sections: [ReleaseNoteSection] = [
         ReleaseNoteSection(
+            id: "v3.0.3-office-google-drive-white-ribbon-and-pro-tools",
+            semanticVersion: "3.0.3",
+            versionLabelES: "Versión 3.0.3 — Barra blanca Office / Google Drive, regla de Word, abrir con doble clic en Drive y 80 herramientas nuevas",
+            versionLabelEN: "Version 3.0.3 — Always-White Office / Google Drive Ribbon, Word Ruler, Double-Click to Drive & 80 New Tools",
+            dateLabelES: "8 de diciembre de 2026",
+            dateLabelEN: "December 8, 2026",
+            items: [
+                ReleaseNoteItem(
+                    id: "quicklook-white-office-or-google-drive-ribbon",
+                    icon: "paintbrush.pointed",
+                    titleES: "Barra siempre blanca estilo Microsoft Office o Google Drive / Docs",
+                    titleEN: "Always-White Microsoft Office or Google Drive / Docs Ribbon",
+                    summaryES: "Todas las vistas previas de documentos ahora muestran una barra superior clara y limpia, incluso en Modo Oscuro. Podés cambiar al instante entre el estilo visual de Microsoft Office y el de Google Drive / Docs desde el botón directo en la barra o desde Ajustes de Office.",
+                    summaryEN: "All document previews now feature a crisp, always-light ribbon even in Dark Mode. Switch instantly between Microsoft Office and Google Drive / Docs visual styles right from the ribbon switcher or Office Settings."
+                ),
+                ReleaseNoteItem(
+                    id: "quicklook-expanded-office-google-mac-fonts",
+                    icon: "textformat.alt",
+                    titleES: "Más de 42 fuentes de Office y Google más todas las fuentes de tu Mac",
+                    titleEN: "42+ Office & Google Fonts Plus Every Font Installed on Your Mac",
+                    summaryES: "El selector de tipografías ahora muestra cada letra con su propio diseño e incluye fuentes clásicas de Microsoft Office (Aptos, Calibri, Cambria, Segoe UI, Consolas, Garamond), fuentes modernas de Google (Roboto, Inter, Lato, Open Sans) y un submenú con todas las fuentes instaladas en tu Mac.",
+                    summaryEN: "The font picker now previews every typeface in its own style and includes classic Microsoft Office fonts (Aptos, Calibri, Cambria, Segoe UI, Consolas, Garamond), modern Google fonts (Roboto, Inter, Lato, Open Sans), plus a submenu with all fonts installed on your Mac."
+                ),
+                ReleaseNoteItem(
+                    id: "word-interactive-margin-indent-tab-ruler",
+                    icon: "ruler",
+                    titleES: "Reglas horizontal y vertical interactivas en Word",
+                    titleEN: "Interactive Horizontal & Vertical Rulers in Word Documents",
+                    summaryES: "Ajustá márgenes izquierdo, derecho, superior e inferior, sangría de primera línea, sangría francesa y tabulaciones arrastrando directamente en las reglas horizontal y vertical de tus documentos de Word, con unidades configurables en centímetros o pulgadas y guardado fiel de márgenes, encabezados, pies y columnas.",
+                    summaryEN: "Adjust left, right, top, and bottom page margins, first-line and hanging indents, and tab stops by dragging directly on the horizontal and vertical rulers of Word documents, with switchable centimeters or inches and faithful saving of margins, headers, footers, and columns."
+                ),
+                ReleaseNoteItem(
+                    id: "double-click-copy-and-open-in-google-drive",
+                    icon: "arrow.up.forward.app",
+                    titleES: "Doble clic para copiar y abrir archivos Office y PDF directo en Google Drive",
+                    titleEN: "Configurable Double-Click to Copy & Open Office and PDF Files in Google Drive",
+                    summaryES: "Desde Ajustes de Office podés activar que al hacer doble clic en archivos de Word, Excel, PowerPoint o PDF se copien automáticamente a tu carpeta de Google Drive y se abran directo en Docs, Sheets, Slides o Drive, mostrando automáticamente el ícono de Google Docs, Sheets, Slides o PDF de Drive en tus listas y eligiendo exactamente qué formatos querés incluir.",
+                    summaryEN: "In Office Settings, you can opt in to have double-clicking Word, Excel, PowerPoint, or PDF files automatically copy them to your Google Drive folder and open them right in Docs, Sheets, Slides, or Drive—with automatic Google Docs, Sheets, Slides, and Drive PDF file icons and individual checkboxes per file type."
+                ),
+                ReleaseNoteItem(
+                    id: "quicklook-80-new-tools-word-excel-ppt-pdf",
+                    icon: "sparkles.rectangle.stack",
+                    titleES: "80 herramientas nuevas repartidas entre Word, Excel, PowerPoint y PDF",
+                    titleEN: "80 New Practical Tools Across Word, Excel, PowerPoint, and PDF",
+                    summaryES: "Sumamos 20 funciones reales en cada visor: en Word, copiar formato, encabezados y pies, marca de agua, columnas, esquema y modo foco; en Excel y CSV, inmovilizar paneles, combinar celdas, bordes, formato condicional, autofiltro, pestañas de hojas, gráficos rápidos, dividir texto, rellenar series, notas y enlaces; en PowerPoint, diseños de diapositiva, formas, degradados, transiciones, puntero láser y cronómetro de presentador, tablas, folletos PDF y mayor fidelidad visual con temas de color, diseños maestros y grupos de Google Slides; en PDF, reordenar/recortar/unir/dividir/comprimir/cifrar páginas, marcas de agua, numeración Bates, firma manuscrita, reconocimiento de texto (OCR), formas, panel de anotaciones, desplazamiento automático, escala de grises y exportación de páginas como imágenes; y en XML y JSON, edición completa con árbol interactivo, validación de sintaxis con línea/columna exacta, validación de indentado y formateo automático antes de guardar.",
+                    summaryEN: "We added 20 real tools to each preview: in Word—Format Painter, headers/footers, watermarks, columns, document outline, and focus mode; in Excel & CSV—Freeze Panes, merged cells, borders, conditional formatting, column auto-filter, sheet tab management, quick charts, split text to columns, series fill down, notes, and hyperlinks; in PowerPoint—slide layouts, shapes, gradient backgrounds, transitions, presenter laser pointer & timer, mini tables, handout PDF/PNG export, and higher visual fidelity with theme colors, master/layout inheritance, and grouped shapes from Google Slides; in PDF—reorder/crop/merge/split/compress/password-protect pages, watermarks, Bates numbering, handwritten signature pad, text recognition (OCR), shapes, annotations sidebar, auto-scroll, grayscale mode, and PNG folder export; and in XML & JSON—full editing with interactive tree, exact line/column syntax validation, indentation checks, and auto-formatting before saving."
+                )
+            ]
+        ),
+        ReleaseNoteSection(
             id: "v3.0.2-calendar-day-to-day-auto-sync",
             semanticVersion: "3.0.2",
             versionLabelES: "Versión 3.0.2 — Nueva barra unificada en Vista Rápida y mejoras de calendario",

@@ -763,13 +763,17 @@ private final class BIFFWorkbookParser {
     private struct FontInfo {
         let isBold: Bool
         let isItalic: Bool
+        let isStrikethrough: Bool
         let colorIndex: Int
+        let fontFamily: String?
+        let fontSizePt: Double?
     }
 
     private struct XFInfo {
         let fontIndex: Int
         let formatIndex: Int
         let alignment: SpreadsheetCellAlignment
+        let verticalAlignment: SpreadsheetVerticalAlignment
         let fillColorIndex: Int?
     }
 
@@ -874,17 +878,60 @@ private final class BIFFWorkbookParser {
 
             case 0x0031: // FONT (recordar que Excel salta el índice 4)
                 if fonts.count == 4 {
-                    fonts.append(FontInfo(isBold: false, isItalic: false, colorIndex: 0x7FFF))
+                    fonts.append(FontInfo(isBold: false, isItalic: false, isStrikethrough: false, colorIndex: 0x7FFF, fontFamily: nil, fontSizePt: nil))
                 }
                 if recLen >= 10 {
+                    let dyHeight = XLSDocumentEngine.readUInt16LE(bytes, at: dataStart)
+                    let fontSizePt: Double? = dyHeight > 0 ? Double(dyHeight) / 20.0 : nil
                     let flags = XLSDocumentEngine.readUInt16LE(bytes, at: dataStart + 2)
                     let colorIdx = Int(XLSDocumentEngine.readUInt16LE(bytes, at: dataStart + 4))
                     let weight = XLSDocumentEngine.readUInt16LE(bytes, at: dataStart + 6)
                     let isBold = (weight >= 600) || ((flags & 0x0001) != 0)
                     let isItalic = (flags & 0x0002) != 0
-                    fonts.append(FontInfo(isBold: isBold, isItalic: isItalic, colorIndex: colorIdx))
+                    let isStrikethrough = (flags & 0x0008) != 0
+                    var fontName: String? = nil
+                    if recLen >= 16 {
+                        let nameLen = Int(bytes[dataStart + 14])
+                        if nameLen > 0 {
+                            if isBIFF8 && dataStart + 16 <= dataEnd {
+                                let isUTF16 = (bytes[dataStart + 15] & 0x01) != 0
+                                let strStart = dataStart + 16
+                                if isUTF16 {
+                                    let avail = min(nameLen, (dataEnd - strStart) / 2)
+                                    var units: [UInt16] = []
+                                    units.reserveCapacity(avail)
+                                    for i in 0..<avail {
+                                        units.append(XLSDocumentEngine.readUInt16LE(bytes, at: strStart + i * 2))
+                                    }
+                                    let decoded = String(decoding: units, as: UTF16.self).trimmingCharacters(in: .whitespacesAndNewlines)
+                                    if !decoded.isEmpty { fontName = decoded }
+                                } else {
+                                    let avail = min(nameLen, dataEnd - strStart)
+                                    if avail > 0 {
+                                        let decoded = decode8BitBytes(bytes[strStart..<(strStart + avail)]).trimmingCharacters(in: .whitespacesAndNewlines)
+                                        if !decoded.isEmpty { fontName = decoded }
+                                    }
+                                }
+                            } else if dataStart + 15 <= dataEnd {
+                                let strStart = dataStart + 15
+                                let avail = min(nameLen, dataEnd - strStart)
+                                if avail > 0 {
+                                    let decoded = decode8BitBytes(bytes[strStart..<(strStart + avail)]).trimmingCharacters(in: .whitespacesAndNewlines)
+                                    if !decoded.isEmpty { fontName = decoded }
+                                }
+                            }
+                        }
+                    }
+                    fonts.append(FontInfo(
+                        isBold: isBold,
+                        isItalic: isItalic,
+                        isStrikethrough: isStrikethrough,
+                        colorIndex: colorIdx,
+                        fontFamily: fontName,
+                        fontSizePt: fontSizePt
+                    ))
                 } else {
-                    fonts.append(FontInfo(isBold: false, isItalic: false, colorIndex: 0x7FFF))
+                    fonts.append(FontInfo(isBold: false, isItalic: false, isStrikethrough: false, colorIndex: 0x7FFF, fontFamily: nil, fontSizePt: nil))
                 }
 
             case 0x0092: // PALETTE
@@ -909,6 +956,14 @@ private final class BIFFWorkbookParser {
                         default: return .leading
                         }
                     }()
+                    let vAlignByte = (bytes[dataStart + 6] >> 4) & 0x07
+                    let verticalAlignment: SpreadsheetVerticalAlignment = {
+                        switch vAlignByte {
+                        case 0: return .top
+                        case 1: return .middle
+                        default: return .bottom
+                        }
+                    }()
                     var fillColorIdx: Int? = nil
                     if isBIFF8 && recLen >= 20 {
                         let fillPattern = (XLSDocumentEngine.readUInt32LE(bytes, at: dataStart + 14) >> 26) & 0x3F
@@ -919,7 +974,13 @@ private final class BIFFWorkbookParser {
                             }
                         }
                     }
-                    xfs.append(XFInfo(fontIndex: fontIdx, formatIndex: fmtIdx, alignment: alignment, fillColorIndex: fillColorIdx))
+                    xfs.append(XFInfo(
+                        fontIndex: fontIdx,
+                        formatIndex: fmtIdx,
+                        alignment: alignment,
+                        verticalAlignment: verticalAlignment,
+                        fillColorIndex: fillColorIdx
+                    ))
                 }
 
             case 0x0085: // BOUNDSHEET
@@ -961,6 +1022,12 @@ private final class BIFFWorkbookParser {
 
         var cellValues: [SpreadsheetCellCoord: String] = [:]
         var cellStyles: [SpreadsheetCellCoord: SpreadsheetCellStyle] = [:]
+        var mergedRanges: [SpreadsheetCellRange] = []
+        var frozenRows = 0
+        var frozenColumns = 0
+        var pendingPaneX = 0
+        var pendingPaneY = 0
+        var hasFrozenPaneFlag = false
         var maxRow = 0
         var maxCol = 0
 
@@ -998,10 +1065,17 @@ private final class BIFFWorkbookParser {
             case 0x000A: // EOF
                 depth -= 1
                 if depth <= 0 {
+                    if hasFrozenPaneFlag {
+                        frozenColumns = pendingPaneX
+                        frozenRows = pendingPaneY
+                    }
                     return buildTableData(
                         sheetName: sheetName,
                         cellValues: cellValues,
                         cellStyles: cellStyles,
+                        mergedRanges: mergedRanges,
+                        frozenRows: frozenRows,
+                        frozenColumns: frozenColumns,
                         maxRow: maxRow,
                         maxCol: maxCol
                     )
@@ -1110,9 +1184,60 @@ private final class BIFFWorkbookParser {
                     let row = Int(XLSDocumentEngine.readUInt16LE(bytes, at: dataStart))
                     let col = Int(XLSDocumentEngine.readUInt16LE(bytes, at: dataStart + 2))
                     let xf = Int(XLSDocumentEngine.readUInt16LE(bytes, at: dataStart + 4))
-                    if let style = resolveStyle(forXF: xf), !style.isDefault {
+                    if row >= 0, col >= 0, row < 100_000, col < 256,
+                       let style = resolveStyle(forXF: xf), !style.isDefault {
                         cellStyles[SpreadsheetCellCoord(row: row, col: col)] = style
+                        if row > maxRow { maxRow = row }
+                        if col > maxCol { maxCol = col }
                     }
+                }
+
+            case 0x00BE where depth <= 1: // MULBLANK
+                if recLen >= 8 {
+                    let row = Int(XLSDocumentEngine.readUInt16LE(bytes, at: dataStart))
+                    let firstCol = Int(XLSDocumentEngine.readUInt16LE(bytes, at: dataStart + 2))
+                    let lastCol = Int(XLSDocumentEngine.readUInt16LE(bytes, at: dataEnd - 2))
+                    let count = min(lastCol - firstCol + 1, (recLen - 6) / 2)
+                    for i in 0..<max(0, count) {
+                        let xf = Int(XLSDocumentEngine.readUInt16LE(bytes, at: dataStart + 4 + i * 2))
+                        let col = firstCol + i
+                        if row >= 0, col >= 0, row < 100_000, col < 256,
+                           let style = resolveStyle(forXF: xf), !style.isDefault {
+                            cellStyles[SpreadsheetCellCoord(row: row, col: col)] = style
+                            if row > maxRow { maxRow = row }
+                            if col > maxCol { maxCol = col }
+                        }
+                    }
+                }
+
+            case 0x00E5 where depth <= 1: // MERGECELLS
+                if recLen >= 2 {
+                    let count = Int(XLSDocumentEngine.readUInt16LE(bytes, at: dataStart))
+                    for i in 0..<count {
+                        let base = dataStart + 2 + i * 8
+                        guard base + 8 <= dataEnd else { break }
+                        let r1 = Int(XLSDocumentEngine.readUInt16LE(bytes, at: base))
+                        let r2 = Int(XLSDocumentEngine.readUInt16LE(bytes, at: base + 2))
+                        let c1 = Int(XLSDocumentEngine.readUInt16LE(bytes, at: base + 4))
+                        let c2 = Int(XLSDocumentEngine.readUInt16LE(bytes, at: base + 6))
+                        if r1 <= r2 && c1 <= c2 {
+                            mergedRanges.append(SpreadsheetCellRange(startRow: r1, startCol: c1, endRow: r2, endCol: c2))
+                            if r2 > maxRow { maxRow = r2 }
+                            if c2 > maxCol { maxCol = c2 }
+                        }
+                    }
+                }
+
+            case 0x0041 where depth <= 1: // PANE
+                if recLen >= 4 {
+                    pendingPaneX = Int(XLSDocumentEngine.readUInt16LE(bytes, at: dataStart))
+                    pendingPaneY = Int(XLSDocumentEngine.readUInt16LE(bytes, at: dataStart + 2))
+                }
+
+            case 0x023E where depth <= 1: // WINDOW2
+                if recLen >= 2 {
+                    let grbit = XLSDocumentEngine.readUInt16LE(bytes, at: dataStart)
+                    hasFrozenPaneFlag = (grbit & 0x0008) != 0
                 }
 
             default:
@@ -1120,10 +1245,17 @@ private final class BIFFWorkbookParser {
             }
         }
 
+        if hasFrozenPaneFlag {
+            frozenColumns = pendingPaneX
+            frozenRows = pendingPaneY
+        }
         return buildTableData(
             sheetName: sheetName,
             cellValues: cellValues,
             cellStyles: cellStyles,
+            mergedRanges: mergedRanges,
+            frozenRows: frozenRows,
+            frozenColumns: frozenColumns,
             maxRow: maxRow,
             maxCol: maxCol
         )
@@ -1133,10 +1265,13 @@ private final class BIFFWorkbookParser {
         sheetName: String,
         cellValues: [SpreadsheetCellCoord: String],
         cellStyles: [SpreadsheetCellCoord: SpreadsheetCellStyle],
+        mergedRanges: [SpreadsheetCellRange],
+        frozenRows: Int,
+        frozenColumns: Int,
         maxRow: Int,
         maxCol: Int
     ) -> SpreadsheetTableData {
-        if cellValues.isEmpty {
+        if cellValues.isEmpty && cellStyles.isEmpty && mergedRanges.isEmpty {
             return SpreadsheetTableData(sheetName: sheetName, rows: [[""]])
         }
         let rowCount = min(maxRow + 1, 100_000)
@@ -1148,7 +1283,10 @@ private final class BIFFWorkbookParser {
         return SpreadsheetTableData(
             sheetName: sheetName,
             rows: grid,
-            styles: cellStyles
+            styles: cellStyles,
+            mergedRanges: mergedRanges,
+            frozenRows: frozenRows,
+            frozenColumns: frozenColumns
         )
     }
 
@@ -1474,7 +1612,11 @@ private final class BIFFWorkbookParser {
             isItalic: font?.isItalic ?? false,
             alignment: xf.alignment,
             textColorHex: textHex,
-            fillColorHex: fillHex
+            fillColorHex: fillHex,
+            fontFamily: font?.fontFamily,
+            fontSize: font?.fontSizePt,
+            isStrikethrough: font?.isStrikethrough ?? false,
+            verticalAlignment: xf.verticalAlignment
         )
     }
 
@@ -1514,10 +1656,62 @@ private final class BIFFWorkbookParser {
 
 private enum BIFF8WorkbookWriter {
 
+    private struct FontKey: Hashable {
+        let isBold: Bool
+        let isItalic: Bool
+        let isStrikethrough: Bool
+        let fontFamily: String
+        let fontSizeTwips: UInt16
+        let colorIndex: UInt16
+    }
+
     private struct StyleKey: Hashable {
         let isBold: Bool
         let isItalic: Bool
+        let isStrikethrough: Bool
+        let fontFamily: String?
+        let fontSizePt: Double?
         let alignment: SpreadsheetCellAlignment
+        let verticalAlignment: SpreadsheetVerticalAlignment
+        let textColorHex: String?
+        let fillColorHex: String?
+    }
+
+    private static let defaultBIFF8PaletteRGB: [(index: UInt16, r: Int, g: Int, b: Int)] = [
+        (8, 0x00, 0x00, 0x00), (9, 0xFF, 0xFF, 0xFF), (10, 0xFF, 0x00, 0x00), (11, 0x00, 0xFF, 0x00),
+        (12, 0x00, 0x00, 0xFF), (13, 0xFF, 0xFF, 0x00), (14, 0xFF, 0x00, 0xFF), (15, 0x00, 0xFF, 0xFF),
+        (16, 0x80, 0x00, 0x00), (17, 0x00, 0x80, 0x00), (18, 0x00, 0x00, 0x80), (19, 0x80, 0x80, 0x00),
+        (20, 0x80, 0x00, 0x80), (21, 0x00, 0x80, 0x80), (22, 0xC0, 0xC0, 0xC0), (23, 0x80, 0x80, 0x80),
+        (24, 0x99, 0x99, 0xFF), (25, 0x99, 0x33, 0x66), (26, 0xFF, 0xFF, 0xCC), (27, 0xCC, 0xFF, 0xFF),
+        (28, 0x66, 0x00, 0x66), (29, 0xFF, 0x80, 0x80), (30, 0x00, 0x66, 0xCC), (31, 0xCC, 0xCC, 0xFF),
+        (40, 0x00, 0xCC, 0xFF), (41, 0xCC, 0xFF, 0xFF), (42, 0xCC, 0xFF, 0xCC), (43, 0xFF, 0xFF, 0x99),
+        (44, 0x99, 0xCC, 0xFF), (45, 0xFF, 0x99, 0xCC), (46, 0xCC, 0x99, 0xFF), (47, 0xFF, 0xCC, 0x99),
+        (48, 0x33, 0x66, 0xFF), (49, 0x33, 0xCC, 0xCC), (50, 0x99, 0xCC, 0x00), (51, 0xFF, 0xCC, 0x00),
+        (52, 0xFF, 0x99, 0x00), (53, 0xFF, 0x66, 0x00), (54, 0x66, 0x66, 0x99), (55, 0x96, 0x96, 0x96),
+        (56, 0x00, 0x33, 0x66), (57, 0x33, 0x99, 0x66), (58, 0x00, 0x33, 0x00), (59, 0x33, 0x33, 0x00),
+        (60, 0x99, 0x33, 0x00), (61, 0x99, 0x33, 0x66), (62, 0x33, 0x33, 0x99), (63, 0x33, 0x33, 0x33)
+    ]
+
+    private static func nearestBIFF8PaletteIndex(forHex hex: String?) -> UInt16? {
+        guard let raw = hex?.trimmingCharacters(in: CharacterSet(charactersIn: "# \t\n\r")).uppercased(),
+              raw.count == 6,
+              let rgb = UInt32(raw, radix: 16) else { return nil }
+        let r = Int((rgb >> 16) & 0xFF)
+        let g = Int((rgb >> 8) & 0xFF)
+        let b = Int(rgb & 0xFF)
+        var bestIdx: UInt16 = 8
+        var bestDist = Int.max
+        for entry in defaultBIFF8PaletteRGB {
+            let dr = r - entry.r
+            let dg = g - entry.g
+            let db = b - entry.b
+            let dist = dr * dr + dg * dg + db * db
+            if dist < bestDist {
+                bestDist = dist
+                bestIdx = entry.index
+            }
+        }
+        return bestIdx
     }
 
     static func buildWorkbookStream(from workbook: XLSXWorkbookModel) -> [UInt8] {
@@ -1540,14 +1734,35 @@ private enum BIFF8WorkbookWriter {
         }
 
         // XF índices 0..14 son Style XFs; índice 15 es el Cell XF por defecto; 16+ son estilos personalizados
+        let defaultStyleKey = StyleKey(
+            isBold: false,
+            isItalic: false,
+            isStrikethrough: false,
+            fontFamily: nil,
+            fontSizePt: nil,
+            alignment: .leading,
+            verticalAlignment: .bottom,
+            textColorHex: nil,
+            fillColorHex: nil
+        )
         var xfIndexByStyle: [StyleKey: UInt16] = [
-            StyleKey(isBold: false, isItalic: false, alignment: .leading): 15
+            defaultStyleKey: 15
         ]
         var customStyleKeys: [StyleKey] = []
 
         func xfIndex(for style: SpreadsheetCellStyle?) -> UInt16 {
-            guard let style else { return 15 }
-            let key = StyleKey(isBold: style.isBold, isItalic: style.isItalic, alignment: style.alignment)
+            guard let style, !style.isDefault else { return 15 }
+            let key = StyleKey(
+                isBold: style.isBold,
+                isItalic: style.isItalic,
+                isStrikethrough: style.isStrikethrough,
+                fontFamily: style.fontFamily,
+                fontSizePt: style.fontSize,
+                alignment: style.alignment,
+                verticalAlignment: style.verticalAlignment,
+                textColorHex: style.textColorHex,
+                fillColorHex: style.fillColorHex
+            )
             if let existing = xfIndexByStyle[key] { return existing }
             let idx = UInt16(16 + customStyleKeys.count)
             xfIndexByStyle[key] = idx
@@ -1625,12 +1840,46 @@ private enum BIFF8WorkbookWriter {
                 }
             }
 
-            // WINDOW2 (0x023E): muestra grilla, encabezados y valores cero
-            appendRecord(type: 0x023E, payload: [
-                0xB6, 0x06, 0x00, 0x00, 0x00, 0x00, 0x40, 0x00,
-                0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-                0x00, 0x00
-            ], to: &ws)
+            // MERGECELLS (0x00E5) si existen rangos combinados
+            let validMerges = sheet.table.mergedRanges.filter {
+                $0.startRow <= $0.endRow && $0.startCol <= $0.endCol && $0.endRow < 65_535 && $0.endCol < 255
+            }
+            if !validMerges.isEmpty {
+                var mergePayload: [UInt8] = []
+                XLSDocumentEngine.appendUInt16LE(UInt16(validMerges.count), to: &mergePayload)
+                for m in validMerges {
+                    XLSDocumentEngine.appendUInt16LE(UInt16(m.startRow), to: &mergePayload)
+                    XLSDocumentEngine.appendUInt16LE(UInt16(m.endRow), to: &mergePayload)
+                    XLSDocumentEngine.appendUInt16LE(UInt16(m.startCol), to: &mergePayload)
+                    XLSDocumentEngine.appendUInt16LE(UInt16(m.endCol), to: &mergePayload)
+                }
+                appendRecord(type: 0x00E5, payload: mergePayload, to: &ws)
+            }
+
+            // WINDOW2 (0x023E) + PANE (0x0041) si hay filas o columnas inmovilizadas
+            let hasFrozen = sheet.table.frozenRows > 0 || sheet.table.frozenColumns > 0
+            let window2Flags: UInt16 = hasFrozen ? (0x06B6 | 0x0008) : 0x06B6
+            var w2Payload: [UInt8] = []
+            XLSDocumentEngine.appendUInt16LE(window2Flags, to: &w2Payload)
+            w2Payload.append(contentsOf: [
+                0x00, 0x00, 0x00, 0x00, 0x40, 0x00,
+                0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                0x00, 0x00, 0x00, 0x00
+            ])
+            appendRecord(type: 0x023E, payload: w2Payload, to: &ws)
+
+            if hasFrozen {
+                var panePayload: [UInt8] = []
+                let xSplit = UInt16(min(sheet.table.frozenColumns, 255))
+                let ySplit = UInt16(min(sheet.table.frozenRows, 65_535))
+                XLSDocumentEngine.appendUInt16LE(xSplit, to: &panePayload)
+                XLSDocumentEngine.appendUInt16LE(ySplit, to: &panePayload)
+                XLSDocumentEngine.appendUInt16LE(ySplit, to: &panePayload) // rwTop
+                XLSDocumentEngine.appendUInt16LE(xSplit, to: &panePayload) // colLeft
+                let activePane: UInt16 = (xSplit > 0 && ySplit > 0) ? 0 : (ySplit > 0 ? 2 : 1)
+                XLSDocumentEngine.appendUInt16LE(activePane, to: &panePayload)
+                appendRecord(type: 0x0041, payload: panePayload, to: &ws)
+            }
 
             // EOF Worksheet (0x000A)
             appendRecord(type: 0x000A, payload: [], to: &ws)
@@ -1659,29 +1908,60 @@ private enum BIFF8WorkbookWriter {
         // DATEMODE (0x0022): 1900 system
         appendRecord(type: 0x0022, payload: [0x00, 0x00], to: &globals)
 
-        // FONT (0x0031): índices 0..3 + 5..7 (recordar que Excel omite el índice 4)
-        // 0 = Normal, 1 = Bold, 2 = Italic, 3 = Bold+Italic, (4 omitido por spec), 5 = Normal copia
-        appendRecord(type: 0x0031, payload: makeFontPayload(isBold: false, isItalic: false), to: &globals) // idx 0
-        appendRecord(type: 0x0031, payload: makeFontPayload(isBold: true, isItalic: false), to: &globals)  // idx 1
-        appendRecord(type: 0x0031, payload: makeFontPayload(isBold: false, isItalic: true), to: &globals)  // idx 2
-        appendRecord(type: 0x0031, payload: makeFontPayload(isBold: true, isItalic: true), to: &globals)   // idx 3
-        appendRecord(type: 0x0031, payload: makeFontPayload(isBold: false, isItalic: false), to: &globals) // idx 5
+        // FONT (0x0031): índices 0..3 estándar + fuentes personalizadas (recordando que Excel omite el índice 4)
+        let defaultFontKey = FontKey(
+            isBold: false,
+            isItalic: false,
+            isStrikethrough: false,
+            fontFamily: "Arial",
+            fontSizeTwips: 200,
+            colorIndex: 0x7FFF
+        )
+        var fontList: [FontKey] = [
+            defaultFontKey,
+            FontKey(isBold: true, isItalic: false, isStrikethrough: false, fontFamily: "Arial", fontSizeTwips: 200, colorIndex: 0x7FFF),
+            FontKey(isBold: false, isItalic: true, isStrikethrough: false, fontFamily: "Arial", fontSizeTwips: 200, colorIndex: 0x7FFF),
+            FontKey(isBold: true, isItalic: true, isStrikethrough: false, fontFamily: "Arial", fontSizeTwips: 200, colorIndex: 0x7FFF),
+            defaultFontKey // placeholder slot 4 (omitido por spec al contar índices >= 5)
+        ]
+        var fontIndexMap: [FontKey: UInt16] = [
+            fontList[0]: 0,
+            fontList[1]: 1,
+            fontList[2]: 2,
+            fontList[3]: 3
+        ]
+
+        func fontIndex(for key: StyleKey) -> UInt16 {
+            let family = (key.fontFamily?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 } ?? "Arial"
+            let twips = UInt16(max(120, min(1440, Int(((key.fontSizePt ?? 10.0) * 20.0).rounded()))))
+            let textColorIdx = nearestBIFF8PaletteIndex(forHex: key.textColorHex) ?? 0x7FFF
+            let fKey = FontKey(
+                isBold: key.isBold,
+                isItalic: key.isItalic,
+                isStrikethrough: key.isStrikethrough,
+                fontFamily: family,
+                fontSizeTwips: twips,
+                colorIndex: textColorIdx
+            )
+            if let existing = fontIndexMap[fKey] { return existing }
+            let idx = UInt16(fontList.count)
+            fontList.append(fKey)
+            fontIndexMap[fKey] = idx
+            return idx
+        }
+
+        let resolvedCustomFontIndices = customStyleKeys.map { fontIndex(for: $0) }
+        for (idx, fKey) in fontList.enumerated() where idx != 4 {
+            appendRecord(type: 0x0031, payload: makeFontPayload(fKey), to: &globals)
+        }
 
         // XF (0x00E0): 15 Style XFs (0..14) + 1 Default Cell XF (15) + custom Cell XFs (16+)
         for _ in 0..<15 {
             appendRecord(type: 0x00E0, payload: makeStyleXFPayload(), to: &globals)
         }
-        appendRecord(type: 0x00E0, payload: makeCellXFPayload(fontIndex: 0, alignment: .leading), to: &globals)
-        for key in customStyleKeys {
-            let fontIdx: UInt16 = {
-                switch (key.isBold, key.isItalic) {
-                case (false, false): return 0
-                case (true, false): return 1
-                case (false, true): return 2
-                case (true, true): return 3
-                }
-            }()
-            appendRecord(type: 0x00E0, payload: makeCellXFPayload(fontIndex: fontIdx, alignment: key.alignment), to: &globals)
+        appendRecord(type: 0x00E0, payload: makeCellXFPayload(fontIndex: 0, style: defaultStyleKey), to: &globals)
+        for (i, key) in customStyleKeys.enumerated() {
+            appendRecord(type: 0x00E0, payload: makeCellXFPayload(fontIndex: resolvedCustomFontIndices[i], style: key), to: &globals)
         }
 
         // STYLE (0x0293): estilo "Normal" apuntando al XF 0
@@ -1742,19 +2022,19 @@ private enum BIFF8WorkbookWriter {
         out.append(contentsOf: payload)
     }
 
-    private static func makeFontPayload(isBold: Bool, isItalic: Bool) -> [UInt8] {
+    private static func makeFontPayload(_ key: FontKey) -> [UInt8] {
         var p: [UInt8] = []
-        XLSDocumentEngine.appendUInt16LE(200, to: &p) // 10pt (200 twips)
-        let grbit: UInt16 = (isBold ? 0x0001 : 0) | (isItalic ? 0x0002 : 0)
+        XLSDocumentEngine.appendUInt16LE(key.fontSizeTwips, to: &p)
+        let grbit: UInt16 = (key.isBold ? 0x0001 : 0) | (key.isItalic ? 0x0002 : 0) | (key.isStrikethrough ? 0x0008 : 0)
         XLSDocumentEngine.appendUInt16LE(grbit, to: &p)
-        XLSDocumentEngine.appendUInt16LE(0x7FFF, to: &p) // automatic color
-        XLSDocumentEngine.appendUInt16LE(isBold ? 700 : 400, to: &p)
+        XLSDocumentEngine.appendUInt16LE(key.colorIndex, to: &p)
+        XLSDocumentEngine.appendUInt16LE(key.isBold ? 700 : 400, to: &p)
         XLSDocumentEngine.appendUInt16LE(0, to: &p) // escapement
         p.append(0) // underline
         p.append(0) // family
         p.append(0) // charset
         p.append(0) // reserved
-        let name = Array("Arial".utf16)
+        let name = Array(String(key.fontFamily.prefix(31)).utf16)
         p.append(UInt8(name.count))
         p.append(0x01) // UTF-16LE
         for u in name { XLSDocumentEngine.appendUInt16LE(u, to: &p) }
@@ -1776,26 +2056,43 @@ private enum BIFF8WorkbookWriter {
         return p
     }
 
-    private static func makeCellXFPayload(fontIndex: UInt16, alignment: SpreadsheetCellAlignment) -> [UInt8] {
+    private static func makeCellXFPayload(fontIndex: UInt16, style: StyleKey) -> [UInt8] {
         var p: [UInt8] = []
         XLSDocumentEngine.appendUInt16LE(fontIndex, to: &p)
         XLSDocumentEngine.appendUInt16LE(0, to: &p) // General format
         XLSDocumentEngine.appendUInt16LE(0x0001, to: &p) // cell XF, parent = 0
         let hAlign: UInt8 = {
-            switch alignment {
+            switch style.alignment {
             case .leading: return 0x01
             case .center: return 0x02
             case .trailing: return 0x03
             }
         }()
-        p.append(0x20 | hAlign)
+        let vAlign: UInt8 = {
+            switch style.verticalAlignment {
+            case .top: return 0x00
+            case .middle: return 0x10
+            case .bottom: return 0x20
+            }
+        }()
+        p.append(vAlign | hAlign)
         p.append(0x00)
         p.append(0x00)
-        // Marcar flags de atributos usados (font + alignment)
-        p.append((fontIndex != 0 ? 0x08 : 0x00) | (alignment != .leading ? 0x10 : 0x00))
-        XLSDocumentEngine.appendUInt32LE(0, to: &p)
-        XLSDocumentEngine.appendUInt32LE(0, to: &p)
-        XLSDocumentEngine.appendUInt16LE(0x20C0, to: &p)
+        let fillIdx = nearestBIFF8PaletteIndex(forHex: style.fillColorHex)
+        let usedFlags: UInt8 = (fontIndex != 0 ? 0x08 : 0x00)
+            | (style.alignment != .leading || style.verticalAlignment != .bottom ? 0x10 : 0x00)
+            | (fillIdx != nil ? 0x40 : 0x00)
+        p.append(usedFlags)
+        XLSDocumentEngine.appendUInt32LE(0, to: &p) // border styles
+        if let fillIdx {
+            // Solid fill pattern (bits 26..31 = 1 -> 0x0400_0000)
+            XLSDocumentEngine.appendUInt32LE(0x0400_0000, to: &p)
+            let colorWord = (fillIdx & 0x007F) | (65 << 7)
+            XLSDocumentEngine.appendUInt16LE(colorWord, to: &p)
+        } else {
+            XLSDocumentEngine.appendUInt32LE(0, to: &p)
+            XLSDocumentEngine.appendUInt16LE(0x20C0, to: &p)
+        }
         return p
     }
 

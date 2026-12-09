@@ -504,11 +504,21 @@ public struct QuickLookPreviewModalView: View {
         let isNativeImage = activeURL.map { !(activeItem?.isNavigableFolder ?? true) && ImagePreviewSupport.supportsNativeImagePreview(for: $0) } ?? false
         let isVideo = activeURL.map { !(activeItem?.isNavigableFolder ?? true) && QuickActionsService.isVideoURL($0) } ?? false
         let shouldSuspendBackgroundVideo = isVideo && activeQuickActionSheet != nil
+        let usesLightOfficeHeader = activeItem.map { usesWhiteOfficeDriveHeader(for: $0) } ?? false
+        let ribbonStyle = officePrefs.ribbonVisualStyle
 
         VStack(spacing: 0) {
             if let item = activeItem {
-                quickLookHeaderBar(for: item)
-                Divider()
+                if usesLightOfficeHeader {
+                    quickLookHeaderBar(for: item, lightHeaderStyle: ribbonStyle)
+                        .environment(\.colorScheme, .light)
+                    Rectangle()
+                        .fill(PreviewRibbonPalette.cardBorder(for: ribbonStyle))
+                        .frame(height: 1)
+                } else {
+                    quickLookHeaderBar(for: item, lightHeaderStyle: nil)
+                    Divider()
+                }
 
                 if isVideo {
                     videoQuickActionsBar(for: item)
@@ -580,7 +590,11 @@ public struct QuickLookPreviewModalView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(
+            usesLightOfficeHeader
+                ? PreviewRibbonPalette.outerBackground(for: ribbonStyle)
+                : Color(nsColor: .windowBackgroundColor)
+        )
         .ignoresSafeArea(.container, edges: .top)
         .sheet(item: $activeQuickActionSheet) { sheet in
             switch sheet {
@@ -613,7 +627,25 @@ public struct QuickLookPreviewModalView: View {
 
     // MARK: - Barra Superior estilo Finder Quick Look (Arrastrable y Maximizable con Doble Clic)
 
-    private func quickLookHeaderBar(for item: FileItem) -> some View {
+    /// Determina si la cabecera de Vista Rápida debe usar la superficie blanca unificada de Office / Google Drive
+    /// (documentos Office, CSV/TSV y PDF) para evitar una barra oscura encima de la cinta blanca.
+    private func usesWhiteOfficeDriveHeader(for item: FileItem) -> Bool {
+        guard !item.isNavigableFolder else { return false }
+        switch item.url.pathExtension.lowercased() {
+        case "doc", "docx", "rtf", "odt",
+             "xls", "xlsx", "ods", "csv", "tsv",
+             "ppt", "pptx", "odp",
+             "pdf":
+            return true
+        default:
+            return false
+        }
+    }
+
+    private func quickLookHeaderBar(
+        for item: FileItem,
+        lightHeaderStyle: OfficeRibbonVisualStyle?
+    ) -> some View {
         let loc = LocalizationManager.shared
         return HStack(spacing: 10) {
             // 1. Botón de cerrar (✕) y flechas de elemento anterior/siguiente (‹ ›)
@@ -622,32 +654,44 @@ public struct QuickLookPreviewModalView: View {
             } label: {
                 Image(systemName: "xmark.circle.fill")
                     .font(.system(size: 15))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(
+                        lightHeaderStyle.map { PreviewRibbonPalette.secondaryInkColor(for: $0) }
+                            ?? Color.secondary
+                    )
             }
             .buttonStyle(.plain)
             .help(loc.text(es: "Cerrar Vista Rápida (Espacio / Esc)", en: "Close Quick Look (Space / Esc)"))
 
             HStack(spacing: 4) {
-                PreviewToolbarIconButton(
-                    "chevron.left",
+                headerNavigationIconButton(
+                    systemName: "chevron.left",
                     help: loc.text(es: "Elemento anterior (↑ / ←)", en: "Previous item (↑ / ←)"),
-                    disabled: !viewModel.canSelectPreviousItem
+                    disabled: !viewModel.canSelectPreviousItem,
+                    lightHeaderStyle: lightHeaderStyle
                 ) {
                     viewModel.selectAdjacentItem(offset: -1)
                 }
 
-                PreviewToolbarIconButton(
-                    "chevron.right",
+                headerNavigationIconButton(
+                    systemName: "chevron.right",
                     help: loc.text(es: "Elemento siguiente (↓ / →)", en: "Next item (↓ / →)"),
-                    disabled: !viewModel.canSelectNextItem
+                    disabled: !viewModel.canSelectNextItem,
+                    lightHeaderStyle: lightHeaderStyle
                 ) {
                     viewModel.selectAdjacentItem(offset: 1)
                 }
             }
 
-            Divider()
-                .frame(height: 16)
-                .allowsHitTesting(false)
+            if let lightHeaderStyle {
+                Rectangle()
+                    .fill(PreviewRibbonPalette.dividerColor(for: lightHeaderStyle))
+                    .frame(width: 1, height: 16)
+                    .allowsHitTesting(false)
+            } else {
+                Divider()
+                    .frame(height: 16)
+                    .allowsHitTesting(false)
+            }
 
             // 2. Icono y Nombre del archivo previsualizado (atraviesan clics para permitir mover/maximizar)
             HStack(spacing: 7) {
@@ -658,14 +702,20 @@ public struct QuickLookPreviewModalView: View {
 
                 Text(item.name)
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(
+                        lightHeaderStyle.map { PreviewRibbonPalette.inkColor(for: $0) }
+                            ?? Color.primary
+                    )
                     .lineLimit(1)
                     .truncationMode(.middle)
 
                 if !item.formattedSize.isEmpty {
                     Text("(\(item.formattedSize))")
                         .font(.system(size: 11.5).monospacedDigit())
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(
+                            lightHeaderStyle.map { PreviewRibbonPalette.secondaryInkColor(for: $0) }
+                                ?? Color.secondary
+                        )
                         .fixedSize()
                 }
             }
@@ -696,41 +746,18 @@ public struct QuickLookPreviewModalView: View {
                 ))
             } else {
                 if officePrefs.isSendToDriveEnabled {
-                    sendToDriveHeaderControl(for: item)
+                    sendToDriveHeaderControl(for: item, lightHeaderStyle: lightHeaderStyle)
                 }
 
-                Button {
-                    viewModel.openInNativePreviewApp(item)
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "arrow.up.forward.app.fill")
-                            .font(.system(size: PreviewToolbarMetrics.iconSize, weight: .medium))
-                        Text(loc.text(es: "Abrir en Vista Previa", en: "Open in Preview"))
-                            .font(.system(size: PreviewToolbarMetrics.labelFontSize, weight: .semibold))
-                    }
-                    .padding(.horizontal, 10)
-                }
-                .buttonStyle(PreviewToolbarButtonStyle(variant: .prominent))
-                .fixedSize()
-                .help(loc.text(
-                    es: "Abrir este archivo en la aplicación nativa 'Preview' (Vista Previa) de macOS",
-                    en: "Open this file in macOS native 'Preview' application"
-                ))
+                openInPreviewHeaderButton(for: item, lightHeaderStyle: lightHeaderStyle)
             }
 
             // Botón de compartir nativo (misma altura e icono 13 pt que el resto de la barra)
-            ShareLink(item: item.url) {
-                Image(systemName: "square.and.arrow.up")
-                    .font(.system(size: PreviewToolbarMetrics.iconSize, weight: .medium))
-                    .frame(width: PreviewToolbarMetrics.iconButtonWidth, height: PreviewToolbarMetrics.controlHeight)
-            }
-            .buttonStyle(PreviewToolbarButtonStyle(variant: .standard))
-            .fixedSize()
-            .help(loc.text(es: "Compartir archivo", en: "Share file"))
+            shareHeaderButton(for: item, lightHeaderStyle: lightHeaderStyle)
 
             // Botón para maximizar / restaurar (complementa el doble clic en la barra de título)
-            PreviewToolbarIconButton(
-                panelState.isMaximized
+            headerNavigationIconButton(
+                systemName: panelState.isMaximized
                     ? "arrow.down.right.and.arrow.up.left"
                     : "arrow.up.left.and.arrow.down.right",
                 help: loc.text(
@@ -740,7 +767,9 @@ public struct QuickLookPreviewModalView: View {
                     en: panelState.isMaximized
                         ? "Restore size (double-click title bar)"
                         : "Maximize window (double-click title bar)"
-                )
+                ),
+                disabled: false,
+                lightHeaderStyle: lightHeaderStyle
             ) {
                 onToggleMaximize?()
             }
@@ -749,15 +778,120 @@ public struct QuickLookPreviewModalView: View {
         .padding(.horizontal, 14)
         .frame(height: 42)
         .background {
-            Rectangle()
-                .fill(.bar)
+            if let lightHeaderStyle {
+                Rectangle()
+                    .fill(PreviewRibbonPalette.outerBackground(for: lightHeaderStyle))
+            } else {
+                Rectangle()
+                    .fill(.bar)
+            }
             QuickLookTitleBarDragZoomRepresentable(onDoubleClickTitleBar: onToggleMaximize)
+        }
+    }
+
+    @ViewBuilder
+    private func headerNavigationIconButton(
+        systemName: String,
+        help: String,
+        disabled: Bool,
+        lightHeaderStyle: OfficeRibbonVisualStyle?,
+        action: @escaping () -> Void
+    ) -> some View {
+        if let lightHeaderStyle {
+            Button(action: action) {
+                Image(systemName: systemName)
+                    .font(.system(size: PreviewToolbarMetrics.iconSize, weight: .medium))
+                    .frame(width: PreviewToolbarMetrics.iconButtonWidth, height: PreviewToolbarMetrics.controlHeight)
+            }
+            .buttonStyle(PreviewRibbonButtonStyle(variant: .standard, style: lightHeaderStyle))
+            .disabled(disabled)
+            .opacity(disabled ? 0.38 : 1.0)
+            .help(help)
+        } else {
+            PreviewToolbarIconButton(
+                systemName,
+                help: help,
+                disabled: disabled,
+                action: action
+            )
+        }
+    }
+
+    @ViewBuilder
+    private func openInPreviewHeaderButton(
+        for item: FileItem,
+        lightHeaderStyle: OfficeRibbonVisualStyle?
+    ) -> some View {
+        let loc = LocalizationManager.shared
+        let label = HStack(spacing: 6) {
+            Image(systemName: "arrow.up.forward.app.fill")
+                .font(.system(size: PreviewToolbarMetrics.iconSize, weight: .medium))
+            Text(loc.text(es: "Abrir en Vista Previa", en: "Open in Preview"))
+                .font(.system(size: PreviewToolbarMetrics.labelFontSize, weight: .semibold))
+        }
+        .padding(.horizontal, 10)
+
+        let helpText = loc.text(
+            es: "Abrir este archivo en la aplicación nativa 'Preview' (Vista Previa) de macOS",
+            en: "Open this file in macOS native 'Preview' application"
+        )
+
+        if let lightHeaderStyle {
+            Button {
+                viewModel.openInNativePreviewApp(item)
+            } label: {
+                label
+            }
+            .buttonStyle(PreviewRibbonButtonStyle(variant: .prominent, style: lightHeaderStyle))
+            .fixedSize()
+            .help(helpText)
+        } else {
+            Button {
+                viewModel.openInNativePreviewApp(item)
+            } label: {
+                label
+            }
+            .buttonStyle(PreviewToolbarButtonStyle(variant: .prominent))
+            .fixedSize()
+            .help(helpText)
+        }
+    }
+
+    @ViewBuilder
+    private func shareHeaderButton(
+        for item: FileItem,
+        lightHeaderStyle: OfficeRibbonVisualStyle?
+    ) -> some View {
+        let loc = LocalizationManager.shared
+        let helpText = loc.text(es: "Compartir archivo", en: "Share file")
+
+        if let lightHeaderStyle {
+            ShareLink(item: item.url) {
+                Image(systemName: "square.and.arrow.up")
+                    .font(.system(size: PreviewToolbarMetrics.iconSize, weight: .medium))
+                    .frame(width: PreviewToolbarMetrics.iconButtonWidth, height: PreviewToolbarMetrics.controlHeight)
+            }
+            .buttonStyle(PreviewRibbonButtonStyle(variant: .standard, style: lightHeaderStyle))
+            .fixedSize()
+            .help(helpText)
+        } else {
+            ShareLink(item: item.url) {
+                Image(systemName: "square.and.arrow.up")
+                    .font(.system(size: PreviewToolbarMetrics.iconSize, weight: .medium))
+                    .frame(width: PreviewToolbarMetrics.iconButtonWidth, height: PreviewToolbarMetrics.controlHeight)
+            }
+            .buttonStyle(PreviewToolbarButtonStyle(variant: .standard))
+            .fixedSize()
+            .help(helpText)
         }
     }
 
     /// Control dividido «Enviar a Drive» en la barra superior de Quick Look:
     /// clic directo sube a la carpeta configurada y abre en Google Sheets / Docs / Slides; el menú permite elegir cuenta, Chrome externo o carpeta.
-    private func sendToDriveHeaderControl(for item: FileItem) -> some View {
+    private func sendToDriveHeaderControl(
+        for item: FileItem,
+        lightHeaderStyle: OfficeRibbonVisualStyle?
+    ) -> some View {
         let loc = LocalizationManager.shared
         let target = OfficePreviewSupport.googleEditorTarget(for: item.url)
         let targetName = target.localizedName(using: loc)
@@ -772,6 +906,22 @@ public struct QuickLookPreviewModalView: View {
             case .driveViewer: return "Drive"
             }
         }()
+        let cornerRadius = lightHeaderStyle.map { PreviewRibbonPalette.controlCornerRadius(for: $0) }
+            ?? PreviewToolbarMetrics.cornerRadius
+        let surfaceFill: Color = {
+            guard let style = lightHeaderStyle else { return Color.primary.opacity(0.085) }
+            return style == .microsoftOffice
+                ? PreviewRibbonPalette.officeCardSurface
+                : PreviewRibbonPalette.googlePillSurface
+        }()
+        let borderStroke = lightHeaderStyle.map { PreviewRibbonPalette.cardBorder(for: $0) }
+            ?? Color.primary.opacity(0.11)
+        let dividerColor = lightHeaderStyle.map { PreviewRibbonPalette.dividerColor(for: $0) }
+            ?? Color.primary.opacity(0.14)
+        let labelColor = lightHeaderStyle.map { PreviewRibbonPalette.inkColor(for: $0) }
+            ?? Color.primary
+        let chevronColor = lightHeaderStyle.map { PreviewRibbonPalette.secondaryInkColor(for: $0) }
+            ?? Color.secondary
 
         return HStack(spacing: 0) {
             // Acción directa: subir a la carpeta configurada y abrir en Google Sheets / Docs / Slides
@@ -788,7 +938,7 @@ public struct QuickLookPreviewModalView: View {
                             : loc.text(es: "Drive · \(shortTarget)", en: "Drive · \(shortTarget)")
                     )
                     .font(.system(size: PreviewToolbarMetrics.labelFontSize, weight: .medium))
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(labelColor)
                 }
                 .padding(.leading, 9)
                 .padding(.trailing, 7)
@@ -798,7 +948,7 @@ public struct QuickLookPreviewModalView: View {
             .buttonStyle(.plain)
 
             Rectangle()
-                .fill(Color.primary.opacity(0.14))
+                .fill(dividerColor)
                 .frame(width: 0.8, height: 15)
 
             // Menú desplegable de opciones (cuenta, Chrome externo, carpeta destino)
@@ -869,7 +1019,7 @@ public struct QuickLookPreviewModalView: View {
             } label: {
                 Image(systemName: "chevron.down")
                     .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(chevronColor)
                     .frame(width: 22, height: PreviewToolbarMetrics.controlHeight)
                     .contentShape(Rectangle())
             }
@@ -879,12 +1029,12 @@ public struct QuickLookPreviewModalView: View {
         }
         .frame(height: PreviewToolbarMetrics.controlHeight)
         .background(
-            RoundedRectangle(cornerRadius: PreviewToolbarMetrics.cornerRadius, style: .continuous)
-                .fill(Color.primary.opacity(0.085))
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .fill(surfaceFill)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: PreviewToolbarMetrics.cornerRadius, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.11), lineWidth: 0.75)
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .strokeBorder(borderStroke, lineWidth: 0.75)
         )
         .fixedSize()
         .help(loc.text(

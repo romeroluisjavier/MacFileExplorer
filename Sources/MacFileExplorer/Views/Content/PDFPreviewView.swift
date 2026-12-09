@@ -4,6 +4,7 @@ import Foundation
 import PDFKit
 import SwiftUI
 import UniformTypeIdentifiers
+import Vision
 
 // MARK: - Modos y Enumeraciones del Visor PDF Interactivo
 
@@ -12,6 +13,10 @@ public enum PDFPreviewToolMode: String, CaseIterable, Identifiable, Sendable {
     case captureImage
     case drawRectangle
     case drawRedact
+    case drawCircle
+    case drawLine
+    case drawArrow
+    case placeStickyNote
 
     public var id: String { rawValue }
 }
@@ -48,7 +53,7 @@ private enum PDFDisplayModeOption: String, CaseIterable, Identifiable, Sendable 
         case .continuous:
             return loc.text(es: "Desplazamiento continuo", en: "Continuous Scroll")
         case .twoUp:
-            return loc.text(es: "Dos páginas (libro)", en: "Two-Page Spread")
+            return loc.text(es: "Dos páginas", en: "Two-Page Spread")
         }
     }
 }
@@ -80,6 +85,13 @@ private enum PDFReadingMode: String, CaseIterable, Identifiable, Sendable {
             return loc.text(es: "Sepia (papel cálido)", en: "Sepia (Warm Paper)")
         }
     }
+}
+
+private enum PDFSidebarTab: String, CaseIterable, Identifiable, Sendable {
+    case outline
+    case annotations
+
+    var id: String { rawValue }
 }
 
 private enum PDFStampPreset: String, CaseIterable, Identifiable, Sendable {
@@ -129,6 +141,61 @@ private enum PDFStampPreset: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+private enum PDFPageNumberMode: String, CaseIterable, Identifiable, Sendable {
+    case pageXofY
+    case pageXOnly
+    case batesStamp
+
+    var id: String { rawValue }
+
+    @MainActor
+    var localizedTitle: String {
+        let loc = LocalizationManager.shared
+        switch self {
+        case .pageXofY: return loc.text(es: "Página X de Y", en: "Page X of Y")
+        case .pageXOnly: return loc.text(es: "Solo número (1, 2…)", en: "Number Only (1, 2…)")
+        case .batesStamp: return loc.text(es: "Numeración Bates (DOC-0001)", en: "Bates Stamp (DOC-0001)")
+        }
+    }
+}
+
+private enum PDFStampCornerPosition: String, CaseIterable, Identifiable, Sendable {
+    case topLeft
+    case topCenter
+    case topRight
+    case bottomLeft
+    case bottomCenter
+    case bottomRight
+
+    var id: String { rawValue }
+
+    @MainActor
+    var localizedTitle: String {
+        let loc = LocalizationManager.shared
+        switch self {
+        case .topLeft: return loc.text(es: "Superior izquierda", en: "Top Left")
+        case .topCenter: return loc.text(es: "Superior centro", en: "Top Center")
+        case .topRight: return loc.text(es: "Superior derecha", en: "Top Right")
+        case .bottomLeft: return loc.text(es: "Inferior izquierda", en: "Bottom Left")
+        case .bottomCenter: return loc.text(es: "Inferior centro", en: "Bottom Center")
+        case .bottomRight: return loc.text(es: "Inferior derecha", en: "Bottom Right")
+        }
+    }
+}
+
+private enum PDFMergePosition: String, CaseIterable, Identifiable, Sendable {
+    case beforeCurrent
+    case afterCurrent
+    case atEnd
+
+    var id: String { rawValue }
+}
+
+private enum PDFClearAnnotationsScope: Sendable {
+    case currentPage
+    case entireDocument
+}
+
 private struct PDFOutlineEntry: Identifiable {
     let id: String
     let label: String
@@ -137,44 +204,72 @@ private struct PDFOutlineEntry: Identifiable {
     let destination: PDFDestination?
 }
 
+private struct PDFAnnotationSummaryItem: Identifiable {
+    let id: String
+    let pageIndex: Int
+    let page: PDFPage
+    let annotation: PDFAnnotation
+    let typeLabel: String
+    let systemImage: String
+    let snippet: String
+    let tintColor: Color
+}
+
 private enum PDFUndoAction {
     case addAnnotations(items: [(page: PDFPage, annotation: PDFAnnotation)], labelES: String, labelEN: String)
-    case rotatePage(page: PDFPage, oldRotation: Int, newRotation: Int)
-    case insertPage(page: PDFPage, index: Int, labelES: String, labelEN: String)
+    case removeAnnotations(items: [(page: PDFPage, annotation: PDFAnnotation)], labelES: String, labelEN: String)
+    case rotatePages(changes: [(page: PDFPage, oldRotation: Int, newRotation: Int)], labelES: String, labelEN: String)
+    case cropPages(changes: [(page: PDFPage, oldCrop: CGRect, newCrop: CGRect)], labelES: String, labelEN: String)
+    case insertPages(pages: [PDFPage], startIndex: Int, labelES: String, labelEN: String)
     case deletePage(page: PDFPage, index: Int)
+    case movePage(fromIndex: Int, toIndex: Int)
+    case reversePages
+    case replaceAllPages(oldPages: [PDFPage], newPages: [PDFPage], labelES: String, labelEN: String)
 
     @MainActor
     var localizedLabel: String {
         let loc = LocalizationManager.shared
         switch self {
-        case let .addAnnotations(_, es, en), let .insertPage(_, _, es, en):
+        case let .addAnnotations(_, es, en),
+             let .removeAnnotations(_, es, en),
+             let .rotatePages(_, es, en),
+             let .cropPages(_, es, en),
+             let .insertPages(_, _, es, en),
+             let .replaceAllPages(_, _, es, en):
             return loc.text(es: es, en: en)
-        case .rotatePage:
-            return loc.text(es: "rotación de página", en: "page rotation")
         case .deletePage:
             return loc.text(es: "eliminación de página", en: "page deletion")
+        case .movePage:
+            return loc.text(es: "reordenación de página", en: "page reorder")
+        case .reversePages:
+            return loc.text(es: "inversión de páginas", en: "reverse page order")
         }
     }
 }
 
 // MARK: - Anotaciones Personalizadas con Renderizado Nítido y Horneado Limpio al Guardar
 
-/// Anotación PDF nativa que dibuja una imagen (`NSImage`) pegada desde el portapapeles sobre la página
+/// Anotación PDF nativa que dibuja una imagen (`NSImage`) pegada o una firma manuscrita sobre la página
 /// y se consolida de forma limpia en una copia de exportación al guardar sin mutar la sesión viva.
 private final class PDFPastedImageAnnotation: PDFAnnotation {
     static let customUserName = "MacFileExplorer.PastedImage"
+    static let signatureUserName = "MacFileExplorer.Signature"
     let pastedImage: NSImage
+    let isSignature: Bool
 
-    init(bounds: CGRect, image: NSImage) {
+    init(bounds: CGRect, image: NSImage, isSignature: Bool = false) {
         self.pastedImage = image
+        self.isSignature = isSignature
         super.init(bounds: bounds, forType: .stamp, withProperties: nil)
-        self.userName = Self.customUserName
+        self.userName = isSignature ? Self.signatureUserName : Self.customUserName
+        self.contents = isSignature ? "Signature" : "Image"
         self.shouldDisplay = true
         self.shouldPrint = true
     }
 
     required init?(coder: NSCoder) {
         self.pastedImage = NSImage()
+        self.isSignature = false
         super.init(coder: coder)
     }
 
@@ -197,7 +292,7 @@ private final class PDFPastedImageAnnotation: PDFAnnotation {
     }
 }
 
-/// Anotación de sello estilizado (Aprobado, Borrador, Confidencial, etc.) con tipografía y color configurables.
+/// Anotación de sello estilizado (Aprobado, Borrador, Confidencial, etc.) con tipografía Office/Mac y color configurables.
 private final class PDFStampAnnotation: PDFAnnotation {
     static let customUserName = "MacFileExplorer.Stamp"
     let stampText: String
@@ -275,6 +370,74 @@ private final class PDFStampAnnotation: PDFAnnotation {
     }
 }
 
+/// Anotación de marca de agua diagonal sobre página completa con fuente, ángulo, color y opacidad configurables.
+private final class PDFWatermarkAnnotation: PDFAnnotation {
+    static let customUserName = "MacFileExplorer.Watermark"
+    let watermarkText: String
+    let watermarkFont: NSFont
+    let watermarkColor: NSColor
+    let angleDegrees: Double
+    let opacity: Double
+
+    init(bounds: CGRect, text: String, font: NSFont, color: NSColor, angleDegrees: Double, opacity: Double) {
+        self.watermarkText = text
+        self.watermarkFont = font
+        self.watermarkColor = color
+        self.angleDegrees = angleDegrees
+        self.opacity = opacity
+        super.init(bounds: bounds, forType: .stamp, withProperties: nil)
+        self.userName = Self.customUserName
+        self.contents = text
+        self.shouldDisplay = true
+        self.shouldPrint = true
+    }
+
+    required init?(coder: NSCoder) {
+        self.watermarkText = ""
+        self.watermarkFont = NSFont.boldSystemFont(ofSize: 48)
+        self.watermarkColor = .systemRed
+        self.angleDegrees = -35
+        self.opacity = 0.22
+        super.init(coder: coder)
+    }
+
+    func drawArtwork(in context: CGContext) {
+        context.saveGState()
+        context.clip(to: bounds)
+        context.translateBy(x: bounds.midX, y: bounds.midY)
+        context.rotate(by: CGFloat(-angleDegrees * .pi / 180.0))
+
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = .center
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: watermarkFont,
+            .foregroundColor: watermarkColor.withAlphaComponent(CGFloat(max(0.05, min(0.9, opacity)))),
+            .paragraphStyle: paragraph,
+            .kern: 2.0
+        ]
+        let attrText = NSAttributedString(string: watermarkText, attributes: attrs)
+        let textSize = attrText.size()
+        let drawRect = CGRect(
+            x: -textSize.width * 0.5 - 8,
+            y: -textSize.height * 0.5,
+            width: textSize.width + 16,
+            height: textSize.height + 4
+        )
+
+        NSGraphicsContext.saveGraphicsState()
+        let nsCtx = NSGraphicsContext(cgContext: context, flipped: false)
+        NSGraphicsContext.current = nsCtx
+        attrText.draw(in: drawRect)
+        NSGraphicsContext.restoreGraphicsState()
+
+        context.restoreGState()
+    }
+
+    override func draw(with box: PDFDisplayBox, in context: CGContext) {
+        drawArtwork(in: context)
+    }
+}
+
 // MARK: - Subclase Interactiva de `PDFView`
 
 @MainActor
@@ -309,9 +472,11 @@ private final class InteractiveExplorerPDFView: PDFView {
     var onZoomFitTriggered: (() -> Void)?
     var onHighlightTriggered: (() -> Void)?
     var onImageRegionCaptured: ((NSImage, CGSize) -> Void)?
-    var onShapeRegionDrawn: ((PDFPreviewToolMode, PDFPage, CGRect) -> Void)?
+    var onShapeRegionDrawn: ((PDFPreviewToolMode, PDFPage, CGRect, CGPoint, CGPoint) -> Void)?
+    var onStickyNoteClicked: ((PDFPage, CGPoint) -> Void)?
 
     private var dragStartPoint: NSPoint?
+    private var dragCurrentPoint: NSPoint?
     private var marqueeRect: NSRect = .zero
     private let marqueeOverlayLayer = CAShapeLayer()
 
@@ -327,7 +492,7 @@ private final class InteractiveExplorerPDFView: PDFView {
     }
 
     private func configureMarqueeLayer() {
-        marqueeOverlayLayer.lineWidth = 1.8
+        marqueeOverlayLayer.lineWidth = 2.0
         marqueeOverlayLayer.isHidden = true
         marqueeOverlayLayer.zPosition = 999
         updateMarqueeStyle()
@@ -336,17 +501,21 @@ private final class InteractiveExplorerPDFView: PDFView {
 
     private func updateMarqueeStyle() {
         switch toolMode {
-        case .selectText, .captureImage:
+        case .selectText, .captureImage, .placeStickyNote:
             marqueeOverlayLayer.strokeColor = NSColor.controlAccentColor.cgColor
             marqueeOverlayLayer.fillColor = NSColor.controlAccentColor.withAlphaComponent(0.16).cgColor
             marqueeOverlayLayer.lineDashPattern = [5, 4]
-        case .drawRectangle:
+        case .drawRectangle, .drawCircle:
             marqueeOverlayLayer.strokeColor = shapeBorderColor.cgColor
             marqueeOverlayLayer.fillColor = shapeBorderColor.withAlphaComponent(0.12).cgColor
             marqueeOverlayLayer.lineDashPattern = nil
+        case .drawLine, .drawArrow:
+            marqueeOverlayLayer.strokeColor = shapeBorderColor.cgColor
+            marqueeOverlayLayer.fillColor = NSColor.clear.cgColor
+            marqueeOverlayLayer.lineDashPattern = nil
         case .drawRedact:
             marqueeOverlayLayer.strokeColor = NSColor.black.cgColor
-            marqueeOverlayLayer.fillColor = NSColor.black.withAlphaComponent(0.65).cgColor
+            marqueeOverlayLayer.fillColor = NSColor.black.withAlphaComponent(0.72).cgColor
             marqueeOverlayLayer.lineDashPattern = nil
         }
     }
@@ -360,17 +529,23 @@ private final class InteractiveExplorerPDFView: PDFView {
 
     private func clearMarqueeSelection() {
         dragStartPoint = nil
+        dragCurrentPoint = nil
         marqueeRect = .zero
         marqueeOverlayLayer.isHidden = true
         marqueeOverlayLayer.path = nil
     }
 
     private var usesCrosshairDrag: Bool {
-        toolMode == .captureImage || toolMode == .drawRectangle || toolMode == .drawRedact
+        switch toolMode {
+        case .captureImage, .drawRectangle, .drawRedact, .drawCircle, .drawLine, .drawArrow:
+            return true
+        case .selectText, .placeStickyNote:
+            return false
+        }
     }
 
     override func resetCursorRects() {
-        if usesCrosshairDrag {
+        if usesCrosshairDrag || toolMode == .placeStickyNote {
             addCursorRect(bounds, cursor: .crosshair)
         } else {
             super.resetCursorRects()
@@ -522,10 +697,20 @@ private final class InteractiveExplorerPDFView: PDFView {
         onPasteTriggered?()
     }
 
-    // MARK: - Selección Rectangular para Recorte HD / Rectángulo / Censura
+    // MARK: - Interacción con Ratón (Recorte HD, Formas, Flechas, Censura, Nota Adhesiva)
 
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
+
+        if toolMode == .placeStickyNote {
+            let pt = convert(event.locationInWindow, from: nil)
+            if let page = page(for: pt, nearest: true) {
+                let pagePoint = convert(pt, to: page)
+                onStickyNoteClicked?(page, pagePoint)
+            }
+            return
+        }
+
         guard usesCrosshairDrag else {
             super.mouseDown(with: event)
             return
@@ -534,9 +719,10 @@ private final class InteractiveExplorerPDFView: PDFView {
         updateMarqueeStyle()
         let pt = convert(event.locationInWindow, from: nil)
         dragStartPoint = pt
+        dragCurrentPoint = pt
         marqueeRect = NSRect(origin: pt, size: .zero)
         marqueeOverlayLayer.isHidden = false
-        marqueeOverlayLayer.path = CGPath(rect: marqueeRect, transform: nil)
+        marqueeOverlayLayer.path = previewPath(from: pt, to: pt, rect: marqueeRect)
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -545,6 +731,7 @@ private final class InteractiveExplorerPDFView: PDFView {
             return
         }
         let current = convert(event.locationInWindow, from: nil)
+        dragCurrentPoint = current
         let rect = NSRect(
             x: min(start.x, current.x),
             y: min(start.y, current.y),
@@ -552,31 +739,68 @@ private final class InteractiveExplorerPDFView: PDFView {
             height: abs(current.y - start.y)
         ).intersection(bounds)
         marqueeRect = rect
-        marqueeOverlayLayer.path = CGPath(rect: rect, transform: nil)
+        marqueeOverlayLayer.path = previewPath(from: start, to: current, rect: rect)
     }
 
     override func mouseUp(with event: NSEvent) {
-        guard usesCrosshairDrag, dragStartPoint != nil else {
+        guard usesCrosshairDrag, let start = dragStartPoint else {
             super.mouseUp(with: event)
             return
         }
+        let end = dragCurrentPoint ?? convert(event.locationInWindow, from: nil)
         let activeTool = toolMode
         let finalRect = marqueeRect
         clearMarqueeSelection()
 
-        guard finalRect.width >= 8, finalRect.height >= 8 else {
+        let dragDist = hypot(end.x - start.x, end.y - start.y)
+        guard dragDist >= 8 else { return }
+
+        if activeTool == .captureImage {
+            guard finalRect.width >= 8, finalRect.height >= 8 else { return }
+            captureRegionAsImage(viewRect: finalRect)
             return
         }
 
-        if activeTool == .captureImage {
-            captureRegionAsImage(viewRect: finalRect)
+        let centerPt = NSPoint(x: (start.x + end.x) * 0.5, y: (start.y + end.y) * 0.5)
+        guard let page = page(for: centerPt, nearest: true) else { return }
+        let pageStart = convert(start, to: page)
+        let pageEnd = convert(end, to: page)
+        let pageRect = convert(finalRect, to: page)
+        let pageBounds = page.bounds(for: .cropBox)
+        let clipped = pageRect.intersection(pageBounds)
+        if activeTool == .drawLine || activeTool == .drawArrow {
+            onShapeRegionDrawn?(activeTool, page, clipped, pageStart, pageEnd)
         } else {
-            let centerPt = NSPoint(x: finalRect.midX, y: finalRect.midY)
-            guard let page = page(for: centerPt, nearest: true) else { return }
-            let pageRect = convert(finalRect, to: page)
-            let clipped = pageRect.intersection(page.bounds(for: .cropBox))
             guard clipped.width >= 4, clipped.height >= 4 else { return }
-            onShapeRegionDrawn?(activeTool, page, clipped)
+            onShapeRegionDrawn?(activeTool, page, clipped, pageStart, pageEnd)
+        }
+    }
+
+    private func previewPath(from start: NSPoint, to end: NSPoint, rect: NSRect) -> CGPath {
+        switch toolMode {
+        case .drawCircle:
+            return CGPath(ellipseIn: rect, transform: nil)
+        case .drawLine:
+            let path = CGMutablePath()
+            path.move(to: start)
+            path.addLine(to: end)
+            return path
+        case .drawArrow:
+            let path = CGMutablePath()
+            path.move(to: start)
+            path.addLine(to: end)
+            let angle = atan2(end.y - start.y, end.x - start.x)
+            let headLen: CGFloat = 12
+            let spread: CGFloat = .pi / 6
+            let p1 = CGPoint(x: end.x - headLen * cos(angle - spread), y: end.y - headLen * sin(angle - spread))
+            let p2 = CGPoint(x: end.x - headLen * cos(angle + spread), y: end.y - headLen * sin(angle + spread))
+            path.move(to: end)
+            path.addLine(to: p1)
+            path.move(to: end)
+            path.addLine(to: p2)
+            return path
+        default:
+            return CGPath(rect: rect, transform: nil)
         }
     }
 
@@ -641,17 +865,21 @@ private final class PDFPreviewController: NSObject {
     var zoomPercent: Int = 100
     var hasTextSelection: Bool = false
 
-    // Modos de herramienta, presentación y lectura
+    // Modos de herramienta, presentación, lectura y paneles laterales
     var toolMode: PDFPreviewToolMode = .selectText
     var displayMode: PDFDisplayModeOption = .continuous
+    var displaysAsBookCover: Bool = false
     var readingMode: PDFReadingMode = .normal
+    var isGrayscalePreview: Bool = false
     var showThumbnails: Bool = false
-    var showOutline: Bool = false
+    var showSidebar: Bool = false
+    var sidebarTab: PDFSidebarTab = .outline
     var isToolsRowExpanded: Bool = true
     var outlineEntries: [PDFOutlineEntry] = []
+    var annotationSummaries: [PDFAnnotationSummaryItem] = []
 
-    // Tipografía y color compartidos (estilo Office) para Notas de Texto, Texto Pegado, Sellos y Formas
-    var annotationFontFamily: PreviewFontFamily = .helveticaNeue
+    // Tipografía expandida (42 fuentes Office/Google + todas las fuentes del Mac) y color
+    var annotationFontFamilyName: String = "Calibri"
     var annotationFontSize: Double = 13
     var annotationColorHex: String = "18181B"
     var highlightColorHex: String = "FACC15"
@@ -662,10 +890,54 @@ private final class PDFPreviewController: NSObject {
     var searchMatches: [PDFSelection] = []
     var activeMatchIndex: Int = 0
 
-    // Nota de texto libre y diálogo "Ir a página"
+    // Nota de texto libre, nota adhesiva e "Ir a página"
     var draftNoteText: String = ""
     var noteHasCardBackground: Bool = true
+    var draftStickyNoteText: String = ""
     var goToPageInput: String = ""
+
+    // Split / Extract Page Range
+    var splitRangeInput: String = "1"
+
+    // Compress PDF
+    var compressDPI: Double = 110
+    var compressJPEGQuality: Double = 0.65
+
+    // Password Protect / Encrypt
+    var encryptUserPassword: String = ""
+    var encryptOwnerPassword: String = ""
+    var encryptConfirmPassword: String = ""
+
+    // Watermark
+    var watermarkText: String = "CONFIDENTIAL"
+    var watermarkAngle: Double = -35
+    var watermarkOpacity: Double = 0.22
+    var watermarkFontSize: Double = 56
+    var watermarkColorHex: String = "DC2626"
+
+    // Page Numbers / Bates Stamp
+    var pageNumberMode: PDFPageNumberMode = .pageXofY
+    var pageNumberPosition: PDFStampCornerPosition = .bottomCenter
+    var batesPrefix: String = "DOC-"
+    var batesStartNumber: Int = 1
+    var batesDigits: Int = 4
+
+    // Handwritten Signature Pad
+    var signatureStrokes: [[CGPoint]] = []
+    var signatureInkHex: String = "18181B"
+    var signatureLineWidth: CGFloat = 2.6
+
+    // Vision OCR
+    var isRunningOCR: Bool = false
+    var ocrProgressText: String = ""
+    var ocrExtractedText: String = ""
+    var ocrSourceDescription: String = ""
+
+    // Auto-Scroll Hands-Free Reading Mode
+    var isAutoScrollBarVisible: Bool = false
+    var isAutoScrolling: Bool = false
+    var autoScrollSpeed: Double = 54.0 // pt/sec (range 16...200)
+    private var autoScrollTask: Task<Void, Never>?
 
     // Historial unificado de Deshacer / Rehacer y estado guardado
     var hasUnsavedEdits: Bool = false
@@ -676,7 +948,6 @@ private final class PDFPreviewController: NSObject {
 
     var canUndo: Bool { !undoStack.isEmpty }
     var canRedo: Bool { !redoStack.isEmpty }
-    var undoCount: Int { undoStack.count }
 
     var feedbackBanner: (text: String, isError: Bool)? = nil
     var loadError: String? = nil
@@ -703,9 +974,14 @@ private final class PDFPreviewController: NSObject {
         return total
     }
 
+    var currentPageAnnotationsCount: Int {
+        (pdfView?.currentPage ?? document?.page(at: currentPageIndex))?.annotations.count ?? 0
+    }
+
     // MARK: - Carga de Documento
 
     func load(url: URL) {
+        stopAutoScroll()
         fileURL = url
         fileSizeBytes = readFileSize(at: url)
         loadError = nil
@@ -719,6 +995,9 @@ private final class PDFPreviewController: NSObject {
         searchQuery = ""
         isSearchVisible = false
         toolMode = .selectText
+        isGrayscalePreview = false
+        ocrExtractedText = ""
+        ocrProgressText = ""
 
         guard let doc = PDFDocument(url: url) else {
             document = nil
@@ -726,6 +1005,7 @@ private final class PDFPreviewController: NSObject {
             currentPageIndex = 0
             currentPageSize = .zero
             outlineEntries = []
+            annotationSummaries = []
             loadError = LocalizationManager.shared.text(
                 es: "No se pudo abrir este archivo PDF.",
                 en: "Could not open this PDF file."
@@ -736,7 +1016,9 @@ private final class PDFPreviewController: NSObject {
         document = doc
         pageCount = doc.pageCount
         currentPageIndex = 0
+        splitRangeInput = doc.pageCount > 1 ? "1-\(min(3, doc.pageCount))" : "1"
         rebuildOutlineEntries()
+        rebuildAnnotationSummaries()
         applyDocumentToViews()
     }
 
@@ -817,8 +1099,11 @@ private final class PDFPreviewController: NSObject {
             )
             self?.setToolMode(.selectText)
         }
-        pdfView.onShapeRegionDrawn = { [weak self] mode, page, rect in
-            self?.createDrawnBoxAnnotation(mode: mode, on: page, bounds: rect)
+        pdfView.onShapeRegionDrawn = { [weak self] mode, page, rect, startPt, endPt in
+            self?.createDrawnShapeAnnotation(mode: mode, on: page, bounds: rect, startPoint: startPt, endPoint: endPt)
+        }
+        pdfView.onStickyNoteClicked = { [weak self] page, point in
+            self?.placeStickyNote(at: point, on: page)
         }
 
         applyDocumentToViews()
@@ -830,10 +1115,11 @@ private final class PDFPreviewController: NSObject {
             pdfView.document = doc
             pdfView.autoScales = true
             pdfView.displayMode = displayMode.pdfDisplayMode
+            pdfView.displaysAsBook = displaysAsBookCover
             pdfView.displaysPageBreaks = true
             pdfView.displayDirection = .vertical
         }
-        applyReadingMode()
+        applyReadingAndColorFilters()
         thumbnailView?.pdfView = pdfView
         syncStateFromPDFView()
         DispatchQueue.main.async { [weak self] in
@@ -850,56 +1136,82 @@ private final class PDFPreviewController: NSObject {
         case .selectText:
             break
         case .captureImage:
-            showFeedback(
-                loc.text(
-                    es: "Arrastrá un rectángulo sobre el PDF para copiarlo como imagen HD",
-                    en: "Drag a rectangle over the PDF to copy it as an HD image"
-                )
-            )
+            showFeedback(loc.text(es: "Arrastrá un rectángulo para copiar el área como imagen HD", en: "Drag a rectangle to capture the area as an HD image"))
         case .drawRectangle:
-            showFeedback(
-                loc.text(
-                    es: "Arrastrá sobre la página para dibujar un recuadro",
-                    en: "Drag on the page to draw a rectangle box"
-                )
-            )
+            showFeedback(loc.text(es: "Arrastrá sobre la página para dibujar un recuadro", en: "Drag on the page to draw a rectangle"))
+        case .drawCircle:
+            showFeedback(loc.text(es: "Arrastrá sobre la página para dibujar un círculo o elipse", en: "Drag on the page to draw a circle or ellipse"))
+        case .drawLine:
+            showFeedback(loc.text(es: "Arrastrá sobre la página para trazar una línea", en: "Drag on the page to draw a line"))
+        case .drawArrow:
+            showFeedback(loc.text(es: "Arrastrá sobre la página para trazar una flecha", en: "Drag on the page to draw an arrow"))
         case .drawRedact:
-            showFeedback(
-                loc.text(
-                    es: "Arrastrá sobre el área que querés ocultar (censura)",
-                    en: "Drag over the area you want to redact"
-                )
-            )
+            showFeedback(loc.text(es: "Arrastrá sobre el área sensible que querés ocultar", en: "Drag over the sensitive area to redact"))
+        case .placeStickyNote:
+            showFeedback(loc.text(es: "Hacé clic en la página para colocar una nota adhesiva", en: "Click on the page to place a sticky note"))
         }
     }
 
     func setDisplayMode(_ mode: PDFDisplayModeOption) {
         displayMode = mode
         pdfView?.displayMode = mode.pdfDisplayMode
-        pdfView?.displaysAsBook = (mode == .twoUp)
+        if mode != .twoUp {
+            displaysAsBookCover = false
+            pdfView?.displaysAsBook = false
+        } else {
+            pdfView?.displaysAsBook = displaysAsBookCover
+        }
         pdfView?.layoutDocumentView()
         syncStateFromPDFView()
         showFeedback(mode.localizedTitle)
     }
 
+    func toggleBookCoverMode() {
+        let loc = LocalizationManager.shared
+        displaysAsBookCover.toggle()
+        if displaysAsBookCover && displayMode != .twoUp {
+            displayMode = .twoUp
+            pdfView?.displayMode = .twoUpContinuous
+        }
+        pdfView?.displaysAsBook = displaysAsBookCover
+        pdfView?.layoutDocumentView()
+        syncStateFromPDFView()
+        showFeedback(
+            displaysAsBookCover
+                ? loc.text(es: "Portada de libro (2 páginas) activada", en: "Two-Page Book Cover enabled")
+                : loc.text(es: "Portada de libro desactivada", en: "Two-Page Book Cover disabled")
+        )
+    }
+
     func setReadingMode(_ mode: PDFReadingMode) {
         readingMode = mode
-        applyReadingMode()
+        applyReadingAndColorFilters()
         showFeedback(mode.localizedTitle)
     }
 
-    func applyReadingMode() {
+    func toggleGrayscalePreview() {
+        let loc = LocalizationManager.shared
+        isGrayscalePreview.toggle()
+        applyReadingAndColorFilters()
+        showFeedback(
+            isGrayscalePreview
+                ? loc.text(es: "Vista en escala de grises activada", en: "Grayscale print preview enabled")
+                : loc.text(es: "Vista en color restaurada", en: "Color view restored")
+        )
+    }
+
+    func applyReadingAndColorFilters() {
         guard let pdfView else { return }
         pdfView.wantsLayer = true
         pdfView.layerUsesCoreImageFilters = true
 
+        var filters: [CIFilter] = []
+
         switch readingMode {
         case .normal:
-            pdfView.backgroundColor = NSColor.underPageBackgroundColor
-            pdfView.contentFilters = []
+            pdfView.backgroundColor = NSColor(calibratedWhite: 0.925, alpha: 1.0)
         case .night:
             pdfView.backgroundColor = NSColor(calibratedWhite: 0.13, alpha: 1.0)
-            var filters: [CIFilter] = []
             if let invert = CIFilter(name: "CIColorInvert") {
                 filters.append(invert)
             }
@@ -907,16 +1219,19 @@ private final class PDFPreviewController: NSObject {
                 hue.setValue(Double.pi, forKey: kCIInputAngleKey)
                 filters.append(hue)
             }
-            pdfView.contentFilters = filters
         case .sepia:
             pdfView.backgroundColor = NSColor(calibratedRed: 0.91, green: 0.86, blue: 0.76, alpha: 1.0)
             if let sepia = CIFilter(name: "CISepiaTone") {
                 sepia.setValue(0.30, forKey: kCIInputIntensityKey)
-                pdfView.contentFilters = [sepia]
-            } else {
-                pdfView.contentFilters = []
+                filters.append(sepia)
             }
         }
+
+        if isGrayscalePreview, let mono = CIFilter(name: "CIPhotoEffectMono") {
+            filters.append(mono)
+        }
+
+        pdfView.contentFilters = filters
     }
 
     func selectAnnotationColor(hex: String) {
@@ -924,7 +1239,21 @@ private final class PDFPreviewController: NSObject {
         pdfView?.shapeBorderColor = annotationNSColor
     }
 
-    // MARK: - Navegación de Páginas e Índice (Outline)
+    func toggleSidebar(tab: PDFSidebarTab) {
+        if showSidebar && sidebarTab == tab {
+            showSidebar = false
+        } else {
+            sidebarTab = tab
+            showSidebar = true
+            if tab == .annotations {
+                rebuildAnnotationSummaries()
+            } else {
+                rebuildOutlineEntries()
+            }
+        }
+    }
+
+    // MARK: - Navegación de Páginas, Índice y Resumen de Anotaciones
 
     func goToFirstPage() {
         guard let first = document?.page(at: 0) else { return }
@@ -967,6 +1296,125 @@ private final class PDFPreviewController: NSObject {
         }
     }
 
+    func jumpToAnnotation(_ item: PDFAnnotationSummaryItem) {
+        let dest = PDFDestination(page: item.page, at: CGPoint(x: item.annotation.bounds.minX, y: item.annotation.bounds.maxY + 24))
+        pdfView?.go(to: dest)
+        syncStateFromPDFView()
+    }
+
+    func deleteSingleAnnotation(_ item: PDFAnnotationSummaryItem) {
+        let loc = LocalizationManager.shared
+        item.page.removeAnnotation(item.annotation)
+        recordEdit(.removeAnnotations(items: [(page: item.page, annotation: item.annotation)], labelES: "anotación eliminada", labelEN: "deleted annotation"))
+        refreshCanvas()
+        rebuildAnnotationSummaries()
+        showFeedback(loc.text(es: "Anotación eliminada (⌘Z para deshacer)", en: "Annotation deleted (⌘Z to undo)"))
+    }
+
+    func clearAnnotations(scope: PDFClearAnnotationsScope) {
+        let loc = LocalizationManager.shared
+        guard let document else { return }
+
+        var removed: [(page: PDFPage, annotation: PDFAnnotation)] = []
+        switch scope {
+        case .currentPage:
+            if let page = pdfView?.currentPage ?? document.page(at: currentPageIndex) {
+                for ann in page.annotations {
+                    removed.append((page: page, annotation: ann))
+                }
+            }
+        case .entireDocument:
+            for idx in 0..<document.pageCount {
+                guard let page = document.page(at: idx) else { continue }
+                for ann in page.annotations {
+                    removed.append((page: page, annotation: ann))
+                }
+            }
+        }
+
+        guard !removed.isEmpty else {
+            showFeedback(loc.text(es: "No hay anotaciones para limpiar.", en: "No annotations to clear."))
+            return
+        }
+
+        for entry in removed {
+            entry.page.removeAnnotation(entry.annotation)
+        }
+        recordEdit(
+            .removeAnnotations(
+                items: removed,
+                labelES: "limpieza de \(removed.count) anotaciones",
+                labelEN: "clear \(removed.count) annotations"
+            )
+        )
+        refreshCanvas()
+        rebuildAnnotationSummaries()
+        showFeedback(
+            loc.text(
+                es: "\(removed.count) anotaciones eliminadas (⌘Z para deshacer)",
+                en: "Cleared \(removed.count) annotations (⌘Z to undo)"
+            )
+        )
+    }
+
+    func exportAnnotationsAsMarkdown() {
+        let loc = LocalizationManager.shared
+        rebuildAnnotationSummaries()
+        guard !annotationSummaries.isEmpty else {
+            showFeedback(
+                loc.text(es: "Este PDF no tiene anotaciones para exportar.", en: "This PDF has no annotations to export."),
+                isError: true
+            )
+            return
+        }
+
+        let title = fileURL?.deletingPathExtension().lastPathComponent ?? "Document"
+        var lines: [String] = [
+            "# \(loc.text(es: "Notas y Anotaciones", en: "Notes & Annotations")): \(title)",
+            "",
+            "> \(loc.text(es: "Total de anotaciones", en: "Total annotations")): \(annotationSummaries.count)",
+            ""
+        ]
+
+        let grouped = Dictionary(grouping: annotationSummaries, by: { $0.pageIndex })
+        for pageIdx in grouped.keys.sorted() {
+            lines.append("## \(loc.text(es: "Página", en: "Page")) \(pageIdx + 1)")
+            lines.append("")
+            for item in grouped[pageIdx] ?? [] {
+                let text = item.snippet.replacingOccurrences(of: "\n", with: " ")
+                lines.append("- **\(item.typeLabel)**: \(text)")
+            }
+            lines.append("")
+        }
+
+        let markdown = lines.joined(separator: "\n")
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.plainText]
+        panel.nameFieldStringValue = "\(title)_notes.md"
+        panel.title = loc.text(es: "Exportar anotaciones como Markdown", en: "Export Annotations as Markdown")
+        panel.directoryURL = fileURL?.deletingLastPathComponent()
+
+        guard panel.runModal() == .OK, let destinationURL = panel.url else { return }
+
+        do {
+            try markdown.write(to: destinationURL, atomically: true, encoding: .utf8)
+            showFeedback(
+                loc.text(
+                    es: "Notas exportadas en \(destinationURL.lastPathComponent)",
+                    en: "Notes exported to \(destinationURL.lastPathComponent)"
+                )
+            )
+        } catch {
+            showFeedback(
+                loc.text(
+                    es: "No se pudieron exportar las notas: \(error.localizedDescription)",
+                    en: "Could not export notes: \(error.localizedDescription)"
+                ),
+                isError: true
+            )
+        }
+    }
+
     private func rebuildOutlineEntries() {
         guard let doc = document, let root = doc.outlineRoot else {
             outlineEntries = []
@@ -1003,7 +1451,99 @@ private final class PDFPreviewController: NSObject {
         outlineEntries = collected
     }
 
-    // MARK: - Zoom (50%–250%, Ajustar a Página, Ajustar al Ancho)
+    func rebuildAnnotationSummaries() {
+        let loc = LocalizationManager.shared
+        guard let doc = document else {
+            annotationSummaries = []
+            return
+        }
+
+        var items: [PDFAnnotationSummaryItem] = []
+        var counter = 0
+
+        for pageIndex in 0..<doc.pageCount {
+            guard let page = doc.page(at: pageIndex) else { continue }
+            for ann in page.annotations {
+                counter += 1
+                let (typeLabel, icon, tint) = describeAnnotation(ann, loc: loc)
+                var snippet = (ann.contents ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                if snippet.isEmpty,
+                   let underlying = page.selection(for: ann.bounds)?.string?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !underlying.isEmpty {
+                    snippet = underlying
+                }
+                if snippet.isEmpty {
+                    snippet = loc.text(
+                        es: "Área \(Int(ann.bounds.width.rounded()))×\(Int(ann.bounds.height.rounded())) pt",
+                        en: "Region \(Int(ann.bounds.width.rounded()))×\(Int(ann.bounds.height.rounded())) pt"
+                    )
+                }
+                items.append(
+                    PDFAnnotationSummaryItem(
+                        id: "\(pageIndex)-\(counter)-\(ObjectIdentifier(ann).hashValue)",
+                        pageIndex: pageIndex,
+                        page: page,
+                        annotation: ann,
+                        typeLabel: typeLabel,
+                        systemImage: icon,
+                        snippet: snippet,
+                        tintColor: tint
+                    )
+                )
+            }
+        }
+
+        annotationSummaries = items
+    }
+
+    private func describeAnnotation(_ ann: PDFAnnotation, loc: LocalizationManager) -> (String, String, Color) {
+        if let img = ann as? PDFPastedImageAnnotation {
+            return img.isSignature
+                ? (loc.text(es: "Firma manuscrita", en: "Signature"), "signature", .blue)
+                : (loc.text(es: "Imagen pegada", en: "Pasted Image"), "photo", .purple)
+        }
+        if ann is PDFWatermarkAnnotation {
+            return (loc.text(es: "Marca de agua", en: "Watermark"), "drop.halffull", .red)
+        }
+        if ann is PDFStampAnnotation {
+            return (loc.text(es: "Sello", en: "Stamp"), "checkmark.seal", .orange)
+        }
+        if ann.userName == "MacFileExplorer.PageNumber" {
+            return (loc.text(es: "Numeración", en: "Page Number"), "number", .gray)
+        }
+
+        let rawType = (ann.type ?? "").lowercased()
+        switch rawType {
+        case "highlight":
+            return (loc.text(es: "Resaltado", en: "Highlight"), "highlighter", .yellow)
+        case "underline":
+            return (loc.text(es: "Subrayado", en: "Underline"), "underline", .blue)
+        case "strikeout":
+            return (loc.text(es: "Tachado", en: "Strikethrough"), "strikethrough", .red)
+        case "freetext":
+            return (loc.text(es: "Nota de texto", en: "Text Note"), "note.text", .orange)
+        case "text":
+            return (loc.text(es: "Nota adhesiva", en: "Sticky Note"), "text.bubble.fill", .yellow)
+        case "circle":
+            return (loc.text(es: "Círculo / Elipse", en: "Circle / Ellipse"), "circle", .teal)
+        case "line":
+            let isArrow = (ann.endLineStyle == .openArrow || ann.endLineStyle == .closedArrow)
+            return isArrow
+                ? (loc.text(es: "Flecha", en: "Arrow"), "arrow.up.right", .indigo)
+                : (loc.text(es: "Línea", en: "Line"), "line.diagonal", .indigo)
+        case "square":
+            if ann.interiorColor == .black && ann.color == .black {
+                return (loc.text(es: "Censura", en: "Redaction"), "rectangle.fill", .primary)
+            }
+            return (loc.text(es: "Recuadro", en: "Rectangle"), "rectangle", .blue)
+        case "link":
+            return (loc.text(es: "Enlace", en: "Link"), "link", .blue)
+        default:
+            return (loc.text(es: "Anotación", en: "Annotation"), "tag", .secondary)
+        }
+    }
+
+    // MARK: - Zoom Preciso (50%–250%, Tamaño Real 100%, Ajustar a Página, Ajustar al Ancho)
 
     func setZoom(percent: Int) {
         guard let pdfView else { return }
@@ -1011,6 +1551,12 @@ private final class PDFPreviewController: NSObject {
         pdfView.autoScales = false
         pdfView.scaleFactor = CGFloat(clamped) / 100.0
         zoomPercent = clamped
+    }
+
+    func zoomActualSize() {
+        setZoom(percent: 100)
+        let loc = LocalizationManager.shared
+        showFeedback(loc.text(es: "Tamaño real (100%)", en: "Actual Size (100%)"))
     }
 
     func zoomIn() {
@@ -1053,14 +1599,20 @@ private final class PDFPreviewController: NSObject {
         syncStateFromPDFView()
     }
 
-    // MARK: - Rotación de Páginas (con Deshacer / Rehacer)
+    // MARK: - Rotación Individual y por Lotes (Todas / Pares / Impares)
 
     func rotateCurrentPage(deltaDegrees: Int) {
         guard let page = pdfView?.currentPage ?? document?.page(at: currentPageIndex) else { return }
         let oldRot = page.rotation
         let newRot = ((oldRot + deltaDegrees) % 360 + 360) % 360
         page.rotation = newRot
-        recordEdit(.rotatePage(page: page, oldRotation: oldRot, newRotation: newRot))
+        recordEdit(
+            .rotatePages(
+                changes: [(page: page, oldRotation: oldRot, newRotation: newRot)],
+                labelES: "rotación de página",
+                labelEN: "page rotation"
+            )
+        )
         pdfView?.layoutDocumentView()
         syncStateFromPDFView()
 
@@ -1070,9 +1622,92 @@ private final class PDFPreviewController: NSObject {
             : loc.text(es: "derecha", en: "right")
         showFeedback(
             loc.text(
-                es: "Página \(currentPageIndex + 1) rotada 90° a la \(directionText) (⌘S para guardar)",
-                en: "Page \(currentPageIndex + 1) rotated 90° \(directionText) (⌘S to save)"
+                es: "Página \(currentPageIndex + 1) rotada 90° a la \(directionText)",
+                en: "Page \(currentPageIndex + 1) rotated 90° \(directionText)"
             )
+        )
+    }
+
+    func batchRotatePages(deltaDegrees: Int, filter: (Int) -> Bool, labelES: String, labelEN: String) {
+        let loc = LocalizationManager.shared
+        guard let document else { return }
+
+        var changes: [(page: PDFPage, oldRotation: Int, newRotation: Int)] = []
+        for idx in 0..<document.pageCount where filter(idx) {
+            guard let page = document.page(at: idx) else { continue }
+            let oldRot = page.rotation
+            let newRot = ((oldRot + deltaDegrees) % 360 + 360) % 360
+            page.rotation = newRot
+            changes.append((page: page, oldRotation: oldRot, newRotation: newRot))
+        }
+
+        guard !changes.isEmpty else {
+            showFeedback(loc.text(es: "No hay páginas coincidentes para rotar.", en: "No matching pages to rotate."))
+            return
+        }
+
+        recordEdit(.rotatePages(changes: changes, labelES: labelES, labelEN: labelEN))
+        pdfView?.layoutDocumentView()
+        thumbnailView?.pdfView = nil
+        thumbnailView?.pdfView = pdfView
+        syncStateFromPDFView()
+        showFeedback(
+            loc.text(
+                es: "\(changes.count) páginas rotadas (\(labelES))",
+                en: "Rotated \(changes.count) pages (\(labelEN))"
+            )
+        )
+    }
+
+    // MARK: - Recorte de Márgenes (CropBox Presets & Reset)
+
+    func cropMargins(insetPoints: CGFloat, allPages: Bool) {
+        let loc = LocalizationManager.shared
+        guard let document else { return }
+
+        let indices: [Int] = allPages ? Array(0..<document.pageCount) : [currentPageIndex]
+        var changes: [(page: PDFPage, oldCrop: CGRect, newCrop: CGRect)] = []
+
+        for idx in indices {
+            guard let page = document.page(at: idx) else { continue }
+            let oldCrop = page.bounds(for: .cropBox)
+            let mediaBox = page.bounds(for: .mediaBox)
+            let targetCrop: CGRect
+            if insetPoints <= 0 {
+                targetCrop = mediaBox
+            } else {
+                let candidate = oldCrop.insetBy(dx: insetPoints, dy: insetPoints)
+                guard candidate.width >= 100, candidate.height >= 100 else { continue }
+                targetCrop = candidate
+            }
+            if targetCrop != oldCrop {
+                page.setBounds(targetCrop, for: .cropBox)
+                changes.append((page: page, oldCrop: oldCrop, newCrop: targetCrop))
+            }
+        }
+
+        guard !changes.isEmpty else {
+            showFeedback(
+                loc.text(
+                    es: "No se pudo recortar más el margen (tamaño mínimo alcanzado).",
+                    en: "Cannot crop margins further (minimum page size reached)."
+                ),
+                isError: true
+            )
+            return
+        }
+
+        let labelES = insetPoints <= 0 ? "restablecer márgenes" : "recorte de márgenes"
+        let labelEN = insetPoints <= 0 ? "reset margins" : "crop margins"
+        recordEdit(.cropPages(changes: changes, labelES: labelES, labelEN: labelEN))
+        pdfView?.layoutDocumentView()
+        thumbnailView?.pdfView = nil
+        thumbnailView?.pdfView = pdfView
+        syncStateFromPDFView()
+        showFeedback(
+            insetPoints <= 0
+                ? loc.text(es: "Márgenes restablecidos en \(changes.count) pág.", en: "Reset margins on \(changes.count) page(s)")
+                : loc.text(es: "Márgenes recortados en \(changes.count) pág.", en: "Cropped margins on \(changes.count) page(s)")
         )
     }
 
@@ -1112,8 +1747,8 @@ private final class PDFPreviewController: NSObject {
               !fullText.isEmpty else {
             showFeedback(
                 loc.text(
-                    es: "Este PDF no contiene texto seleccionable (podés copiarlo como imagen).",
-                    en: "This PDF has no selectable text (you can copy it as an image)."
+                    es: "Este PDF no contiene texto seleccionable (probá OCR o copiar como imagen).",
+                    en: "This PDF has no selectable text (try OCR or copy as image)."
                 ),
                 isError: true
             )
@@ -1141,7 +1776,7 @@ private final class PDFPreviewController: NSObject {
         )
     }
 
-    // MARK: - Anotaciones (Resaltar, Subrayar, Tachar, Nota Libre, Recuadro, Censura, Sello, Pegar)
+    // MARK: - Anotaciones (Marcado, Notas, Formas, Flechas, Adhesivas, Sellos, Marcas de Agua, Bates, Firma, Pegar)
 
     func applyMarkupToSelection(_ subtype: PDFAnnotationSubtype) {
         let loc = LocalizationManager.shared
@@ -1199,6 +1834,7 @@ private final class PDFPreviewController: NSObject {
         pdfView?.clearSelection()
         recordEdit(.addAnnotations(items: created, labelES: labelES, labelEN: labelEN))
         refreshCanvas()
+        rebuildAnnotationSummaries()
         showFeedback(
             loc.text(
                 es: "Anotación de \(labelES) aplicada (⌘S para guardar)",
@@ -1223,12 +1859,46 @@ private final class PDFPreviewController: NSObject {
         page.addAnnotation(annotation)
         recordEdit(.addAnnotations(items: [(page: page, annotation: annotation)], labelES: "nota de texto", labelEN: "text note"))
         refreshCanvas()
+        rebuildAnnotationSummaries()
         showFeedback(
             loc.text(
                 es: "Nota agregada en pág. \(currentPageIndex + 1) (⌘S para guardar)",
                 en: "Note added on page \(currentPageIndex + 1) (⌘S to save)"
             )
         )
+    }
+
+    func addStickyNoteOnCurrentPage(text rawText: String) {
+        guard let page = pdfView?.currentPage ?? document?.page(at: currentPageIndex) else { return }
+        let pageBounds = page.bounds(for: .cropBox)
+        let offset = CGFloat(annotationPlacementCounter % 6) * 26.0
+        annotationPlacementCounter += 1
+        let pt = CGPoint(
+            x: max(pageBounds.minX + 36, pageBounds.maxX - 72 - offset),
+            y: max(pageBounds.minY + 36, pageBounds.maxY - 72 - offset)
+        )
+        placeStickyNote(at: pt, on: page, customText: rawText)
+    }
+
+    private func placeStickyNote(at point: CGPoint, on page: PDFPage, customText: String? = nil) {
+        let loc = LocalizationManager.shared
+        let text = (customText ?? draftStickyNoteText).trimmingCharacters(in: .whitespacesAndNewlines)
+        let finalContents = text.isEmpty
+            ? loc.text(es: "Comentario en página \(currentPageIndex + 1)", en: "Comment on page \(currentPageIndex + 1)")
+            : text
+
+        let rect = CGRect(x: point.x - 12, y: point.y - 12, width: 24, height: 24)
+        let ann = PDFAnnotation(bounds: rect, forType: .text, withProperties: nil)
+        ann.contents = finalContents
+        ann.color = OfficeColorCodec.nsColor(fromHex: highlightColorHex) ?? NSColor.systemYellow
+        ann.iconType = .note
+        page.addAnnotation(ann)
+
+        recordEdit(.addAnnotations(items: [(page: page, annotation: ann)], labelES: "nota adhesiva", labelEN: "sticky note"))
+        setToolMode(.selectText)
+        refreshCanvas()
+        rebuildAnnotationSummaries()
+        showFeedback(loc.text(es: "Nota adhesiva colocada en pág. \(currentPageIndex + 1)", en: "Sticky note placed on page \(currentPageIndex + 1)"))
     }
 
     func addStamp(_ preset: PDFStampPreset, useSelectedColor: Bool = false) {
@@ -1238,7 +1908,11 @@ private final class PDFPreviewController: NSObject {
         let pageBounds = page.bounds(for: .cropBox)
         let text = preset.localizedStampText
         let stampFontSize = max(14, CGFloat(annotationFontSize) * 1.45)
-        let font = annotationFontFamily.nsFont(size: stampFontSize, weight: .bold)
+        let font = PreviewFontResolver.resolveNSFont(
+            familyName: annotationFontFamilyName,
+            size: stampFontSize,
+            weight: .bold
+        )
         let stampColor = useSelectedColor
             ? annotationNSColor
             : (OfficeColorCodec.nsColor(fromHex: preset.defaultHex) ?? .systemRed)
@@ -1260,6 +1934,7 @@ private final class PDFPreviewController: NSObject {
         page.addAnnotation(stamp)
         recordEdit(.addAnnotations(items: [(page: page, annotation: stamp)], labelES: "sello «\(text)»", labelEN: "“\(text)” stamp"))
         refreshCanvas()
+        rebuildAnnotationSummaries()
         showFeedback(
             loc.text(
                 es: "Sello «\(text)» agregado en pág. \(currentPageIndex + 1)",
@@ -1268,12 +1943,263 @@ private final class PDFPreviewController: NSObject {
         )
     }
 
-    private func createDrawnBoxAnnotation(mode: PDFPreviewToolMode, on page: PDFPage, bounds: CGRect) {
+    func applyWatermarkToAllPages() {
         let loc = LocalizationManager.shared
-        let ann = PDFAnnotation(bounds: bounds, forType: .square, withProperties: nil)
+        guard let document else { return }
+        let cleaned = watermarkText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return }
+
+        let font = PreviewFontResolver.resolveNSFont(
+            familyName: annotationFontFamilyName,
+            size: CGFloat(max(18, min(140, watermarkFontSize))),
+            weight: .bold
+        )
+        let color = OfficeColorCodec.nsColor(fromHex: watermarkColorHex) ?? .systemRed
+
+        var created: [(page: PDFPage, annotation: PDFAnnotation)] = []
+        for idx in 0..<document.pageCount {
+            guard let page = document.page(at: idx) else { continue }
+            let cropBounds = page.bounds(for: .cropBox)
+            let wm = PDFWatermarkAnnotation(
+                bounds: cropBounds,
+                text: cleaned,
+                font: font,
+                color: color,
+                angleDegrees: watermarkAngle,
+                opacity: watermarkOpacity
+            )
+            page.addAnnotation(wm)
+            created.append((page: page, annotation: wm))
+        }
+
+        guard !created.isEmpty else { return }
+        recordEdit(.addAnnotations(items: created, labelES: "marca de agua «\(cleaned)»", labelEN: "“\(cleaned)” watermark"))
+        refreshCanvas()
+        rebuildAnnotationSummaries()
+        showFeedback(
+            loc.text(
+                es: "Marca de agua «\(cleaned)» aplicada en \(created.count) páginas",
+                en: "Applied “\(cleaned)” watermark to \(created.count) pages"
+            )
+        )
+    }
+
+    func removeAllWatermarks() {
+        let loc = LocalizationManager.shared
+        guard let document else { return }
+        var removed: [(page: PDFPage, annotation: PDFAnnotation)] = []
+        for idx in 0..<document.pageCount {
+            guard let page = document.page(at: idx) else { continue }
+            for ann in page.annotations where ann is PDFWatermarkAnnotation || ann.userName == PDFWatermarkAnnotation.customUserName {
+                page.removeAnnotation(ann)
+                removed.append((page: page, annotation: ann))
+            }
+        }
+        guard !removed.isEmpty else {
+            showFeedback(loc.text(es: "No se encontraron marcas de agua para quitar.", en: "No watermarks found to remove."))
+            return
+        }
+        recordEdit(.removeAnnotations(items: removed, labelES: "quitar marcas de agua", labelEN: "remove watermarks"))
+        refreshCanvas()
+        rebuildAnnotationSummaries()
+        showFeedback(loc.text(es: "Marcas de agua eliminadas", en: "Removed watermarks"))
+    }
+
+    func applyPageNumbersOrBatesToAllPages() {
+        let loc = LocalizationManager.shared
+        guard let document, document.pageCount > 0 else { return }
+
+        let total = document.pageCount
+        let fontSize = CGFloat(max(8, min(28, annotationFontSize)))
+        let font = PreviewFontResolver.resolveNSFont(
+            familyName: annotationFontFamilyName,
+            size: fontSize,
+            weight: .medium
+        )
+        let color = annotationNSColor
+        let digits = max(1, min(8, batesDigits))
+
+        var created: [(page: PDFPage, annotation: PDFAnnotation)] = []
+
+        for idx in 0..<total {
+            guard let page = document.page(at: idx) else { continue }
+            let box = page.bounds(for: .cropBox)
+            let labelText: String
+            switch pageNumberMode {
+            case .pageXofY:
+                labelText = loc.text(es: "Página \(idx + 1) de \(total)", en: "Page \(idx + 1) of \(total)")
+            case .pageXOnly:
+                labelText = "\(idx + 1)"
+            case .batesStamp:
+                let num = max(0, batesStartNumber) + idx
+                let formatted = String(format: "%0\(digits)d", num)
+                labelText = "\(batesPrefix)\(formatted)"
+            }
+
+            let measured = (labelText as NSString).size(withAttributes: [.font: font])
+            let boxW = min(box.width - 36, max(72, ceil(measured.width) + 18))
+            let boxH = max(18, ceil(measured.height) + 8)
+            let marginX: CGFloat = 24
+            let marginY: CGFloat = 18
+
+            let xPos: CGFloat
+            let alignment: NSTextAlignment
+            switch pageNumberPosition {
+            case .topLeft, .bottomLeft:
+                xPos = box.minX + marginX
+                alignment = .left
+            case .topCenter, .bottomCenter:
+                xPos = box.midX - boxW * 0.5
+                alignment = .center
+            case .topRight, .bottomRight:
+                xPos = box.maxX - boxW - marginX
+                alignment = .right
+            }
+
+            let yPos: CGFloat
+            switch pageNumberPosition {
+            case .topLeft, .topCenter, .topRight:
+                yPos = box.maxY - boxH - marginY
+            case .bottomLeft, .bottomCenter, .bottomRight:
+                yPos = box.minY + marginY
+            }
+
+            let ann = PDFAnnotation(bounds: CGRect(x: xPos, y: yPos, width: boxW, height: boxH), forType: .freeText, withProperties: nil)
+            ann.userName = "MacFileExplorer.PageNumber"
+            ann.contents = labelText
+            ann.font = font
+            ann.fontColor = color
+            ann.alignment = alignment
+            ann.color = .clear
+            let border = PDFBorder()
+            border.lineWidth = 0
+            ann.border = border
+
+            page.addAnnotation(ann)
+            created.append((page: page, annotation: ann))
+        }
+
+        guard !created.isEmpty else { return }
+        let labelES = pageNumberMode == .batesStamp ? "numeración Bates" : "números de página"
+        let labelEN = pageNumberMode == .batesStamp ? "Bates stamps" : "page numbers"
+        recordEdit(.addAnnotations(items: created, labelES: labelES, labelEN: labelEN))
+        refreshCanvas()
+        rebuildAnnotationSummaries()
+        showFeedback(
+            loc.text(
+                es: "Se aplicaron \(labelES) en \(created.count) páginas",
+                en: "Applied \(labelEN) to \(created.count) pages"
+            )
+        )
+    }
+
+    func stampHandwrittenSignatureOnCurrentPage(canvasSize: CGSize) {
+        let loc = LocalizationManager.shared
+        guard let page = pdfView?.currentPage ?? document?.page(at: currentPageIndex) else { return }
+        let nonEmptyStrokes = signatureStrokes.filter { $0.count >= 2 }
+        guard !nonEmptyStrokes.isEmpty else {
+            showFeedback(loc.text(es: "Dibujá tu firma primero.", en: "Draw your signature first."), isError: true)
+            return
+        }
+
+        // Calcular bounding box ajustado de los trazos
+        var minX = CGFloat.greatestFiniteMagnitude
+        var minY = CGFloat.greatestFiniteMagnitude
+        var maxX = CGFloat.leastNormalMagnitude
+        var maxY = CGFloat.leastNormalMagnitude
+        for stroke in nonEmptyStrokes {
+            for pt in stroke {
+                minX = min(minX, pt.x)
+                minY = min(minY, pt.y)
+                maxX = max(maxX, pt.x)
+                maxY = max(maxY, pt.y)
+            }
+        }
+        let pad: CGFloat = 10
+        let contentW = max(36, (maxX - minX) + pad * 2)
+        let contentH = max(24, (maxY - minY) + pad * 2)
+        let scale: CGFloat = 3.0
+        let pixelW = max(1, Int((contentW * scale).rounded()))
+        let pixelH = max(1, Int((contentH * scale).rounded()))
+
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: pixelW,
+            pixelsHigh: pixelH,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ) else { return }
+        rep.size = NSSize(width: contentW, height: contentH)
+
+        let inkColor = OfficeColorCodec.nsColor(fromHex: signatureInkHex) ?? .black
+        NSGraphicsContext.saveGraphicsState()
+        if let ctx = NSGraphicsContext(bitmapImageRep: rep) {
+            NSGraphicsContext.current = ctx
+            let cg = ctx.cgContext
+            cg.setStrokeColor(inkColor.cgColor)
+            cg.setLineWidth(signatureLineWidth)
+            cg.setLineCap(.round)
+            cg.setLineJoin(.round)
+
+            for stroke in nonEmptyStrokes {
+                guard let first = stroke.first else { continue }
+                // SwiftUI canvas tiene Y hacia abajo; el bitmap CG tiene Y hacia arriba
+                cg.beginPath()
+                cg.move(to: CGPoint(x: first.x - minX + pad, y: contentH - (first.y - minY + pad)))
+                for pt in stroke.dropFirst() {
+                    cg.addLine(to: CGPoint(x: pt.x - minX + pad, y: contentH - (pt.y - minY + pad)))
+                }
+                cg.strokePath()
+            }
+        }
+        NSGraphicsContext.restoreGraphicsState()
+
+        let image = NSImage(size: NSSize(width: contentW, height: contentH))
+        image.addRepresentation(rep)
+
+        let pageBounds = page.bounds(for: .cropBox)
+        let targetW = min(pageBounds.width * 0.38, max(120, contentW * 0.72))
+        let targetH = max(36, targetW * (contentH / contentW))
+        let offset = CGFloat(annotationPlacementCounter % 5) * 18.0
+        annotationPlacementCounter += 1
+
+        let rect = CGRect(
+            x: max(pageBounds.minX + 32, pageBounds.maxX - targetW - 44 - offset),
+            y: pageBounds.minY + 56 + offset,
+            width: targetW,
+            height: targetH
+        )
+        let sigAnn = PDFPastedImageAnnotation(bounds: rect, image: image, isSignature: true)
+        page.addAnnotation(sigAnn)
+        recordEdit(.addAnnotations(items: [(page: page, annotation: sigAnn)], labelES: "firma manuscrita", labelEN: "handwritten signature"))
+        refreshCanvas()
+        rebuildAnnotationSummaries()
+        showFeedback(
+            loc.text(
+                es: "Firma estampada en pág. \(currentPageIndex + 1) (⌘S para guardar)",
+                en: "Signature stamped on page \(currentPageIndex + 1) (⌘S to save)"
+            )
+        )
+    }
+
+    private func createDrawnShapeAnnotation(
+        mode: PDFPreviewToolMode,
+        on page: PDFPage,
+        bounds: CGRect,
+        startPoint: CGPoint,
+        endPoint: CGPoint
+    ) {
+        let loc = LocalizationManager.shared
         let border = PDFBorder()
 
-        if mode == .drawRedact {
+        switch mode {
+        case .drawRedact:
+            let ann = PDFAnnotation(bounds: bounds, forType: .square, withProperties: nil)
             ann.color = NSColor.black
             ann.interiorColor = NSColor.black
             border.lineWidth = 1.0
@@ -1281,18 +2207,61 @@ private final class PDFPreviewController: NSObject {
             page.addAnnotation(ann)
             recordEdit(.addAnnotations(items: [(page: page, annotation: ann)], labelES: "recuadro de censura", labelEN: "redaction box"))
             showFeedback(loc.text(es: "Censura aplicada en pág. \(currentPageIndex + 1)", en: "Redaction applied on page \(currentPageIndex + 1)"))
-        } else {
+
+        case .drawRectangle:
+            let ann = PDFAnnotation(bounds: bounds, forType: .square, withProperties: nil)
             ann.color = annotationNSColor
             ann.interiorColor = annotationNSColor.withAlphaComponent(0.08)
             border.lineWidth = 2.0
             ann.border = border
             page.addAnnotation(ann)
-            recordEdit(.addAnnotations(items: [(page: page, annotation: ann)], labelES: "recuadro", labelEN: "rectangle box"))
+            recordEdit(.addAnnotations(items: [(page: page, annotation: ann)], labelES: "recuadro", labelEN: "rectangle"))
             showFeedback(loc.text(es: "Recuadro agregado en pág. \(currentPageIndex + 1)", en: "Rectangle added on page \(currentPageIndex + 1)"))
+
+        case .drawCircle:
+            let ann = PDFAnnotation(bounds: bounds, forType: .circle, withProperties: nil)
+            ann.color = annotationNSColor
+            ann.interiorColor = annotationNSColor.withAlphaComponent(0.08)
+            border.lineWidth = 2.0
+            ann.border = border
+            page.addAnnotation(ann)
+            recordEdit(.addAnnotations(items: [(page: page, annotation: ann)], labelES: "círculo/elipse", labelEN: "circle/ellipse"))
+            showFeedback(loc.text(es: "Elipse agregada en pág. \(currentPageIndex + 1)", en: "Ellipse added on page \(currentPageIndex + 1)"))
+
+        case .drawLine, .drawArrow:
+            let pad: CGFloat = 12
+            let lineBounds = CGRect(
+                x: min(startPoint.x, endPoint.x) - pad,
+                y: min(startPoint.y, endPoint.y) - pad,
+                width: abs(endPoint.x - startPoint.x) + pad * 2,
+                height: abs(endPoint.y - startPoint.y) + pad * 2
+            )
+            let ann = PDFAnnotation(bounds: lineBounds, forType: .line, withProperties: nil)
+            ann.startPoint = CGPoint(x: startPoint.x - lineBounds.minX, y: startPoint.y - lineBounds.minY)
+            ann.endPoint = CGPoint(x: endPoint.x - lineBounds.minX, y: endPoint.y - lineBounds.minY)
+            ann.startLineStyle = .none
+            ann.endLineStyle = (mode == .drawArrow) ? .openArrow : .none
+            ann.color = annotationNSColor
+            border.lineWidth = 2.2
+            ann.border = border
+            page.addAnnotation(ann)
+            let labelES = (mode == .drawArrow) ? "flecha" : "línea"
+            let labelEN = (mode == .drawArrow) ? "arrow" : "line"
+            recordEdit(.addAnnotations(items: [(page: page, annotation: ann)], labelES: labelES, labelEN: labelEN))
+            showFeedback(
+                loc.text(
+                    es: "\(mode == .drawArrow ? "Flecha" : "Línea") agregada en pág. \(currentPageIndex + 1)",
+                    en: "\(mode == .drawArrow ? "Arrow" : "Line") added on page \(currentPageIndex + 1)"
+                )
+            )
+
+        default:
+            break
         }
 
         setToolMode(.selectText)
         refreshCanvas()
+        rebuildAnnotationSummaries()
     }
 
     func pasteFromClipboardIntoCurrentPage() {
@@ -1301,7 +2270,6 @@ private final class PDFPreviewController: NSObject {
         let pb = NSPasteboard.general
         let pageBounds = page.bounds(for: .cropBox)
 
-        // 1. Imagen en el portapapeles -> anotación de imagen nítida
         if let image = NSImage(pasteboard: pb), image.size.width > 1, image.size.height > 1 {
             let maxW = pageBounds.width * 0.48
             let maxH = pageBounds.height * 0.42
@@ -1321,6 +2289,7 @@ private final class PDFPreviewController: NSObject {
             page.addAnnotation(annotation)
             recordEdit(.addAnnotations(items: [(page: page, annotation: annotation)], labelES: "imagen pegada", labelEN: "pasted image"))
             refreshCanvas()
+            rebuildAnnotationSummaries()
             showFeedback(
                 loc.text(
                     es: "Imagen pegada en pág. \(currentPageIndex + 1) (⌘S para guardar)",
@@ -1330,7 +2299,6 @@ private final class PDFPreviewController: NSObject {
             return
         }
 
-        // 2. Texto completo en el portapapeles (sin truncado de 420 caracteres, usando Fuente/Tamaño/Color seleccionados)
         if let rawText = pb.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines),
            !rawText.isEmpty {
             let annotation = buildFreeTextAnnotation(
@@ -1341,10 +2309,11 @@ private final class PDFPreviewController: NSObject {
             page.addAnnotation(annotation)
             recordEdit(.addAnnotations(items: [(page: page, annotation: annotation)], labelES: "texto pegado", labelEN: "pasted text"))
             refreshCanvas()
+            rebuildAnnotationSummaries()
             showFeedback(
                 loc.text(
-                    es: "Texto pegado (\(rawText.count) car.) en pág. \(currentPageIndex + 1) (⌘S para guardar)",
-                    en: "Text pasted (\(rawText.count) chars) on page \(currentPageIndex + 1) (⌘S to save)"
+                    es: "Texto pegado (\(rawText.count) car.) en pág. \(currentPageIndex + 1)",
+                    en: "Text pasted (\(rawText.count) chars) on page \(currentPageIndex + 1)"
                 )
             )
             return
@@ -1361,7 +2330,11 @@ private final class PDFPreviewController: NSObject {
 
     private func buildFreeTextAnnotation(text: String, on page: PDFPage, withCardBackground: Bool) -> PDFAnnotation {
         let pageBounds = page.bounds(for: .cropBox)
-        let font = annotationFontFamily.nsFont(size: CGFloat(annotationFontSize), weight: .regular)
+        let font = PreviewFontResolver.resolveNSFont(
+            familyName: annotationFontFamilyName,
+            size: CGFloat(annotationFontSize),
+            weight: .regular
+        )
         let maxBoxWidth = max(180, min(pageBounds.width - 56, 380))
         let maxBoxHeight = max(60, pageBounds.height - 64)
 
@@ -1398,7 +2371,274 @@ private final class PDFPreviewController: NSObject {
         return annotation
     }
 
-    // MARK: - Gestión de Páginas (Insertar en Blanco, Duplicar, Eliminar, Extraer a PDF)
+    // MARK: - Gestión y Reordenación de Páginas (Mover, Invertir, Unir PDF, Dividir Rango, Aplanar)
+
+    func moveCurrentPage(offset: Int) {
+        let loc = LocalizationManager.shared
+        guard let document, document.pageCount > 1 else { return }
+        let fromIdx = currentPageIndex
+        let toIdx = fromIdx + offset
+        guard toIdx >= 0, toIdx < document.pageCount else { return }
+
+        document.exchangePage(at: fromIdx, withPageAt: toIdx)
+        recordEdit(.movePage(fromIndex: fromIdx, toIndex: toIdx))
+        refreshStructureAndGo(toPageIndex: toIdx)
+        showFeedback(
+            loc.text(
+                es: "Página movida a la posición \(toIdx + 1)",
+                en: "Moved page to position \(toIdx + 1)"
+            )
+        )
+    }
+
+    func reverseAllPagesOrder() {
+        let loc = LocalizationManager.shared
+        guard let document, document.pageCount > 1 else { return }
+        reversePagesInPlace(document)
+        recordEdit(.reversePages)
+        let newIdx = max(0, document.pageCount - 1 - currentPageIndex)
+        refreshStructureAndGo(toPageIndex: newIdx)
+        showFeedback(
+            loc.text(
+                es: "Orden de las \(document.pageCount) páginas invertido",
+                en: "Reversed order of all \(document.pageCount) pages"
+            )
+        )
+    }
+
+    private func reversePagesInPlace(_ document: PDFDocument) {
+        let count = document.pageCount
+        guard count > 1 else { return }
+        for i in 0..<(count / 2) {
+            document.exchangePage(at: i, withPageAt: count - 1 - i)
+        }
+    }
+
+    func mergeAnotherPDF(at position: PDFMergePosition) {
+        let loc = LocalizationManager.shared
+        guard let document else { return }
+
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.pdf]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.title = loc.text(es: "Seleccionar PDF para unir / insertar", en: "Choose PDF to Merge / Insert")
+        panel.directoryURL = fileURL?.deletingLastPathComponent()
+
+        guard panel.runModal() == .OK, let externalURL = panel.url else { return }
+        guard let externalDoc = PDFDocument(url: externalURL),
+              externalDoc.pageCount > 0,
+              let externalData = externalDoc.dataRepresentation(),
+              let cleanCopy = PDFDocument(data: externalData) else {
+            showFeedback(
+                loc.text(es: "No se pudo leer el PDF seleccionado.", en: "Could not read the selected PDF."),
+                isError: true
+            )
+            return
+        }
+
+        let startIndex: Int
+        switch position {
+        case .beforeCurrent:
+            startIndex = max(0, min(document.pageCount, currentPageIndex))
+        case .afterCurrent:
+            startIndex = max(0, min(document.pageCount, currentPageIndex + 1))
+        case .atEnd:
+            startIndex = document.pageCount
+        }
+
+        var insertedPages: [PDFPage] = []
+        for idx in 0..<cleanCopy.pageCount {
+            if let page = cleanCopy.page(at: idx) {
+                insertedPages.append(page)
+            }
+        }
+        guard !insertedPages.isEmpty else { return }
+
+        for (offset, page) in insertedPages.enumerated() {
+            document.insert(page, at: startIndex + offset)
+        }
+
+        recordEdit(
+            .insertPages(
+                pages: insertedPages,
+                startIndex: startIndex,
+                labelES: "unir PDF (\(insertedPages.count) págs.)",
+                labelEN: "merge PDF (\(insertedPages.count) pages)"
+            )
+        )
+        refreshStructureAndGo(toPageIndex: startIndex)
+        showFeedback(
+            loc.text(
+                es: "Insertadas \(insertedPages.count) páginas de \(externalURL.lastPathComponent)",
+                en: "Inserted \(insertedPages.count) pages from \(externalURL.lastPathComponent)"
+            )
+        )
+    }
+
+    func parsePageRangeIndices(_ raw: String) -> [Int] {
+        guard pageCount > 0 else { return [] }
+        var result: [Int] = []
+        var seen = Set<Int>()
+        let parts = raw.split(separator: ",")
+
+        for part in parts {
+            let token = part.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !token.isEmpty else { continue }
+            if token.contains("-") {
+                let bounds = token.split(separator: "-").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                if bounds.count == 2, let a = Int(bounds[0]), let b = Int(bounds[1]) {
+                    let lo = max(1, min(pageCount, min(a, b)))
+                    let hi = max(1, min(pageCount, max(a, b)))
+                    let sequence: [Int] = a <= b ? Array(lo...hi) : Array((lo...hi).reversed())
+                    for p in sequence {
+                        let idx = p - 1
+                        if seen.insert(idx).inserted {
+                            result.append(idx)
+                        }
+                    }
+                }
+            } else if let single = Int(token), single >= 1, single <= pageCount {
+                let idx = single - 1
+                if seen.insert(idx).inserted {
+                    result.append(idx)
+                }
+            }
+        }
+        return result
+    }
+
+    func splitAndExtractPageRange() {
+        let loc = LocalizationManager.shared
+        guard let document else { return }
+        let indices = parsePageRangeIndices(splitRangeInput)
+        guard !indices.isEmpty else {
+            showFeedback(
+                loc.text(
+                    es: "Rango inválido. Usá el formato ej: 1-3, 5 (máx. \(pageCount)).",
+                    en: "Invalid page range. Use format e.g. 1-3, 5 (max \(pageCount))."
+                ),
+                isError: true
+            )
+            return
+        }
+
+        guard let fullData = buildExportPDFData(from: document),
+              let sourceDoc = PDFDocument(data: fullData) else {
+            showFeedback(loc.text(es: "No se pudo preparar el documento.", en: "Could not prepare document."), isError: true)
+            return
+        }
+
+        let extractedDoc = PDFDocument()
+        for (destIdx, srcIdx) in indices.enumerated() {
+            if let page = sourceDoc.page(at: srcIdx) {
+                extractedDoc.insert(page, at: destIdx)
+            }
+        }
+        guard let outData = extractedDoc.dataRepresentation() else { return }
+
+        let baseName = fileURL?.deletingPathExtension().lastPathComponent ?? "Document"
+        let safeTag = splitRangeInput
+            .replacingOccurrences(of: " ", with: "")
+            .replacingOccurrences(of: ",", with: "_")
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.pdf]
+        panel.nameFieldStringValue = "\(baseName)_pages_\(safeTag).pdf"
+        panel.title = loc.text(es: "Extraer rango de páginas a PDF", en: "Extract Page Range to PDF")
+        panel.directoryURL = fileURL?.deletingLastPathComponent()
+
+        guard panel.runModal() == .OK, let destinationURL = panel.url else { return }
+
+        do {
+            try outData.write(to: destinationURL, options: .atomic)
+            showFeedback(
+                loc.text(
+                    es: "Extraídas \(indices.count) páginas en \(destinationURL.lastPathComponent)",
+                    en: "Extracted \(indices.count) pages to \(destinationURL.lastPathComponent)"
+                )
+            )
+        } catch {
+            showFeedback(
+                loc.text(
+                    es: "Error al guardar el rango: \(error.localizedDescription)",
+                    en: "Could not save extracted range: \(error.localizedDescription)"
+                ),
+                isError: true
+            )
+        }
+    }
+
+    func flattenAllAnnotations() {
+        let loc = LocalizationManager.shared
+        guard let document, document.pageCount > 0 else { return }
+
+        var oldPages: [PDFPage] = []
+        var flattenedPages: [PDFPage] = []
+
+        for idx in 0..<document.pageCount {
+            guard let page = document.page(at: idx) else { continue }
+            oldPages.append(page)
+
+            var mediaBox = page.bounds(for: .mediaBox)
+            let cropBox = page.bounds(for: .cropBox)
+            let pdfData = NSMutableData()
+            guard mediaBox.width > 0, mediaBox.height > 0,
+                  let consumer = CGDataConsumer(data: pdfData as CFMutableData),
+                  let ctx = CGContext(consumer: consumer, mediaBox: &mediaBox, nil) else {
+                flattenedPages.append(page)
+                continue
+            }
+
+            var pageInfo: [CFString: Any] = [
+                kCGPDFContextMediaBox: Data(bytes: &mediaBox, count: MemoryLayout<CGRect>.size)
+            ]
+            if cropBox != mediaBox {
+                var cropCopy = cropBox
+                pageInfo[kCGPDFContextCropBox] = Data(bytes: &cropCopy, count: MemoryLayout<CGRect>.size)
+            }
+
+            ctx.beginPDFPage(pageInfo as CFDictionary)
+            // Dibuja el contenido real de la página + TODAS las anotaciones (nativas y personalizadas)
+            page.draw(with: .mediaBox, to: ctx)
+            ctx.endPDFPage()
+            ctx.closePDF()
+
+            if let flatDoc = PDFDocument(data: pdfData as Data),
+               let flatPage = flatDoc.page(at: 0) {
+                flatPage.rotation = page.rotation
+                flattenedPages.append(flatPage)
+            } else {
+                flattenedPages.append(page)
+            }
+        }
+
+        replaceDocumentPages(with: flattenedPages)
+        recordEdit(
+            .replaceAllPages(
+                oldPages: oldPages,
+                newPages: flattenedPages,
+                labelES: "aplanar anotaciones",
+                labelEN: "flatten annotations"
+            )
+        )
+        refreshStructureAndGo(toPageIndex: min(currentPageIndex, max(0, flattenedPages.count - 1)))
+        showFeedback(
+            loc.text(
+                es: "Todas las anotaciones fueron aplanadas en \(flattenedPages.count) páginas (⌘S para guardar)",
+                en: "Flattened all annotations across \(flattenedPages.count) pages (⌘S to save)"
+            )
+        )
+    }
+
+    private func replaceDocumentPages(with pages: [PDFPage]) {
+        guard let document else { return }
+        while document.pageCount > 0 {
+            document.removePage(at: document.pageCount - 1)
+        }
+        for (idx, page) in pages.enumerated() {
+            document.insert(page, at: idx)
+        }
+    }
 
     func insertBlankPageAfterCurrent() {
         let loc = LocalizationManager.shared
@@ -1410,7 +2650,7 @@ private final class PDFPreviewController: NSObject {
 
         let insertIndex = min(document.pageCount, currentPageIndex + 1)
         document.insert(blankPage, at: insertIndex)
-        recordEdit(.insertPage(page: blankPage, index: insertIndex, labelES: "página en blanco", labelEN: "blank page"))
+        recordEdit(.insertPages(pages: [blankPage], startIndex: insertIndex, labelES: "página en blanco", labelEN: "blank page"))
         refreshStructureAndGo(toPageIndex: insertIndex)
         showFeedback(
             loc.text(
@@ -1433,7 +2673,7 @@ private final class PDFPreviewController: NSObject {
         let sourcePageNumber = currentPageIndex + 1
         let insertIndex = min(document.pageCount, currentPageIndex + 1)
         document.insert(duplicatedPage, at: insertIndex)
-        recordEdit(.insertPage(page: duplicatedPage, index: insertIndex, labelES: "página duplicada", labelEN: "duplicated page"))
+        recordEdit(.insertPages(pages: [duplicatedPage], startIndex: insertIndex, labelES: "página duplicada", labelEN: "duplicated page"))
         refreshStructureAndGo(toPageIndex: insertIndex)
         showFeedback(
             loc.text(
@@ -1527,7 +2767,7 @@ private final class PDFPreviewController: NSObject {
         return PDFDocument(data: pdfData as Data)?.page(at: 0)
     }
 
-    // MARK: - Deshacer / Rehacer Unificado (Anotaciones, Rotaciones y Gestión de Páginas)
+    // MARK: - Deshacer / Rehacer Unificado
 
     private func recordEdit(_ action: PDFUndoAction) {
         if let marker = savedUndoMarker, undoStack.count < marker {
@@ -1556,16 +2796,42 @@ private final class PDFPreviewController: NSObject {
                 entry.page.removeAnnotation(entry.annotation)
             }
             refreshCanvas()
+            rebuildAnnotationSummaries()
 
-        case let .rotatePage(page, oldRotation, _):
-            page.rotation = oldRotation
+        case let .removeAnnotations(items, _, _):
+            for entry in items {
+                entry.page.addAnnotation(entry.annotation)
+            }
+            refreshCanvas()
+            rebuildAnnotationSummaries()
+
+        case let .rotatePages(changes, _, _):
+            for entry in changes {
+                entry.page.rotation = entry.oldRotation
+            }
             pdfView?.layoutDocumentView()
+            thumbnailView?.pdfView = nil
+            thumbnailView?.pdfView = pdfView
             syncStateFromPDFView()
 
-        case let .insertPage(_, index, _, _):
-            if let document, index >= 0, index < document.pageCount {
-                document.removePage(at: index)
-                refreshStructureAndGo(toPageIndex: max(0, min(document.pageCount - 1, index - 1)))
+        case let .cropPages(changes, _, _):
+            for entry in changes {
+                entry.page.setBounds(entry.oldCrop, for: .cropBox)
+            }
+            pdfView?.layoutDocumentView()
+            thumbnailView?.pdfView = nil
+            thumbnailView?.pdfView = pdfView
+            syncStateFromPDFView()
+
+        case let .insertPages(pages, startIndex, _, _):
+            if let document {
+                for offset in (0..<pages.count).reversed() {
+                    let idx = startIndex + offset
+                    if idx >= 0, idx < document.pageCount {
+                        document.removePage(at: idx)
+                    }
+                }
+                refreshStructureAndGo(toPageIndex: max(0, min(document.pageCount - 1, startIndex - 1)))
             }
 
         case let .deletePage(page, index):
@@ -1574,6 +2840,22 @@ private final class PDFPreviewController: NSObject {
                 document.insert(page, at: targetIdx)
                 refreshStructureAndGo(toPageIndex: targetIdx)
             }
+
+        case let .movePage(fromIndex, toIndex):
+            if let document, fromIndex < document.pageCount, toIndex < document.pageCount {
+                document.exchangePage(at: toIndex, withPageAt: fromIndex)
+                refreshStructureAndGo(toPageIndex: fromIndex)
+            }
+
+        case .reversePages:
+            if let document {
+                reversePagesInPlace(document)
+                refreshStructureAndGo(toPageIndex: max(0, document.pageCount - 1 - currentPageIndex))
+            }
+
+        case let .replaceAllPages(oldPages, _, _, _):
+            replaceDocumentPages(with: oldPages)
+            refreshStructureAndGo(toPageIndex: min(currentPageIndex, max(0, oldPages.count - 1)))
         }
 
         redoStack.append(action)
@@ -1591,17 +2873,40 @@ private final class PDFPreviewController: NSObject {
                 entry.page.addAnnotation(entry.annotation)
             }
             refreshCanvas()
+            rebuildAnnotationSummaries()
 
-        case let .rotatePage(page, _, newRotation):
-            page.rotation = newRotation
+        case let .removeAnnotations(items, _, _):
+            for entry in items.reversed() {
+                entry.page.removeAnnotation(entry.annotation)
+            }
+            refreshCanvas()
+            rebuildAnnotationSummaries()
+
+        case let .rotatePages(changes, _, _):
+            for entry in changes {
+                entry.page.rotation = entry.newRotation
+            }
             pdfView?.layoutDocumentView()
+            thumbnailView?.pdfView = nil
+            thumbnailView?.pdfView = pdfView
             syncStateFromPDFView()
 
-        case let .insertPage(page, index, _, _):
+        case let .cropPages(changes, _, _):
+            for entry in changes {
+                entry.page.setBounds(entry.newCrop, for: .cropBox)
+            }
+            pdfView?.layoutDocumentView()
+            thumbnailView?.pdfView = nil
+            thumbnailView?.pdfView = pdfView
+            syncStateFromPDFView()
+
+        case let .insertPages(pages, startIndex, _, _):
             if let document {
-                let targetIdx = max(0, min(document.pageCount, index))
-                document.insert(page, at: targetIdx)
-                refreshStructureAndGo(toPageIndex: targetIdx)
+                for (offset, page) in pages.enumerated() {
+                    let targetIdx = max(0, min(document.pageCount, startIndex + offset))
+                    document.insert(page, at: targetIdx)
+                }
+                refreshStructureAndGo(toPageIndex: min(document.pageCount - 1, startIndex))
             }
 
         case let .deletePage(_, index):
@@ -1609,6 +2914,22 @@ private final class PDFPreviewController: NSObject {
                 document.removePage(at: index)
                 refreshStructureAndGo(toPageIndex: max(0, min(document.pageCount - 1, index)))
             }
+
+        case let .movePage(fromIndex, toIndex):
+            if let document, fromIndex < document.pageCount, toIndex < document.pageCount {
+                document.exchangePage(at: fromIndex, withPageAt: toIndex)
+                refreshStructureAndGo(toPageIndex: toIndex)
+            }
+
+        case .reversePages:
+            if let document {
+                reversePagesInPlace(document)
+                refreshStructureAndGo(toPageIndex: max(0, document.pageCount - 1 - currentPageIndex))
+            }
+
+        case let .replaceAllPages(_, newPages, _, _):
+            replaceDocumentPages(with: newPages)
+            refreshStructureAndGo(toPageIndex: min(currentPageIndex, max(0, newPages.count - 1)))
         }
 
         undoStack.append(action)
@@ -1616,7 +2937,7 @@ private final class PDFPreviewController: NSObject {
         showFeedback(loc.text(es: "Rehecho: \(action.localizedLabel)", en: "Redid: \(action.localizedLabel)"))
     }
 
-    // MARK: - Guardado Seguro sin Mutar el Documento Vivo (Guardar ⌘S y Guardar como… ⇧⌘S)
+    // MARK: - Guardado Seguro, Comprimido y Encriptado (sin mutar el documento vivo)
 
     func saveDocumentChanges() {
         let loc = LocalizationManager.shared
@@ -1637,7 +2958,6 @@ private final class PDFPreviewController: NSObject {
             updateDirtyFlag()
             showFeedback(loc.text(es: "PDF guardado correctamente", en: "PDF saved successfully"))
         } catch {
-            // El documento vivo y la pila de Deshacer permanecen 100% intactos si falla la escritura
             showFeedback(
                 loc.text(
                     es: "No se pudo guardar el PDF (puede ser de solo lectura). Probá «Guardar como…».",
@@ -1662,10 +2982,7 @@ private final class PDFPreviewController: NSObject {
         guard panel.runModal() == .OK, let destinationURL = panel.url else { return }
 
         guard let exportData = buildExportPDFData(from: document) else {
-            showFeedback(
-                loc.text(es: "No se pudo serializar el PDF.", en: "Could not serialize PDF."),
-                isError: true
-            )
+            showFeedback(loc.text(es: "No se pudo serializar el PDF.", en: "Could not serialize PDF."), isError: true)
             return
         }
 
@@ -1693,7 +3010,221 @@ private final class PDFPreviewController: NSObject {
         }
     }
 
-    /// Genera los bytes finales del PDF consolidando las anotaciones de imagen y sellos personalizados
+    func saveCompressedPDF() {
+        let loc = LocalizationManager.shared
+        guard let document, document.pageCount > 0 else { return }
+
+        let baseName = fileURL?.deletingPathExtension().lastPathComponent ?? "Document"
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.pdf]
+        panel.nameFieldStringValue = "\(baseName)_compressed.pdf"
+        panel.title = loc.text(es: "Guardar PDF comprimido…", en: "Save Compressed PDF…")
+        panel.directoryURL = fileURL?.deletingLastPathComponent()
+
+        guard panel.runModal() == .OK, let destinationURL = panel.url else { return }
+
+        let scale = CGFloat(max(72, min(220, compressDPI)) / 72.0)
+        let quality = max(0.25, min(0.95, compressJPEGQuality))
+        let pdfData = NSMutableData()
+        guard let consumer = CGDataConsumer(data: pdfData as CFMutableData),
+              let firstPage = document.page(at: 0) else { return }
+
+        var initialBox = firstPage.bounds(for: .cropBox)
+        guard let ctx = CGContext(consumer: consumer, mediaBox: &initialBox, nil) else { return }
+
+        for idx in 0..<document.pageCount {
+            guard let page = document.page(at: idx) else { continue }
+            let crop = page.bounds(for: .cropBox)
+            let isSideways = (page.rotation == 90 || page.rotation == 270)
+            let outW = isSideways ? crop.height : crop.width
+            let outH = isSideways ? crop.width : crop.height
+            guard outW > 0, outH > 0 else { continue }
+
+            guard let rendered = renderPageToImage(page, scale: scale),
+                  let tiff = rendered.tiffRepresentation,
+                  let rep = NSBitmapImageRep(data: tiff),
+                  let jpegData = rep.representation(using: .jpeg, properties: [.compressionFactor: NSNumber(value: quality)]),
+                  let jpegImg = NSImage(data: jpegData)?.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+                continue
+            }
+
+            var pageBox = CGRect(x: 0, y: 0, width: outW, height: outH)
+            let pageInfo: [CFString: Any] = [
+                kCGPDFContextMediaBox: Data(bytes: &pageBox, count: MemoryLayout<CGRect>.size)
+            ]
+            ctx.beginPDFPage(pageInfo as CFDictionary)
+            ctx.interpolationQuality = .high
+            ctx.draw(jpegImg, in: pageBox)
+            ctx.endPDFPage()
+        }
+        ctx.closePDF()
+
+        let finalData = pdfData as Data
+        do {
+            try finalData.write(to: destinationURL, options: .atomic)
+            let origSize = fileSizeBytes > 0 ? fileSizeBytes : Int64(document.dataRepresentation()?.count ?? finalData.count)
+            let newSize = Int64(finalData.count)
+            let origText = ByteCountFormatter.string(fromByteCount: origSize, countStyle: .file)
+            let newText = ByteCountFormatter.string(fromByteCount: newSize, countStyle: .file)
+            let pctDelta = origSize > 0 ? Int(((Double(origSize - newSize) / Double(origSize)) * 100.0).rounded()) : 0
+            let deltaLabel = pctDelta >= 0 ? "-\(pctDelta)%" : "+\(abs(pctDelta))%"
+            showFeedback(
+                loc.text(
+                    es: "Comprimido: \(origText) → \(newText) (\(deltaLabel))",
+                    en: "Compressed: \(origText) → \(newText) (\(deltaLabel))"
+                )
+            )
+        } catch {
+            showFeedback(
+                loc.text(
+                    es: "Error al guardar PDF comprimido: \(error.localizedDescription)",
+                    en: "Could not save compressed PDF: \(error.localizedDescription)"
+                ),
+                isError: true
+            )
+        }
+    }
+
+    func saveEncryptedPDF() -> Bool {
+        let loc = LocalizationManager.shared
+        guard let document else { return false }
+
+        let userPwd = encryptUserPassword
+        let confirmPwd = encryptConfirmPassword
+        let ownerPwd = encryptOwnerPassword.isEmpty ? userPwd : encryptOwnerPassword
+
+        guard !userPwd.isEmpty else {
+            showFeedback(loc.text(es: "Ingresá una contraseña de apertura.", en: "Enter a password to protect the PDF."), isError: true)
+            return false
+        }
+        guard userPwd == confirmPwd else {
+            showFeedback(loc.text(es: "Las contraseñas no coinciden.", en: "Passwords do not match."), isError: true)
+            return false
+        }
+
+        guard let exportData = buildExportPDFData(from: document),
+              let exportDoc = PDFDocument(data: exportData) else {
+            showFeedback(loc.text(es: "No se pudo preparar el PDF para encriptar.", en: "Could not prepare PDF for encryption."), isError: true)
+            return false
+        }
+
+        let baseName = fileURL?.deletingPathExtension().lastPathComponent ?? "Document"
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.pdf]
+        panel.nameFieldStringValue = "\(baseName)_protected.pdf"
+        panel.title = loc.text(es: "Guardar PDF protegido con contraseña…", en: "Save Password-Protected PDF…")
+        panel.directoryURL = fileURL?.deletingLastPathComponent()
+
+        guard panel.runModal() == .OK, let destinationURL = panel.url else { return false }
+
+        let options: [PDFDocumentWriteOption: Any] = [
+            .userPasswordOption: userPwd,
+            .ownerPasswordOption: ownerPwd
+        ]
+
+        if exportDoc.write(to: destinationURL, withOptions: options) {
+            encryptUserPassword = ""
+            encryptOwnerPassword = ""
+            encryptConfirmPassword = ""
+            showFeedback(
+                loc.text(
+                    es: "PDF encriptado guardado en \(destinationURL.lastPathComponent)",
+                    en: "Encrypted PDF saved to \(destinationURL.lastPathComponent)"
+                )
+            )
+            return true
+        } else {
+            showFeedback(
+                loc.text(es: "No se pudo guardar el PDF encriptado.", en: "Could not save encrypted PDF."),
+                isError: true
+            )
+            return false
+        }
+    }
+
+    func exportGrayscalePDF() {
+        let loc = LocalizationManager.shared
+        guard let document, document.pageCount > 0 else { return }
+
+        let baseName = fileURL?.deletingPathExtension().lastPathComponent ?? "Document"
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.pdf]
+        panel.nameFieldStringValue = "\(baseName)_grayscale.pdf"
+        panel.title = loc.text(es: "Exportar PDF en escala de grises…", en: "Export Grayscale PDF…")
+        panel.directoryURL = fileURL?.deletingLastPathComponent()
+
+        guard panel.runModal() == .OK, let destinationURL = panel.url else { return }
+
+        let scale: CGFloat = 2.0
+        let graySpace = CGColorSpaceCreateDeviceGray()
+        let pdfData = NSMutableData()
+        guard let consumer = CGDataConsumer(data: pdfData as CFMutableData),
+              let firstPage = document.page(at: 0) else { return }
+        var initBox = firstPage.bounds(for: .cropBox)
+        guard let pdfCtx = CGContext(consumer: consumer, mediaBox: &initBox, nil) else { return }
+
+        for idx in 0..<document.pageCount {
+            guard let page = document.page(at: idx) else { continue }
+            let crop = page.bounds(for: .cropBox)
+            let isSideways = (page.rotation == 90 || page.rotation == 270)
+            let outW = isSideways ? crop.height : crop.width
+            let outH = isSideways ? crop.width : crop.height
+            guard outW > 0, outH > 0 else { continue }
+
+            let pixelW = max(1, Int((outW * scale).rounded()))
+            let pixelH = max(1, Int((outH * scale).rounded()))
+
+            guard let rendered = renderPageToImage(page, scale: scale),
+                  let colorCG = rendered.cgImage(forProposedRect: nil, context: nil, hints: nil),
+                  let grayCtx = CGContext(
+                    data: nil,
+                    width: pixelW,
+                    height: pixelH,
+                    bitsPerComponent: 8,
+                    bytesPerRow: 0,
+                    space: graySpace,
+                    bitmapInfo: CGImageAlphaInfo.none.rawValue
+                  ) else {
+                continue
+            }
+
+            grayCtx.setFillColor(gray: 1.0, alpha: 1.0)
+            grayCtx.fill(CGRect(x: 0, y: 0, width: pixelW, height: pixelH))
+            grayCtx.interpolationQuality = .high
+            grayCtx.draw(colorCG, in: CGRect(x: 0, y: 0, width: pixelW, height: pixelH))
+
+            guard let grayImage = grayCtx.makeImage() else { continue }
+            var pageBox = CGRect(x: 0, y: 0, width: outW, height: outH)
+            let pageInfo: [CFString: Any] = [
+                kCGPDFContextMediaBox: Data(bytes: &pageBox, count: MemoryLayout<CGRect>.size)
+            ]
+            pdfCtx.beginPDFPage(pageInfo as CFDictionary)
+            pdfCtx.interpolationQuality = .high
+            pdfCtx.draw(grayImage, in: pageBox)
+            pdfCtx.endPDFPage()
+        }
+        pdfCtx.closePDF()
+
+        do {
+            try (pdfData as Data).write(to: destinationURL, options: .atomic)
+            showFeedback(
+                loc.text(
+                    es: "PDF en escala de grises guardado en \(destinationURL.lastPathComponent)",
+                    en: "Grayscale PDF saved to \(destinationURL.lastPathComponent)"
+                )
+            )
+        } catch {
+            showFeedback(
+                loc.text(
+                    es: "No se pudo exportar en escala de grises: \(error.localizedDescription)",
+                    en: "Could not export grayscale PDF: \(error.localizedDescription)"
+                ),
+                isError: true
+            )
+        }
+    }
+
+    /// Genera los bytes finales del PDF consolidando las anotaciones personalizadas (imágenes, firmas, sellos y marcas de agua)
     /// en una **copia temporal aislada**, sin mutar jamás `document` ni alterar el historial de Deshacer/Rehacer.
     private func buildExportPDFData(from liveDoc: PDFDocument) -> Data? {
         guard let rawData = liveDoc.dataRepresentation(),
@@ -1711,13 +3242,15 @@ private final class PDFPreviewController: NSObject {
 
             let customImages = livePage.annotations.compactMap { $0 as? PDFPastedImageAnnotation }
             let customStamps = livePage.annotations.compactMap { $0 as? PDFStampAnnotation }
-            guard !customImages.isEmpty || !customStamps.isEmpty else { continue }
+            let customWatermarks = livePage.annotations.compactMap { $0 as? PDFWatermarkAnnotation }
+            guard !customImages.isEmpty || !customStamps.isEmpty || !customWatermarks.isEmpty else { continue }
 
             guard let bakedPage = bakeCustomAnnotations(
                 livePage: livePage,
                 exportPage: exportPage,
                 customImages: customImages,
-                customStamps: customStamps
+                customStamps: customStamps,
+                customWatermarks: customWatermarks
             ) else {
                 continue
             }
@@ -1747,7 +3280,8 @@ private final class PDFPreviewController: NSObject {
         livePage: PDFPage,
         exportPage: PDFPage,
         customImages: [PDFPastedImageAnnotation],
-        customStamps: [PDFStampAnnotation]
+        customStamps: [PDFStampAnnotation],
+        customWatermarks: [PDFWatermarkAnnotation]
     ) -> PDFPage? {
         var mediaBox = livePage.bounds(for: .mediaBox)
         let cropBox = livePage.bounds(for: .cropBox)
@@ -1774,6 +3308,9 @@ private final class PDFPreviewController: NSObject {
             pdfContext.setFillColor(NSColor.white.cgColor)
             pdfContext.fill(mediaBox)
         }
+        for wmAnn in customWatermarks {
+            wmAnn.drawArtwork(in: pdfContext)
+        }
         for imgAnn in customImages {
             imgAnn.drawArtwork(in: pdfContext)
         }
@@ -1791,7 +3328,9 @@ private final class PDFPreviewController: NSObject {
         bakedPage.rotation = livePage.rotation
         for ann in exportPage.annotations {
             if ann.userName == PDFPastedImageAnnotation.customUserName ||
-               ann.userName == PDFStampAnnotation.customUserName {
+               ann.userName == PDFPastedImageAnnotation.signatureUserName ||
+               ann.userName == PDFStampAnnotation.customUserName ||
+               ann.userName == PDFWatermarkAnnotation.customUserName {
                 continue
             }
             bakedPage.addAnnotation(ann)
@@ -1799,14 +3338,204 @@ private final class PDFPreviewController: NSObject {
         return bakedPage
     }
 
-    // MARK: - Exportación (TXT, PNG) e Impresión (⌘P)
+    // MARK: - Vision OCR (Página Actual o PDF Completo)
+
+    func runVisionOCR(fullDocument: Bool) {
+        let loc = LocalizationManager.shared
+        guard let document, document.pageCount > 0 else { return }
+
+        let targetIndices: [Int] = fullDocument ? Array(0..<document.pageCount) : [currentPageIndex]
+        isRunningOCR = true
+        ocrExtractedText = ""
+        ocrSourceDescription = fullDocument
+            ? loc.text(es: "PDF completo (\(targetIndices.count) págs.)", en: "Full PDF (\(targetIndices.count) pages)")
+            : loc.text(es: "Página \(currentPageIndex + 1)", en: "Page \(currentPageIndex + 1)")
+        ocrProgressText = loc.text(es: "Preparando imágenes para OCR…", en: "Preparing pages for OCR…")
+
+        // Renderizar páginas en el MainActor como PNG Data (Sendable para Swift 6)
+        var pagePayload: [(pageNumber: Int, pngData: Data)] = []
+        for idx in targetIndices {
+            guard let page = document.page(at: idx),
+                  let image = renderPageToImage(page, scale: 2.0),
+                  let tiff = image.tiffRepresentation,
+                  let rep = NSBitmapImageRep(data: tiff),
+                  let png = rep.representation(using: .png, properties: [:]) else {
+                continue
+            }
+            pagePayload.append((pageNumber: idx + 1, pngData: png))
+        }
+
+        guard !pagePayload.isEmpty else {
+            isRunningOCR = false
+            ocrProgressText = ""
+            showFeedback(loc.text(es: "No se pudieron renderizar páginas para OCR.", en: "Could not render pages for OCR."), isError: true)
+            return
+        }
+
+        let total = pagePayload.count
+        Task { @MainActor [weak self] in
+            var sections: [String] = []
+
+            for (offset, item) in pagePayload.enumerated() {
+                self?.ocrProgressText = loc.text(
+                    es: "Reconociendo texto: página \(offset + 1) de \(total)…",
+                    en: "Recognizing text: page \(offset + 1) of \(total)…"
+                )
+                let pngBytes = item.pngData
+                let pageText: String = await Task.detached(priority: .userInitiated) {
+                    guard let rep = NSBitmapImageRep(data: pngBytes),
+                          let cgImage = rep.cgImage else {
+                        return ""
+                    }
+                    let request = VNRecognizeTextRequest()
+                    request.recognitionLevel = .accurate
+                    request.usesLanguageCorrection = true
+                    request.recognitionLanguages = ["es-ES", "en-US"]
+                    let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
+                    do {
+                        try handler.perform([request])
+                        let observations = request.results ?? []
+                        return observations.compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
+                    } catch {
+                        return ""
+                    }
+                }.value
+
+                let trimmed = pageText.trimmingCharacters(in: .whitespacesAndNewlines)
+                if fullDocument {
+                    let header = "--- \(loc.text(es: "Página", en: "Page")) \(item.pageNumber) ---"
+                    sections.append(trimmed.isEmpty ? "\(header)\n[\(loc.text(es: "Sin texto detectado", en: "No text detected"))]" : "\(header)\n\(trimmed)")
+                } else {
+                    sections.append(trimmed)
+                }
+            }
+
+            guard let self else { return }
+            self.isRunningOCR = false
+            self.ocrProgressText = ""
+            let combined = sections.joined(separator: "\n\n").trimmingCharacters(in: .whitespacesAndNewlines)
+            self.ocrExtractedText = combined
+            if combined.isEmpty {
+                self.showFeedback(loc.text(es: "OCR no detectó texto legible.", en: "OCR detected no readable text."), isError: true)
+            } else {
+                let words = combined.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).count
+                self.showFeedback(
+                    loc.text(
+                        es: "OCR completado: \(words) palabras reconocidas",
+                        en: "OCR complete: \(words) words recognized"
+                    )
+                )
+            }
+        }
+    }
+
+    func copyOCRText() {
+        let loc = LocalizationManager.shared
+        guard !ocrExtractedText.isEmpty else { return }
+        writeTextToPasteboard(ocrExtractedText)
+        showFeedback(loc.text(es: "Texto OCR copiado al portapapeles", en: "OCR text copied to clipboard"))
+    }
+
+    func saveOCRTextToFile() {
+        let loc = LocalizationManager.shared
+        guard !ocrExtractedText.isEmpty else { return }
+        let baseName = fileURL?.deletingPathExtension().lastPathComponent ?? "Document"
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.plainText]
+        panel.nameFieldStringValue = "\(baseName)_ocr.txt"
+        panel.title = loc.text(es: "Guardar texto OCR (.txt)", en: "Save OCR Text (.txt)")
+        panel.directoryURL = fileURL?.deletingLastPathComponent()
+
+        guard panel.runModal() == .OK, let destinationURL = panel.url else { return }
+        do {
+            try ocrExtractedText.write(to: destinationURL, atomically: true, encoding: .utf8)
+            showFeedback(loc.text(es: "Texto OCR guardado en \(destinationURL.lastPathComponent)", en: "OCR text saved to \(destinationURL.lastPathComponent)"))
+        } catch {
+            showFeedback(loc.text(es: "No se pudo guardar el texto OCR: \(error.localizedDescription)", en: "Could not save OCR text: \(error.localizedDescription)"), isError: true)
+        }
+    }
+
+    // MARK: - Auto-Scroll (Lectura Manos Libres con Velocidad Ajustable)
+
+    func toggleAutoScrollBar() {
+        if isAutoScrollBarVisible {
+            stopAutoScroll()
+            isAutoScrollBarVisible = false
+        } else {
+            isAutoScrollBarVisible = true
+            startAutoScroll()
+        }
+    }
+
+    func toggleAutoScrollPlayback() {
+        if isAutoScrolling {
+            stopAutoScroll()
+        } else {
+            startAutoScroll()
+        }
+    }
+
+    func startAutoScroll() {
+        guard document != nil else { return }
+        autoScrollTask?.cancel()
+        isAutoScrolling = true
+
+        autoScrollTask = Task { @MainActor [weak self] in
+            let tickSeconds: Double = 1.0 / 60.0
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(16))
+                guard !Task.isCancelled, let self, self.isAutoScrolling else { break }
+                let delta = CGFloat(self.autoScrollSpeed * tickSeconds)
+                let didAdvance = self.advanceScroll(by: delta)
+                if !didAdvance {
+                    self.isAutoScrolling = false
+                    let loc = LocalizationManager.shared
+                    self.showFeedback(loc.text(es: "Fin del documento alcanzado", en: "Reached end of document"))
+                    break
+                }
+            }
+        }
+    }
+
+    func stopAutoScroll() {
+        autoScrollTask?.cancel()
+        autoScrollTask = nil
+        isAutoScrolling = false
+    }
+
+    private func advanceScroll(by delta: CGFloat) -> Bool {
+        guard let pdfView else { return false }
+        let scrollView = pdfView.subviews.first(where: { $0 is NSScrollView }) as? NSScrollView
+            ?? pdfView.documentView?.enclosingScrollView
+        guard let scrollView, let docView = scrollView.documentView else { return false }
+
+        let clipView = scrollView.contentView
+        let visible = clipView.bounds
+        let docHeight = docView.bounds.height
+        guard docHeight > visible.height + 1 else { return false }
+
+        if docView.isFlipped {
+            let maxY = max(0, docHeight - visible.height)
+            let nextY = min(maxY, visible.origin.y + delta)
+            if nextY <= visible.origin.y + 0.05 { return false }
+            clipView.scroll(to: NSPoint(x: visible.origin.x, y: nextY))
+        } else {
+            let nextY = max(0, visible.origin.y - delta)
+            if nextY >= visible.origin.y - 0.05 { return false }
+            clipView.scroll(to: NSPoint(x: visible.origin.x, y: nextY))
+        }
+        scrollView.reflectScrolledClipView(clipView)
+        return true
+    }
+
+    // MARK: - Exportación (TXT, PNG, Carpeta de PNGs) e Impresión (⌘P)
 
     func exportAllTextToFile() {
         let loc = LocalizationManager.shared
         guard let fullText = document?.string?.trimmingCharacters(in: .whitespacesAndNewlines),
               !fullText.isEmpty else {
             showFeedback(
-                loc.text(es: "Este PDF no contiene texto extraíble.", en: "This PDF has no extractable text."),
+                loc.text(es: "Este PDF no contiene texto extraíble (probá OCR).", en: "This PDF has no extractable text (try OCR)."),
                 isError: true
             )
             return
@@ -1877,6 +3606,58 @@ private final class PDFPreviewController: NSObject {
                     es: "No se pudo exportar la imagen PNG: \(error.localizedDescription)",
                     en: "Could not export PNG image: \(error.localizedDescription)"
                 ),
+                isError: true
+            )
+        }
+    }
+
+    func exportAllPagesAsPNGFolder() {
+        let loc = LocalizationManager.shared
+        guard let document, document.pageCount > 0 else { return }
+
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.prompt = loc.text(es: "Exportar aquí", en: "Export Here")
+        panel.title = loc.text(es: "Elegí la carpeta para exportar todas las páginas como PNG", en: "Choose Folder to Export All Pages as PNG")
+        panel.directoryURL = fileURL?.deletingLastPathComponent()
+
+        guard panel.runModal() == .OK, let folderURL = panel.url else { return }
+
+        let baseName = fileURL?.deletingPathExtension().lastPathComponent ?? "Document"
+        let digits = max(3, String(document.pageCount).count)
+        var exportedCount = 0
+
+        for idx in 0..<document.pageCount {
+            guard let page = document.page(at: idx),
+                  let image = renderPageToImage(page, scale: 2.0),
+                  let tiff = image.tiffRepresentation,
+                  let rep = NSBitmapImageRep(data: tiff),
+                  let pngData = rep.representation(using: .png, properties: [:]) else {
+                continue
+            }
+            let numStr = String(format: "%0\(digits)d", idx + 1)
+            let targetFile = folderURL.appendingPathComponent("\(baseName)_page_\(numStr).png")
+            do {
+                try pngData.write(to: targetFile, options: .atomic)
+                exportedCount += 1
+            } catch {
+                continue
+            }
+        }
+
+        if exportedCount > 0 {
+            showFeedback(
+                loc.text(
+                    es: "Exportadas \(exportedCount) imágenes PNG en \(folderURL.lastPathComponent)",
+                    en: "Exported \(exportedCount) PNG images to \(folderURL.lastPathComponent)"
+                )
+            )
+        } else {
+            showFeedback(
+                loc.text(es: "No se pudieron exportar las páginas como PNG.", en: "Could not export pages as PNG."),
                 isError: true
             )
         }
@@ -2016,6 +3797,12 @@ private final class PDFPreviewController: NSObject {
         if readingMode != .normal {
             parts.append(readingMode.localizedTitle)
         }
+        if isGrayscalePreview {
+            parts.append(loc.text(es: "Grises", en: "Grayscale"))
+        }
+        if isAutoScrolling {
+            parts.append(loc.text(es: "Auto-scroll", en: "Auto-Scroll"))
+        }
         if hasUnsavedEdits {
             parts.append(loc.text(es: "Sin guardar", en: "Unsaved"))
         }
@@ -2053,6 +3840,7 @@ private final class PDFPreviewController: NSObject {
             pdfView?.go(to: page)
         }
         rebuildOutlineEntries()
+        rebuildAnnotationSummaries()
         syncStateFromPDFView()
     }
 
@@ -2079,7 +3867,7 @@ private final class PDFPreviewController: NSObject {
         feedbackClearTask?.cancel()
         feedbackBanner = (text: text, isError: isError)
         feedbackClearTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(2.8))
+            try? await Task.sleep(for: .seconds(3.0))
             guard !Task.isCancelled else { return }
             self?.feedbackBanner = nil
         }
@@ -2116,22 +3904,25 @@ private final class PDFPreviewController: NSObject {
     }
 }
 
-// MARK: - Puente `NSViewRepresentable` (PDFView + Barra Lateral de Miniaturas)
+// MARK: - Puente `NSViewRepresentable` (PDFView + Barra Lateral de Miniaturas en Modo Claro)
 
 private struct InteractivePDFCanvasRepresentable: NSViewRepresentable {
     let controller: PDFPreviewController
     let showThumbnails: Bool
     let toolMode: PDFPreviewToolMode
     let readingMode: PDFReadingMode
+    let isGrayscalePreview: Bool
 
     func makeNSView(context: Context) -> NSSplitView {
         let split = NSSplitView()
         split.isVertical = true
         split.dividerStyle = .thin
+        split.appearance = NSAppearance(named: .aqua)
 
         let thumbView = PDFThumbnailView()
         thumbView.thumbnailSize = NSSize(width: 92, height: 120)
-        thumbView.backgroundColor = NSColor.windowBackgroundColor
+        thumbView.appearance = NSAppearance(named: .aqua)
+        thumbView.backgroundColor = NSColor(calibratedWhite: 0.965, alpha: 1.0)
         thumbView.translatesAutoresizingMaskIntoConstraints = true
         thumbView.frame = NSRect(x: 0, y: 0, width: 124, height: 500)
 
@@ -2174,6 +3965,9 @@ private struct InteractivePDFCanvasRepresentable: NSViewRepresentable {
               let pdfView = nsView.arrangedSubviews[1] as? InteractiveExplorerPDFView else {
             return
         }
+        thumbView.appearance = NSAppearance(named: .aqua)
+        thumbView.backgroundColor = NSColor(calibratedWhite: 0.965, alpha: 1.0)
+
         if thumbView.isHidden == showThumbnails {
             thumbView.isHidden = !showThumbnails
             if showThumbnails {
@@ -2183,31 +3977,48 @@ private struct InteractivePDFCanvasRepresentable: NSViewRepresentable {
         if pdfView.toolMode != toolMode {
             pdfView.toolMode = toolMode
         }
-        controller.applyReadingMode()
+        controller.applyReadingAndColorFilters()
     }
 }
 
 // MARK: - Vista Principal del Visor PDF Interactivo para Quick Look
 
-/// Visor y editor rápido nativo de PDF (`PDFKit`) con cinta unificada estilo Office:
-/// - Guardado seguro (`⌘S`) y Guardar como… (`⇧⌘S`) sin mutar el documento vivo ni perder Deshacer/Rehacer.
-/// - Más de 25 herramientas: navegación, índice/marcadores, búsqueda en vivo (`⌘F`), zoom `50%–250%` + ajustar página/ancho,
-///   modos de lectura (Normal / Noche / Sepia), anotaciones (Resaltar, Subrayar, Tachar, Nota de texto con Fuente/Tamaño/Color,
-///   Recuadro, Censura, Sellos, Pegado de texto completo e imágenes), gestión de páginas (Insertar en blanco, Duplicar,
-///   Eliminar, Extraer a PDF), exportación a `.txt`/`.png`, propiedades del documento e impresión (`⌘P`).
+/// Visor y editor rápido nativo de PDF (`PDFKit` + `Vision`) con cinta blanca adaptable (**Microsoft Office** / **Google Drive**),
+/// catálogo completo de fuentes (42 fuentes Office/Google + todas las fuentes del Mac) y más de 40 herramientas funcionales:
+/// guardado seguro/comprimido/encriptado, OCR con Vision, firma manuscrita, marcas de agua, numeración de páginas/Bates,
+/// recorte de márgenes, reordenación/unión/división de páginas, formas y flechas, notas adhesivas, resumen de anotaciones,
+/// aplanado, rotación por lotes, modo libro, vista/exportación en escala de grises, lectura auto-scroll y exportación masiva a PNG.
 public struct PDFPreviewView: View {
     public let fileURL: URL
 
     @Bindable private var loc = LocalizationManager.shared
+    @Bindable private var officePrefs = OfficePreferences.shared
     @ViewState private var controller = PDFPreviewController()
+
+    // Popovers interactivos
     @ViewState private var isGoToPagePopoverPresented: Bool = false
     @ViewState private var isNotePopoverPresented: Bool = false
+    @ViewState private var isStickyNotePopoverPresented: Bool = false
     @ViewState private var isMetadataPopoverPresented: Bool = false
+    @ViewState private var isSignaturePopoverPresented: Bool = false
+    @ViewState private var isWatermarkPopoverPresented: Bool = false
+    @ViewState private var isPageNumbersPopoverPresented: Bool = false
+    @ViewState private var isSplitRangePopoverPresented: Bool = false
+    @ViewState private var isCompressPopoverPresented: Bool = false
+    @ViewState private var isEncryptPopoverPresented: Bool = false
+    @ViewState private var isOCRPopoverPresented: Bool = false
+    @ViewState private var pendingClearScope: PDFClearAnnotationsScope? = nil
+    @ViewState private var isClearConfirmPresented: Bool = false
+    @ViewState private var isFlattenConfirmPresented: Bool = false
 
     private let accent = PreviewRibbonPalette.pdfAccent
 
     public init(fileURL: URL) {
         self.fileURL = fileURL
+    }
+
+    private var ribbonStyle: OfficeRibbonVisualStyle {
+        officePrefs.ribbonVisualStyle
     }
 
     public var body: some View {
@@ -2216,6 +4027,13 @@ public struct PDFPreviewView: View {
 
             if controller.isSearchVisible {
                 pdfSearchBar
+                    .environment(\.colorScheme, .light)
+                Divider()
+            }
+
+            if controller.isAutoScrollBarVisible {
+                autoScrollBar
+                    .environment(\.colorScheme, .light)
                 Divider()
             }
 
@@ -2232,8 +4050,9 @@ public struct PDFPreviewView: View {
                 .background(Color(nsColor: .underPageBackgroundColor))
             } else {
                 HStack(spacing: 0) {
-                    if controller.showOutline {
-                        outlineSidebar
+                    if controller.showSidebar {
+                        leftInspectorSidebar
+                            .environment(\.colorScheme, .light)
                         Divider()
                     }
 
@@ -2241,7 +4060,8 @@ public struct PDFPreviewView: View {
                         controller: controller,
                         showThumbnails: controller.showThumbnails,
                         toolMode: controller.toolMode,
-                        readingMode: controller.readingMode
+                        readingMode: controller.readingMode,
+                        isGrayscalePreview: controller.isGrayscalePreview
                     )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
@@ -2266,39 +4086,94 @@ public struct PDFPreviewView: View {
         .onChange(of: fileURL) { _, newURL in
             controller.load(url: newURL)
         }
+        .onDisappear {
+            controller.stopAutoScroll()
+        }
+        .confirmationDialog(
+            pendingClearScope == .entireDocument
+                ? loc.text(es: "¿Limpiar todas las anotaciones del PDF?", en: "Clear all annotations in this PDF?")
+                : loc.text(es: "¿Limpiar las anotaciones de la página actual?", en: "Clear annotations on the current page?"),
+            isPresented: $isClearConfirmPresented,
+            titleVisibility: .visible
+        ) {
+            Button(
+                loc.text(es: "Limpiar anotaciones", en: "Clear Annotations"),
+                role: .destructive
+            ) {
+                if let scope = pendingClearScope {
+                    controller.clearAnnotations(scope: scope)
+                }
+                pendingClearScope = nil
+            }
+            Button(loc.text(es: "Cancelar", en: "Cancel"), role: .cancel) {
+                pendingClearScope = nil
+            }
+        } message: {
+            let count = pendingClearScope == .entireDocument
+                ? controller.totalAnnotationsCount
+                : controller.currentPageAnnotationsCount
+            Text(
+                loc.text(
+                    es: "Se eliminarán \(count) anotaciones. Podrás recuperarlas con Deshacer (⌘Z).",
+                    en: "\(count) annotation(s) will be removed. You can recover them with Undo (⌘Z)."
+                )
+            )
+        }
+        .confirmationDialog(
+            loc.text(es: "¿Aplanar todas las anotaciones?", en: "Flatten all annotations?"),
+            isPresented: $isFlattenConfirmPresented,
+            titleVisibility: .visible
+        ) {
+            Button(
+                loc.text(es: "Aplanar ahora", en: "Flatten Now"),
+                role: .destructive
+            ) {
+                controller.flattenAllAnnotations()
+            }
+            Button(loc.text(es: "Cancelar", en: "Cancel"), role: .cancel) {}
+        } message: {
+            Text(
+                loc.text(
+                    es: "Las anotaciones, sellos, firmas y marcas de agua se grabarán permanentemente dentro de cada página. Podés deshacer antes de guardar.",
+                    en: "Annotations, stamps, signatures, and watermarks will be burned into each PDF page. You can still undo before saving."
+                )
+            )
+        }
     }
 
-    // MARK: - Cinta Unificada Estilo Office (Fila 1 + Fila 2 Colapsable)
+    // MARK: - Cinta Blanca Adaptable (Microsoft Office vs Google Drive)
 
     private var pdfUnifiedRibbon: some View {
         PreviewRibbonContainer(
             accentColor: accent,
             isSecondaryExpanded: $controller.isToolsRowExpanded,
-            secondaryToggleTitle: loc.text(es: "Formato", en: "Format")
+            secondaryToggleTitle: loc.text(es: "Anotar y Firmar", en: "Annotate & Sign")
         ) {
-            primaryRibbonRow
+            if ribbonStyle == .googleDrive {
+                googleDrivePrimaryRow
+            } else {
+                officePrimaryRow
+            }
         } secondary: {
             secondaryRibbonRow
         }
     }
 
+    // MARK: Fila 1 — Estilo Microsoft Office (agrupada con PreviewRibbonGroup)
+
     @ViewBuilder
-    private var primaryRibbonRow: some View {
-        // 1. Guardar (⌘S) + Guardar como… (⇧⌘S) siempre visibles y unificados
-        PreviewSaveActionGroup(
-            isDirty: controller.hasUnsavedEdits,
-            isSaveDisabled: controller.document == nil,
-            isSaveAsDisabled: controller.document == nil,
-            prominentOnlyWhenDirty: false,
-            accentColor: accent,
-            onSave: { controller.saveDocumentChanges() },
-            onSaveAs: { controller.saveDocumentAs() }
-        )
+    private var officePrimaryRow: some View {
+        PreviewRibbonGroup(loc.text(es: "Archivo", en: "File")) {
+            PreviewSaveActionGroup(
+                isDirty: controller.hasUnsavedEdits,
+                isSaveDisabled: controller.document == nil,
+                isSaveAsDisabled: controller.document == nil,
+                prominentOnlyWhenDirty: true,
+                accentColor: accent,
+                onSave: { controller.saveDocumentChanges() },
+                onSaveAs: { controller.saveDocumentAs() }
+            )
 
-        PreviewRibbonDivider()
-
-        // 2. Deshacer (⌘Z) / Rehacer (⇧⌘Z)
-        HStack(spacing: PreviewRibbonPalette.groupSpacing) {
             PreviewRibbonIconButton(
                 "arrow.uturn.backward",
                 accentColor: accent,
@@ -2316,11 +4191,115 @@ public struct PDFPreviewView: View {
             ) {
                 controller.redo()
             }
+
+            copyActionMenu
+
+            PreviewRibbonIconButton(
+                "printer",
+                accentColor: accent,
+                help: loc.text(es: "Imprimir PDF (⌘P)", en: "Print PDF (⌘P)"),
+                disabled: controller.document == nil
+            ) {
+                controller.printDocument()
+            }
         }
 
         PreviewRibbonDivider()
 
-        // 3. Menú unificado de Copiar (Selección, Página, Todo el PDF, Página PNG, Recorte HD)
+        PreviewRibbonGroup(loc.text(es: "Vista y Zoom", en: "View & Zoom")) {
+            sidebarAndPageNavControls
+            zoomAndFitControls
+            displayAndReadingControls
+        }
+
+        PreviewRibbonDivider()
+
+        PreviewRibbonGroup(loc.text(es: "Páginas", en: "Pages")) {
+            rotateAndPageQuickControls
+        }
+
+        PreviewRibbonDivider()
+
+        PreviewRibbonGroup(loc.text(es: "Herramientas", en: "Tools")) {
+            searchAndMoreToolsControls
+        }
+    }
+
+    // MARK: Fila 1 — Estilo Google Drive / Docs (barra píldora limpia y ágil)
+
+    @ViewBuilder
+    private var googleDrivePrimaryRow: some View {
+        PreviewRibbonIconButton(
+            "magnifyingglass",
+            active: controller.isSearchVisible,
+            accentColor: accent,
+            help: loc.text(es: "Buscar en el PDF (⌘F)", en: "Search in PDF (⌘F)"),
+            disabled: controller.document == nil
+        ) {
+            if controller.isSearchVisible {
+                controller.clearSearch()
+            } else {
+                controller.isSearchVisible = true
+            }
+        }
+
+        PreviewRibbonIconButton(
+            "arrow.uturn.backward",
+            accentColor: accent,
+            help: loc.text(es: "Deshacer (⌘Z)", en: "Undo (⌘Z)"),
+            disabled: !controller.canUndo
+        ) {
+            controller.undo()
+        }
+
+        PreviewRibbonIconButton(
+            "arrow.uturn.forward",
+            accentColor: accent,
+            help: loc.text(es: "Rehacer (⇧⌘Z)", en: "Redo (⇧⌘Z)"),
+            disabled: !controller.canRedo
+        ) {
+            controller.redo()
+        }
+
+        PreviewRibbonIconButton(
+            "printer",
+            accentColor: accent,
+            help: loc.text(es: "Imprimir (⌘P)", en: "Print (⌘P)"),
+            disabled: controller.document == nil
+        ) {
+            controller.printDocument()
+        }
+
+        PreviewRibbonDivider()
+
+        sidebarAndPageNavControls
+
+        PreviewRibbonDivider()
+
+        zoomAndFitControls
+        displayAndReadingControls
+
+        PreviewRibbonDivider()
+
+        PreviewSaveActionGroup(
+            isDirty: controller.hasUnsavedEdits,
+            isSaveDisabled: controller.document == nil,
+            isSaveAsDisabled: controller.document == nil,
+            prominentOnlyWhenDirty: true,
+            accentColor: accent,
+            onSave: { controller.saveDocumentChanges() },
+            onSaveAs: { controller.saveDocumentAs() }
+        )
+
+        copyActionMenu
+        rotateAndPageQuickControls
+        ocrButtonControl
+        moreToolsMenu
+    }
+
+    // MARK: Bloques Reutilizables de Fila 1
+
+    private var copyActionMenu: some View {
         PreviewCopyActionMenu(disabled: controller.document == nil) {
             Button {
                 controller.copySelectedOrPageText()
@@ -2337,20 +4316,14 @@ public struct PDFPreviewView: View {
                 Button {
                     controller.copyCurrentPageText()
                 } label: {
-                    Label(
-                        loc.text(es: "Copiar todo el texto de esta página", en: "Copy Current Page Text"),
-                        systemImage: "doc.text"
-                    )
+                    Label(loc.text(es: "Copiar todo el texto de esta página", en: "Copy Current Page Text"), systemImage: "doc.text")
                 }
             }
 
             Button {
                 controller.copyAllDocumentText()
             } label: {
-                Label(
-                    loc.text(es: "Copiar todo el texto del PDF", en: "Copy All PDF Text"),
-                    systemImage: "doc.plaintext"
-                )
+                Label(loc.text(es: "Copiar todo el texto del PDF", en: "Copy All PDF Text"), systemImage: "doc.plaintext")
             }
 
             Divider()
@@ -2358,145 +4331,138 @@ public struct PDFPreviewView: View {
             Button {
                 controller.copyCurrentPageAsImage()
             } label: {
-                Label(
-                    loc.text(es: "Copiar página actual como PNG (HD)", en: "Copy Current Page as PNG (HD)"),
-                    systemImage: "photo.on.rectangle"
-                )
+                Label(loc.text(es: "Copiar página actual como PNG (HD)", en: "Copy Current Page as PNG (HD)"), systemImage: "photo.on.rectangle")
             }
 
             Button {
                 controller.setToolMode(.captureImage)
             } label: {
-                Label(
-                    loc.text(es: "Recortar área como imagen HD…", en: "Capture Area as HD Image…"),
-                    systemImage: "crop"
-                )
+                Label(loc.text(es: "Recortar área como imagen HD…", en: "Capture Area as HD Image…"), systemImage: "crop")
             }
         }
+    }
 
-        PreviewRibbonDivider()
-
-        // 4. Zoom unificado (50%–250% + Ajustar página) + Ajustar al ancho
-        HStack(spacing: PreviewRibbonPalette.groupSpacing) {
-            PreviewZoomControls(
-                zoomPercent: controller.zoomPercent,
-                presets: PDFPreviewController.zoomSteps,
-                minZoom: PDFPreviewController.minZoomPercent,
-                maxZoom: PDFPreviewController.maxZoomPercent,
-                onZoomOut: { controller.zoomOut() },
-                onZoomIn: { controller.zoomIn() },
-                onSelectZoom: { controller.setZoom(percent: $0) },
-                onFit: { controller.zoomFitPage() }
-            )
-
-            PreviewRibbonIconButton(
-                "arrow.left.and.right.square",
-                accentColor: accent,
-                help: loc.text(es: "Ajustar al ancho de la ventana", en: "Fit to window width"),
-                disabled: controller.document == nil
-            ) {
-                controller.zoomFitWidth()
-            }
+    @ViewBuilder
+    private var sidebarAndPageNavControls: some View {
+        PreviewRibbonIconButton(
+            "sidebar.left",
+            active: controller.showThumbnails,
+            accentColor: accent,
+            help: loc.text(es: "Mostrar u ocultar miniaturas", en: "Toggle thumbnails sidebar"),
+            disabled: controller.document == nil
+        ) {
+            controller.showThumbnails.toggle()
         }
 
-        PreviewRibbonDivider()
+        PreviewRibbonIconButton(
+            "list.bullet.indent",
+            active: controller.showSidebar && controller.sidebarTab == .outline,
+            accentColor: accent,
+            badgeDot: controller.outlineEntries.isEmpty ? nil : accent.opacity(0.75),
+            help: loc.text(es: "Mostrar u ocultar índice y marcadores", en: "Toggle outline & bookmarks"),
+            disabled: controller.document == nil
+        ) {
+            controller.toggleSidebar(tab: .outline)
+        }
 
-        // 5. Buscar (⌘F), Paneles laterales, Navegación de Páginas, Rotación y Modo de Visualización
-        HStack(spacing: PreviewRibbonPalette.groupSpacing) {
-            PreviewRibbonIconButton(
-                "magnifyingglass",
-                active: controller.isSearchVisible,
-                accentColor: accent,
-                help: loc.text(es: "Buscar texto en el PDF (⌘F)", en: "Search text in PDF (⌘F)"),
-                disabled: controller.document == nil
-            ) {
-                if controller.isSearchVisible {
-                    controller.clearSearch()
-                } else {
-                    controller.isSearchVisible = true
-                }
-            }
+        PreviewRibbonIconButton(
+            "text.bubble",
+            active: controller.showSidebar && controller.sidebarTab == .annotations,
+            accentColor: accent,
+            badgeDot: controller.annotationSummaries.isEmpty ? nil : Color.orange,
+            help: loc.text(es: "Panel resumen de anotaciones", en: "Annotations summary sidebar"),
+            disabled: controller.document == nil
+        ) {
+            controller.toggleSidebar(tab: .annotations)
+        }
 
-            PreviewRibbonIconButton(
-                "sidebar.left",
-                active: controller.showThumbnails,
-                accentColor: accent,
-                help: loc.text(es: "Mostrar u ocultar miniaturas", en: "Toggle thumbnails sidebar"),
-                disabled: controller.document == nil
-            ) {
-                controller.showThumbnails.toggle()
-            }
+        PreviewRibbonIconButton(
+            "chevron.up",
+            accentColor: accent,
+            help: loc.text(es: "Página anterior", en: "Previous page"),
+            disabled: controller.currentPageIndex <= 0
+        ) {
+            controller.goToPreviousPage()
+        }
 
-            PreviewRibbonIconButton(
-                "list.bullet.indent",
-                active: controller.showOutline,
-                accentColor: accent,
-                badgeDot: controller.outlineEntries.isEmpty ? nil : accent.opacity(0.75),
-                help: loc.text(es: "Mostrar u ocultar índice y marcadores", en: "Toggle outline & bookmarks"),
-                disabled: controller.document == nil
-            ) {
-                controller.showOutline.toggle()
-            }
+        Button {
+            controller.goToPageInput = "\(min(controller.currentPageIndex + 1, max(controller.pageCount, 1)))"
+            isGoToPagePopoverPresented.toggle()
+        } label: {
+            Text("\(min(controller.currentPageIndex + 1, max(controller.pageCount, 1))) / \(max(controller.pageCount, 1))")
+                .font(.system(size: 11.5, weight: .medium).monospacedDigit())
+                .padding(.horizontal, 8)
+                .frame(minWidth: 50)
+        }
+        .buttonStyle(PreviewRibbonButtonStyle(variant: isGoToPagePopoverPresented ? .active : .standard, accentColor: accent))
+        .disabled(controller.document == nil)
+        .help(loc.text(es: "Ir a una página específica", en: "Go to specific page"))
+        .popover(isPresented: $isGoToPagePopoverPresented, arrowEdge: .bottom) {
+            goToPagePopoverContent
+                .environment(\.colorScheme, .light)
+        }
 
-            PreviewRibbonIconButton(
-                "chevron.up",
-                accentColor: accent,
-                help: loc.text(es: "Página anterior", en: "Previous page"),
-                disabled: controller.currentPageIndex <= 0
-            ) {
-                controller.goToPreviousPage()
+        PreviewRibbonIconButton(
+            "chevron.down",
+            accentColor: accent,
+            help: loc.text(es: "Página siguiente", en: "Next page"),
+            disabled: controller.currentPageIndex >= max(controller.pageCount - 1, 0)
+        ) {
+            controller.goToNextPage()
+        }
+    }
+
+    @ViewBuilder
+    private var zoomAndFitControls: some View {
+        PreviewZoomControls(
+            zoomPercent: controller.zoomPercent,
+            presets: PDFPreviewController.zoomSteps,
+            minZoom: PDFPreviewController.minZoomPercent,
+            maxZoom: PDFPreviewController.maxZoomPercent,
+            onZoomOut: { controller.zoomOut() },
+            onZoomIn: { controller.zoomIn() },
+            onSelectZoom: { controller.setZoom(percent: $0) },
+            onFit: { controller.zoomFitPage() }
+        )
+
+        PreviewRibbonMenu(
+            nil,
+            systemName: "arrow.up.left.and.arrow.down.right",
+            accentColor: accent,
+            help: loc.text(es: "Ajustes precisos de zoom (100%, Ancho, Página)", en: "Precision zoom presets (100%, Fit Width, Fit Page)"),
+            disabled: controller.document == nil
+        ) {
+            Button {
+                controller.zoomActualSize()
+            } label: {
+                Label(loc.text(es: "Tamaño real (100%)", en: "Actual Size (100%)"), systemImage: "1.magnifyingglass")
             }
 
             Button {
-                controller.goToPageInput = "\(min(controller.currentPageIndex + 1, max(controller.pageCount, 1)))"
-                isGoToPagePopoverPresented.toggle()
+                controller.zoomFitWidth()
             } label: {
-                Text("\(min(controller.currentPageIndex + 1, max(controller.pageCount, 1))) / \(max(controller.pageCount, 1))")
-                    .font(.system(size: 11.5, weight: .medium).monospacedDigit())
-                    .padding(.horizontal, 8)
-                    .frame(minWidth: 50)
-            }
-            .buttonStyle(PreviewRibbonButtonStyle(variant: isGoToPagePopoverPresented ? .active : .standard, accentColor: accent))
-            .disabled(controller.document == nil)
-            .help(loc.text(es: "Ir a una página específica", en: "Go to specific page"))
-            .popover(isPresented: $isGoToPagePopoverPresented, arrowEdge: .bottom) {
-                goToPagePopoverContent
+                Label(loc.text(es: "Ajustar al ancho", en: "Fit Width"), systemImage: "arrow.left.and.right.square")
             }
 
-            PreviewRibbonIconButton(
-                "chevron.down",
-                accentColor: accent,
-                help: loc.text(es: "Página siguiente", en: "Next page"),
-                disabled: controller.currentPageIndex >= max(controller.pageCount - 1, 0)
-            ) {
-                controller.goToNextPage()
+            Button {
+                controller.zoomFitPage()
+            } label: {
+                Label(loc.text(es: "Ajustar a la página (⌘0)", en: "Fit Page (⌘0)"), systemImage: "rectangle.arrowtriangle.2.inward")
             }
+        }
+    }
 
-            PreviewRibbonIconButton(
-                "rotate.left",
-                accentColor: accent,
-                help: loc.text(es: "Rotar página 90° a la izquierda", en: "Rotate page 90° left"),
-                disabled: controller.document == nil
-            ) {
-                controller.rotateCurrentPage(deltaDegrees: -90)
-            }
-
-            PreviewRibbonIconButton(
-                "rotate.right",
-                accentColor: accent,
-                help: loc.text(es: "Rotar página 90° a la derecha", en: "Rotate page 90° right"),
-                disabled: controller.document == nil
-            ) {
-                controller.rotateCurrentPage(deltaDegrees: 90)
-            }
-
-            PreviewRibbonMenu(
-                nil,
-                systemName: controller.displayMode.systemImage,
-                accentColor: accent,
-                help: loc.text(es: "Modo de visualización de páginas", en: "Page display mode"),
-                disabled: controller.document == nil
-            ) {
+    @ViewBuilder
+    private var displayAndReadingControls: some View {
+        PreviewRibbonMenu(
+            nil,
+            systemName: controller.displayMode.systemImage,
+            active: controller.displaysAsBookCover,
+            accentColor: accent,
+            help: loc.text(es: "Modo de visualización y portada de libro", en: "Display mode & book cover"),
+            disabled: controller.document == nil
+        ) {
+            Section(loc.text(es: "Disposición", en: "Layout")) {
                 ForEach(PDFDisplayModeOption.allCases) { option in
                     Button {
                         controller.setDisplayMode(option)
@@ -2510,30 +4476,105 @@ public struct PDFPreviewView: View {
                     }
                 }
             }
+
+            Divider()
+
+            Button {
+                controller.toggleBookCoverMode()
+            } label: {
+                HStack {
+                    Label(loc.text(es: "Portada de libro (2 páginas)", en: "Two-Page Book Cover"), systemImage: "book.closed")
+                    if controller.displaysAsBookCover {
+                        Image(systemName: "checkmark")
+                    }
+                }
+            }
         }
 
-        PreviewRibbonDivider()
-
-        // 6. Menú Categorizado «Herramientas»
-        moreToolsMenu
+        PreviewRibbonIconButton(
+            controller.isAutoScrolling ? "pause.circle.fill" : "play.circle",
+            active: controller.isAutoScrollBarVisible,
+            accentColor: accent,
+            help: loc.text(es: "Lectura manos libres (Auto-Scroll)", en: "Hands-free Auto-Scroll reading"),
+            disabled: controller.document == nil
+        ) {
+            controller.toggleAutoScrollBar()
+        }
     }
 
     @ViewBuilder
-    private var secondaryRibbonRow: some View {
-        // 1. Slot 1 (SIEMPRE PRIMERO A LA IZQUIERDA): Tipografía unificada estilo Office
-        PreviewFontControls(
-            selectedFamily: controller.annotationFontFamily,
-            fontSize: controller.annotationFontSize,
-            disabled: controller.document == nil,
+    private var rotateAndPageQuickControls: some View {
+        PreviewRibbonIconButton(
+            "rotate.left",
             accentColor: accent,
-            onSelectFamily: { controller.annotationFontFamily = $0 },
-            onSelectSize: { controller.annotationFontSize = $0 }
-        )
+            help: loc.text(es: "Rotar página 90° a la izquierda", en: "Rotate page 90° left"),
+            disabled: controller.document == nil
+        ) {
+            controller.rotateCurrentPage(deltaDegrees: -90)
+        }
 
-        PreviewRibbonDivider()
+        PreviewRibbonIconButton(
+            "rotate.right",
+            accentColor: accent,
+            help: loc.text(es: "Rotar página 90° a la derecha", en: "Rotate page 90° right"),
+            disabled: controller.document == nil
+        ) {
+            controller.rotateCurrentPage(deltaDegrees: 90)
+        }
 
-        // 2. Modo de cursor: Seleccionar texto vs Recortar imagen HD
-        HStack(spacing: PreviewRibbonPalette.groupSpacing) {
+        PreviewRibbonMenu(
+            ribbonStyle == .microsoftOffice ? loc.text(es: "Páginas", en: "Pages") : nil,
+            systemName: "doc.badge.plus",
+            accentColor: accent,
+            help: loc.text(es: "Gestionar, reordenar, recortar, unir o dividir páginas", en: "Manage, reorder, crop, merge or split pages"),
+            disabled: controller.document == nil
+        ) {
+            pageManagementMenuItems
+        }
+    }
+
+    private var ocrButtonControl: some View {
+        PreviewRibbonPillButton(
+            loc.text(es: "OCR", en: "OCR"),
+            systemName: "text.viewfinder",
+            variant: isOCRPopoverPresented ? .active : .standard,
+            accentColor: accent,
+            help: loc.text(es: "Reconocer texto con Vision OCR", en: "Recognize text with Vision OCR"),
+            disabled: controller.document == nil
+        ) {
+            isOCRPopoverPresented.toggle()
+        }
+        .popover(isPresented: $isOCRPopoverPresented, arrowEdge: .bottom) {
+            ocrPopoverContent
+                .environment(\.colorScheme, .light)
+        }
+    }
+
+    @ViewBuilder
+    private var searchAndMoreToolsControls: some View {
+        PreviewRibbonIconButton(
+            "magnifyingglass",
+            active: controller.isSearchVisible,
+            accentColor: accent,
+            help: loc.text(es: "Buscar texto en el PDF (⌘F)", en: "Search text in PDF (⌘F)"),
+            disabled: controller.document == nil
+        ) {
+            if controller.isSearchVisible {
+                controller.clearSearch()
+            } else {
+                controller.isSearchVisible = true
+            }
+        }
+
+        ocrButtonControl
+        moreToolsMenu
+    }
+
+    // MARK: Fila 2 — Anotar, Formas, Tipografía Completa, Firmar y Proteger
+
+    @ViewBuilder
+    private var secondaryRibbonRow: some View {
+        PreviewRibbonGroup(loc.text(es: "Anotar", en: "Annotate")) {
             PreviewRibbonToggleButton(
                 "text.cursor",
                 title: loc.text(es: "Texto", en: "Text"),
@@ -2547,20 +4588,14 @@ public struct PDFPreviewView: View {
 
             PreviewRibbonToggleButton(
                 "crop",
-                title: loc.text(es: "Recortar HD", en: "Capture HD"),
                 isOn: controller.toolMode == .captureImage,
                 accentColor: accent,
-                help: loc.text(es: "Arrastrá un rectángulo para copiar cualquier zona como imagen HD", en: "Drag a rectangle to capture any area as an HD image"),
+                help: loc.text(es: "Recortar área como imagen HD", en: "Capture area as HD image"),
                 disabled: controller.document == nil
             ) {
                 controller.setToolMode(controller.toolMode == .captureImage ? .selectText : .captureImage)
             }
-        }
 
-        PreviewRibbonDivider()
-
-        // 3. Anotaciones de marcado de texto: Resaltar, Subrayar, Tachar
-        HStack(spacing: PreviewRibbonPalette.groupSpacing) {
             PreviewRibbonIconButton(
                 "highlighter",
                 accentColor: accent,
@@ -2587,44 +4622,146 @@ public struct PDFPreviewView: View {
             ) {
                 controller.applyMarkupToSelection(.strikeOut)
             }
-        }
 
-        PreviewRibbonDivider()
-
-        // 4. Insertar y dibujar: Nota de texto, Rectángulo, Censura, Sello, Pegar (⌘V)
-        HStack(spacing: PreviewRibbonPalette.groupSpacing) {
             PreviewRibbonPillButton(
                 loc.text(es: "Nota", en: "Note"),
                 systemName: "note.text.badge.plus",
                 variant: isNotePopoverPresented ? .active : .standard,
                 accentColor: accent,
-                help: loc.text(es: "Agregar nota de texto con la fuente y color seleccionados", en: "Add free text note using selected font & color"),
+                help: loc.text(es: "Agregar nota de texto libre con fuente y color", en: "Add free text note using selected font & color"),
                 disabled: controller.document == nil
             ) {
                 isNotePopoverPresented.toggle()
             }
             .popover(isPresented: $isNotePopoverPresented, arrowEdge: .bottom) {
                 freeTextNotePopoverContent
+                    .environment(\.colorScheme, .light)
             }
 
-            PreviewRibbonToggleButton(
-                "rectangle.dashed",
-                isOn: controller.toolMode == .drawRectangle,
+            PreviewRibbonIconButton(
+                "text.bubble.fill",
+                active: isStickyNotePopoverPresented || controller.toolMode == .placeStickyNote,
                 accentColor: accent,
-                help: loc.text(es: "Dibujar recuadro sobre la página", en: "Draw rectangle box on page"),
+                help: loc.text(es: "Agregar nota adhesiva desplegable", en: "Add popup sticky note"),
                 disabled: controller.document == nil
             ) {
-                controller.setToolMode(controller.toolMode == .drawRectangle ? .selectText : .drawRectangle)
+                isStickyNotePopoverPresented.toggle()
+            }
+            .popover(isPresented: $isStickyNotePopoverPresented, arrowEdge: .bottom) {
+                stickyNotePopoverContent
+                    .environment(\.colorScheme, .light)
             }
 
-            PreviewRibbonToggleButton(
-                "rectangle.fill",
-                isOn: controller.toolMode == .drawRedact,
+            // Formas y Callouts (Flecha, Línea, Círculo, Rectángulo, Censura)
+            PreviewRibbonMenu(
+                loc.text(es: "Formas", en: "Shapes"),
+                systemName: activeShapeIconName,
+                active: isShapeToolActive,
                 accentColor: accent,
-                help: loc.text(es: "Dibujar caja negra de censura sobre texto o datos sensibles", en: "Draw black redaction box over sensitive info"),
+                help: loc.text(es: "Dibujar flecha, línea, círculo, recuadro o censura", en: "Draw arrow, line, circle, rectangle, or redact"),
                 disabled: controller.document == nil
             ) {
-                controller.setToolMode(controller.toolMode == .drawRedact ? .selectText : .drawRedact)
+                Button {
+                    controller.setToolMode(.drawArrow)
+                } label: {
+                    Label(loc.text(es: "Flecha", en: "Arrow"), systemImage: "arrow.up.right")
+                }
+
+                Button {
+                    controller.setToolMode(.drawLine)
+                } label: {
+                    Label(loc.text(es: "Línea", en: "Line"), systemImage: "line.diagonal")
+                }
+
+                Button {
+                    controller.setToolMode(.drawCircle)
+                } label: {
+                    Label(loc.text(es: "Círculo / Elipse", en: "Circle / Ellipse"), systemImage: "circle")
+                }
+
+                Button {
+                    controller.setToolMode(.drawRectangle)
+                } label: {
+                    Label(loc.text(es: "Rectángulo", en: "Rectangle"), systemImage: "rectangle")
+                }
+
+                Divider()
+
+                Button {
+                    controller.setToolMode(.drawRedact)
+                } label: {
+                    Label(loc.text(es: "Censurar área (negro)", en: "Redact Box (Black)"), systemImage: "rectangle.fill")
+                }
+            }
+
+            PreviewRibbonIconButton(
+                "doc.on.clipboard",
+                accentColor: accent,
+                help: loc.text(es: "Pegar texto o imagen del portapapeles (⌘V)", en: "Paste text or image from clipboard (⌘V)"),
+                disabled: controller.document == nil
+            ) {
+                controller.pasteFromClipboardIntoCurrentPage()
+            }
+        }
+
+        PreviewRibbonDivider()
+
+        PreviewRibbonGroup(loc.text(es: "Fuente y Color", en: "Font & Color")) {
+            // Selector completo: 42 fuentes Office/Google + todas las fuentes instaladas del Mac
+            PreviewFontControls(
+                selectedFamilyName: controller.annotationFontFamilyName,
+                fontSize: controller.annotationFontSize,
+                disabled: controller.document == nil,
+                accentColor: accent,
+                onSelectFamilyName: { controller.annotationFontFamilyName = $0 },
+                onSelectSize: { controller.annotationFontSize = $0 }
+            )
+
+            PreviewRibbonColorPicker(
+                systemName: "textformat",
+                selectedHex: controller.annotationColorHex,
+                swatches: PreviewColorSwatch.textPalette,
+                help: loc.text(es: "Color de texto, formas, flechas y numeración", en: "Color for text, shapes, arrows & numbering"),
+                disabled: controller.document == nil,
+                onSelect: { swatch in
+                    controller.selectAnnotationColor(hex: swatch.hex)
+                },
+                onSelectCustomColor: { _, hex in
+                    controller.selectAnnotationColor(hex: hex)
+                }
+            )
+
+            PreviewRibbonColorPicker(
+                systemName: "highlighter",
+                selectedHex: controller.highlightColorHex,
+                swatches: PreviewColorSwatch.highlightPalette,
+                help: loc.text(es: "Color del resaltador y notas adhesivas", en: "Highlighter & sticky note color"),
+                disabled: controller.document == nil,
+                onSelect: { swatch in
+                    controller.highlightColorHex = swatch.hex
+                },
+                onSelectCustomColor: { _, hex in
+                    controller.highlightColorHex = hex
+                }
+            )
+        }
+
+        PreviewRibbonDivider()
+
+        PreviewRibbonGroup(loc.text(es: "Firmar y Proteger", en: "Sign & Protect")) {
+            PreviewRibbonPillButton(
+                loc.text(es: "Firmar", en: "Sign"),
+                systemName: "signature",
+                variant: isSignaturePopoverPresented ? .active : .standard,
+                accentColor: accent,
+                help: loc.text(es: "Dibujar firma manuscrita y estampar en la página", en: "Draw handwritten signature & stamp on page"),
+                disabled: controller.document == nil
+            ) {
+                isSignaturePopoverPresented.toggle()
+            }
+            .popover(isPresented: $isSignaturePopoverPresented, arrowEdge: .bottom) {
+                signaturePadPopoverContent
+                    .environment(\.colorScheme, .light)
             }
 
             PreviewRibbonMenu(
@@ -2643,7 +4780,7 @@ public struct PDFPreviewView: View {
                         }
                     }
                 }
-                Section(loc.text(es: "Usar color seleccionado", en: "Use Selected Color")) {
+                Section(loc.text(es: "Con color seleccionado", en: "With Selected Color")) {
                     ForEach(PDFStampPreset.allCases) { preset in
                         Button {
                             controller.addStamp(preset, useSelectedColor: true)
@@ -2654,70 +4791,72 @@ public struct PDFPreviewView: View {
                 }
             }
 
-            PreviewRibbonPillButton(
-                loc.text(es: "Pegar", en: "Paste"),
-                systemName: "doc.on.clipboard",
+            PreviewRibbonIconButton(
+                "drop.halffull",
+                active: isWatermarkPopoverPresented,
                 accentColor: accent,
-                help: loc.text(es: "Pegar texto o imagen del portapapeles en la página (⌘V)", en: "Paste text or image from clipboard onto page (⌘V)"),
+                help: loc.text(es: "Marca de agua en todas las páginas", en: "Watermark all pages"),
                 disabled: controller.document == nil
             ) {
-                controller.pasteFromClipboardIntoCurrentPage()
+                isWatermarkPopoverPresented.toggle()
+            }
+            .popover(isPresented: $isWatermarkPopoverPresented, arrowEdge: .bottom) {
+                watermarkPopoverContent
+                    .environment(\.colorScheme, .light)
+            }
+
+            PreviewRibbonIconButton(
+                "number.square",
+                active: isPageNumbersPopoverPresented,
+                accentColor: accent,
+                help: loc.text(es: "Agregar números de página o numeración Bates", en: "Add page numbers or Bates stamps"),
+                disabled: controller.document == nil
+            ) {
+                isPageNumbersPopoverPresented.toggle()
+            }
+            .popover(isPresented: $isPageNumbersPopoverPresented, arrowEdge: .bottom) {
+                pageNumbersPopoverContent
+                    .environment(\.colorScheme, .light)
+            }
+
+            PreviewRibbonIconButton(
+                "lock.doc",
+                active: isEncryptPopoverPresented,
+                accentColor: accent,
+                help: loc.text(es: "Proteger / Encriptar PDF con contraseña…", en: "Password protect / encrypt PDF…"),
+                disabled: controller.document == nil
+            ) {
+                isEncryptPopoverPresented.toggle()
+            }
+            .popover(isPresented: $isEncryptPopoverPresented, arrowEdge: .bottom) {
+                encryptPopoverContent
+                    .environment(\.colorScheme, .light)
+            }
+
+            PreviewRibbonIconButton(
+                "arrow.down.right.and.arrow.up.left",
+                active: isCompressPopoverPresented,
+                accentColor: accent,
+                help: loc.text(es: "Comprimir / Optimizar tamaño del PDF…", en: "Compress / optimize PDF size…"),
+                disabled: controller.document == nil
+            ) {
+                isCompressPopoverPresented.toggle()
+            }
+            .popover(isPresented: $isCompressPopoverPresented, arrowEdge: .bottom) {
+                compressPopoverContent
+                    .environment(\.colorScheme, .light)
             }
         }
 
         PreviewRibbonDivider()
 
-        // 5. Colores de anotación y resaltador
-        HStack(spacing: PreviewRibbonPalette.groupSpacing) {
-            PreviewRibbonColorPicker(
-                systemName: "textformat",
-                selectedHex: controller.annotationColorHex,
-                swatches: PreviewColorSwatch.textPalette,
-                help: loc.text(es: "Color de texto, subrayado, tachado y recuadros", en: "Color for text, underline, strikethrough & boxes"),
-                disabled: controller.document == nil,
-                onSelect: { swatch in
-                    controller.selectAnnotationColor(hex: swatch.hex)
-                },
-                onSelectCustomColor: { _, hex in
-                    controller.selectAnnotationColor(hex: hex)
-                }
-            )
-
-            PreviewRibbonColorPicker(
-                systemName: "highlighter",
-                selectedHex: controller.highlightColorHex,
-                swatches: PreviewColorSwatch.highlightPalette,
-                help: loc.text(es: "Color del resaltador", en: "Highlighter color"),
-                disabled: controller.document == nil,
-                onSelect: { swatch in
-                    controller.highlightColorHex = swatch.hex
-                },
-                onSelectCustomColor: { _, hex in
-                    controller.highlightColorHex = hex
-                }
-            )
-        }
-
-        PreviewRibbonDivider()
-
-        // 6. Páginas, Modo Lectura, Propiedades e Imprimir
-        HStack(spacing: PreviewRibbonPalette.groupSpacing) {
-            PreviewRibbonMenu(
-                loc.text(es: "Páginas", en: "Pages"),
-                systemName: "doc.badge.plus",
-                accentColor: accent,
-                help: loc.text(es: "Insertar, duplicar, eliminar o extraer páginas", en: "Insert, duplicate, delete or extract pages"),
-                disabled: controller.document == nil
-            ) {
-                pageManagementMenuItems
-            }
-
+        PreviewRibbonGroup(loc.text(es: "Lectura", en: "Reading")) {
             PreviewRibbonMenu(
                 nil,
                 systemName: controller.readingMode.systemImage,
-                active: controller.readingMode != .normal,
+                active: controller.readingMode != .normal || controller.isGrayscalePreview,
                 accentColor: accent,
-                help: loc.text(es: "Modo de lectura (Normal / Noche / Sepia)", en: "Reading mode (Normal / Night / Sepia)"),
+                help: loc.text(es: "Tema de lectura (Normal / Noche / Sepia / Escala de grises)", en: "Reading theme (Normal / Night / Sepia / Grayscale)"),
                 disabled: controller.document == nil
             ) {
                 readingModeMenuItems
@@ -2734,16 +4873,27 @@ public struct PDFPreviewView: View {
             }
             .popover(isPresented: $isMetadataPopoverPresented, arrowEdge: .bottom) {
                 metadataPopoverContent
+                    .environment(\.colorScheme, .light)
             }
+        }
+    }
 
-            PreviewRibbonIconButton(
-                "printer",
-                accentColor: accent,
-                help: loc.text(es: "Imprimir PDF (⌘P)", en: "Print PDF (⌘P)"),
-                disabled: controller.document == nil
-            ) {
-                controller.printDocument()
-            }
+    private var isShapeToolActive: Bool {
+        switch controller.toolMode {
+        case .drawRectangle, .drawCircle, .drawLine, .drawArrow, .drawRedact:
+            return true
+        default:
+            return false
+        }
+    }
+
+    private var activeShapeIconName: String {
+        switch controller.toolMode {
+        case .drawArrow: return "arrow.up.right"
+        case .drawLine: return "line.diagonal"
+        case .drawCircle: return "circle"
+        case .drawRedact: return "rectangle.fill"
+        default: return "rectangle.dashed"
         }
     }
 
@@ -2751,7 +4901,7 @@ public struct PDFPreviewView: View {
 
     private var moreToolsMenu: some View {
         PreviewMoreToolsMenu(disabled: controller.document == nil) {
-            Section(loc.text(es: "Navegación", en: "Navigation")) {
+            Section(loc.text(es: "Navegación y Zoom", en: "Navigation & Zoom")) {
                 Button {
                     controller.goToFirstPage()
                 } label: {
@@ -2772,21 +4922,133 @@ public struct PDFPreviewView: View {
                 } label: {
                     Label(loc.text(es: "Ir a página…", en: "Go to Page…"), systemImage: "number")
                 }
+
+                Button {
+                    controller.zoomActualSize()
+                } label: {
+                    Label(loc.text(es: "Tamaño real (100%)", en: "Actual Size (100%)"), systemImage: "1.magnifyingglass")
+                }
+
+                Button {
+                    controller.zoomFitWidth()
+                } label: {
+                    Label(loc.text(es: "Ajustar al ancho", en: "Fit Width"), systemImage: "arrow.left.and.right.square")
+                }
+
+                Button {
+                    controller.toggleAutoScrollBar()
+                } label: {
+                    Label(
+                        controller.isAutoScrollBarVisible
+                            ? loc.text(es: "Ocultar Auto-Scroll", en: "Hide Auto-Scroll")
+                            : loc.text(es: "Lectura Auto-Scroll manos libres", en: "Hands-Free Auto-Scroll"),
+                        systemImage: "play.circle"
+                    )
+                }
             }
 
-            Section(loc.text(es: "Gestión de páginas", en: "Page Management")) {
+            Section(loc.text(es: "Gestión y Reordenación de Páginas", en: "Page Management & Reorder")) {
                 pageManagementMenuItems
             }
 
-            Section(loc.text(es: "Modo de lectura", en: "Reading Mode")) {
+            Section(loc.text(es: "Anotaciones, OCR y Protección", en: "Annotations, OCR & Protection")) {
+                Button {
+                    isOCRPopoverPresented = true
+                    controller.runVisionOCR(fullDocument: false)
+                } label: {
+                    Label(loc.text(es: "OCR Vision: Página actual", en: "Vision OCR: Current Page"), systemImage: "text.viewfinder")
+                }
+
+                Button {
+                    isOCRPopoverPresented = true
+                    controller.runVisionOCR(fullDocument: true)
+                } label: {
+                    Label(loc.text(es: "OCR Vision: PDF completo", en: "Vision OCR: Full PDF"), systemImage: "doc.text.viewfinder")
+                }
+
+                Button {
+                    controller.isToolsRowExpanded = true
+                    isWatermarkPopoverPresented = true
+                } label: {
+                    Label(loc.text(es: "Marca de agua en todas las páginas…", en: "Watermark All Pages…"), systemImage: "drop.halffull")
+                }
+
+                Button {
+                    controller.isToolsRowExpanded = true
+                    isPageNumbersPopoverPresented = true
+                } label: {
+                    Label(loc.text(es: "Números de página / Sello Bates…", en: "Page Numbers / Bates Stamp…"), systemImage: "number.square")
+                }
+
+                Button {
+                    controller.isToolsRowExpanded = true
+                    isSignaturePopoverPresented = true
+                } label: {
+                    Label(loc.text(es: "Panel de firma manuscrita…", en: "Handwritten Signature Pad…"), systemImage: "signature")
+                }
+
+                Divider()
+
+                Button {
+                    isFlattenConfirmPresented = true
+                } label: {
+                    Label(loc.text(es: "Aplanar todas las anotaciones…", en: "Flatten All Annotations…"), systemImage: "square.stack.3d.down.forward")
+                }
+
+                Button(role: .destructive) {
+                    pendingClearScope = .currentPage
+                    isClearConfirmPresented = true
+                } label: {
+                    Label(loc.text(es: "Limpiar anotaciones de esta página…", en: "Clear Annotations on Page…"), systemImage: "eraser")
+                }
+                .disabled(controller.currentPageAnnotationsCount == 0)
+
+                Button(role: .destructive) {
+                    pendingClearScope = .entireDocument
+                    isClearConfirmPresented = true
+                } label: {
+                    Label(loc.text(es: "Limpiar todas las anotaciones del PDF…", en: "Clear All Document Annotations…"), systemImage: "trash")
+                }
+                .disabled(controller.totalAnnotationsCount == 0)
+            }
+
+            Section(loc.text(es: "Modo de Lectura e Impresión", en: "Reading & Print Mode")) {
                 readingModeMenuItems
             }
 
-            Section(loc.text(es: "Exportar e imprimir", en: "Export & Print")) {
+            Section(loc.text(es: "Optimizar, Proteger y Exportar", en: "Optimize, Protect & Export")) {
+                Button {
+                    controller.isToolsRowExpanded = true
+                    isCompressPopoverPresented = true
+                } label: {
+                    Label(loc.text(es: "Guardar PDF comprimido / optimizado…", en: "Save Compressed / Optimized PDF…"), systemImage: "arrow.down.right.and.arrow.up.left")
+                }
+
+                Button {
+                    controller.isToolsRowExpanded = true
+                    isEncryptPopoverPresented = true
+                } label: {
+                    Label(loc.text(es: "Guardar PDF protegido con contraseña…", en: "Save Password-Protected PDF…"), systemImage: "lock.doc")
+                }
+
+                Button {
+                    controller.exportGrayscalePDF()
+                } label: {
+                    Label(loc.text(es: "Exportar PDF en escala de grises…", en: "Export Grayscale PDF…"), systemImage: "circle.lefthalf.filled")
+                }
+
+                Divider()
+
                 Button {
                     controller.exportAllTextToFile()
                 } label: {
                     Label(loc.text(es: "Exportar todo el texto (.txt)…", en: "Export All Text (.txt)…"), systemImage: "doc.plaintext")
+                }
+
+                Button {
+                    controller.exportAnnotationsAsMarkdown()
+                } label: {
+                    Label(loc.text(es: "Exportar anotaciones como Markdown (.md)…", en: "Export Annotations as Markdown (.md)…"), systemImage: "text.badge.checkmark")
                 }
 
                 Button {
@@ -2796,9 +5058,9 @@ public struct PDFPreviewView: View {
                 }
 
                 Button {
-                    controller.extractCurrentPageToPDF()
+                    controller.exportAllPagesAsPNGFolder()
                 } label: {
-                    Label(loc.text(es: "Extraer página actual a PDF…", en: "Extract Current Page to PDF…"), systemImage: "doc.badge.arrow.up")
+                    Label(loc.text(es: "Exportar todas las páginas como carpeta PNG…", en: "Export All Pages as PNG Folder…"), systemImage: "photo.stack")
                 }
 
                 Divider()
@@ -2808,20 +5070,148 @@ public struct PDFPreviewView: View {
                 } label: {
                     Label(loc.text(es: "Imprimir (⌘P)…", en: "Print (⌘P)…"), systemImage: "printer")
                 }
-            }
 
-            Section(loc.text(es: "Documento", en: "Document")) {
                 Button {
+                    controller.isToolsRowExpanded = true
                     isMetadataPopoverPresented = true
                 } label: {
                     Label(loc.text(es: "Propiedades y metadatos…", en: "Properties & Metadata…"), systemImage: "info.circle")
                 }
             }
         }
+        .popover(isPresented: $isSplitRangePopoverPresented, arrowEdge: .bottom) {
+            splitRangePopoverContent
+                .environment(\.colorScheme, .light)
+        }
     }
 
     @ViewBuilder
     private var pageManagementMenuItems: some View {
+        Menu {
+            Button {
+                controller.moveCurrentPage(offset: -1)
+            } label: {
+                Label(loc.text(es: "Mover página actual arriba", en: "Move Current Page Up"), systemImage: "arrow.up")
+            }
+            .disabled(controller.currentPageIndex <= 0)
+
+            Button {
+                controller.moveCurrentPage(offset: 1)
+            } label: {
+                Label(loc.text(es: "Mover página actual abajo", en: "Move Current Page Down"), systemImage: "arrow.down")
+            }
+            .disabled(controller.currentPageIndex >= max(controller.pageCount - 1, 0))
+
+            Divider()
+
+            Button {
+                controller.reverseAllPagesOrder()
+            } label: {
+                Label(loc.text(es: "Invertir orden de todas las páginas", en: "Reverse Page Order"), systemImage: "arrow.up.arrow.down")
+            }
+            .disabled(controller.pageCount <= 1)
+        } label: {
+            Label(loc.text(es: "Reordenar páginas", en: "Reorder Pages"), systemImage: "arrow.up.arrow.down.square")
+        }
+
+        Menu {
+            Button {
+                controller.cropMargins(insetPoints: 36, allPages: false)
+            } label: {
+                Label(loc.text(es: "Recortar 0.5\" (página actual)", en: "Trim 0.5\" (Current Page)"), systemImage: "crop")
+            }
+
+            Button {
+                controller.cropMargins(insetPoints: 72, allPages: false)
+            } label: {
+                Label(loc.text(es: "Recortar 1.0\" (página actual)", en: "Trim 1.0\" (Current Page)"), systemImage: "crop")
+            }
+
+            Divider()
+
+            Button {
+                controller.cropMargins(insetPoints: 36, allPages: true)
+            } label: {
+                Label(loc.text(es: "Recortar 0.5\" (todas las páginas)", en: "Trim 0.5\" (All Pages)"), systemImage: "rectangle.compress.vertical")
+            }
+
+            Button {
+                controller.cropMargins(insetPoints: 72, allPages: true)
+            } label: {
+                Label(loc.text(es: "Recortar 1.0\" (todas las páginas)", en: "Trim 1.0\" (All Pages)"), systemImage: "rectangle.compress.vertical")
+            }
+
+            Divider()
+
+            Button {
+                controller.cropMargins(insetPoints: 0, allPages: false)
+            } label: {
+                Label(loc.text(es: "Restablecer márgenes (página actual)", en: "Reset CropBox (Current Page)"), systemImage: "arrow.counterclockwise")
+            }
+
+            Button {
+                controller.cropMargins(insetPoints: 0, allPages: true)
+            } label: {
+                Label(loc.text(es: "Restablecer márgenes (todas)", en: "Reset CropBox (All Pages)"), systemImage: "arrow.counterclockwise.circle")
+            }
+        } label: {
+            Label(loc.text(es: "Recortar márgenes", en: "Crop Page Margins"), systemImage: "crop")
+        }
+
+        Menu {
+            Button {
+                controller.batchRotatePages(deltaDegrees: 90, filter: { _ in true }, labelES: "todas 90° horario", labelEN: "all 90° CW")
+            } label: {
+                Label(loc.text(es: "Todas 90° a la derecha", en: "Rotate All 90° CW"), systemImage: "rotate.right")
+            }
+
+            Button {
+                controller.batchRotatePages(deltaDegrees: -90, filter: { _ in true }, labelES: "todas 90° antihorario", labelEN: "all 90° CCW")
+            } label: {
+                Label(loc.text(es: "Todas 90° a la izquierda", en: "Rotate All 90° CCW"), systemImage: "rotate.left")
+            }
+
+            Divider()
+
+            Button {
+                controller.batchRotatePages(deltaDegrees: 90, filter: { ($0 + 1) % 2 == 0 }, labelES: "páginas pares", labelEN: "even pages")
+            } label: {
+                Label(loc.text(es: "Rotar páginas pares (2, 4, 6…)", en: "Rotate Even Pages (2, 4, 6…)"), systemImage: "2.circle")
+            }
+
+            Button {
+                controller.batchRotatePages(deltaDegrees: 90, filter: { ($0 + 1) % 2 == 1 }, labelES: "páginas impares", labelEN: "odd pages")
+            } label: {
+                Label(loc.text(es: "Rotar páginas impares (1, 3, 5…)", en: "Rotate Odd Pages (1, 3, 5…)"), systemImage: "1.circle")
+            }
+        } label: {
+            Label(loc.text(es: "Rotar páginas en lote", en: "Batch Rotate Pages"), systemImage: "arrow.triangle.2.circlepath")
+        }
+
+        Menu {
+            Button {
+                controller.mergeAnotherPDF(at: .beforeCurrent)
+            } label: {
+                Label(loc.text(es: "Insertar PDF antes de esta página…", en: "Insert PDF Before Current Page…"), systemImage: "doc.badge.plus")
+            }
+
+            Button {
+                controller.mergeAnotherPDF(at: .afterCurrent)
+            } label: {
+                Label(loc.text(es: "Insertar PDF después de esta página…", en: "Insert PDF After Current Page…"), systemImage: "doc.badge.plus")
+            }
+
+            Button {
+                controller.mergeAnotherPDF(at: .atEnd)
+            } label: {
+                Label(loc.text(es: "Anexar otro PDF al final…", en: "Append Another PDF at End…"), systemImage: "doc.on.doc")
+            }
+        } label: {
+            Label(loc.text(es: "Unir / Insertar otro PDF", en: "Merge / Insert Another PDF"), systemImage: "doc.badge.arrow.up")
+        }
+
+        Divider()
+
         Button {
             controller.insertBlankPageAfterCurrent()
         } label: {
@@ -2838,6 +5228,12 @@ public struct PDFPreviewView: View {
             controller.extractCurrentPageToPDF()
         } label: {
             Label(loc.text(es: "Extraer página actual a PDF…", en: "Extract Current Page to PDF…"), systemImage: "square.and.arrow.up")
+        }
+
+        Button {
+            isSplitRangePopoverPresented = true
+        } label: {
+            Label(loc.text(es: "Dividir / Extraer rango de páginas…", en: "Split / Extract Page Range…"), systemImage: "scissors")
         }
 
         Divider()
@@ -2864,12 +5260,32 @@ public struct PDFPreviewView: View {
                 }
             }
         }
+
+        Divider()
+
+        Button {
+            controller.toggleGrayscalePreview()
+        } label: {
+            HStack {
+                Label(loc.text(es: "Vista en escala de grises (impresión)", en: "Grayscale Print Preview"), systemImage: "circle.lefthalf.filled")
+                if controller.isGrayscalePreview {
+                    Image(systemName: "checkmark")
+                }
+            }
+        }
+
+        Button {
+            controller.exportGrayscalePDF()
+        } label: {
+            Label(loc.text(es: "Exportar PDF en escala de grises…", en: "Export Grayscale PDF…"), systemImage: "printer.filled.and.paper")
+        }
     }
 
-    // MARK: - Barra de Búsqueda Inline Unificada (⌘F)
+    // MARK: - Barra de Búsqueda Inline Clara (⌘F)
 
     private var pdfSearchBar: some View {
-        HStack(spacing: 8) {
+        let style = ribbonStyle
+        return HStack(spacing: 8) {
             PreviewRibbonSearchField(
                 text: $controller.searchQuery,
                 placeholder: loc.text(es: "Buscar texto dentro del PDF…", en: "Search text inside PDF…"),
@@ -2903,45 +5319,195 @@ public struct PDFPreviewView: View {
         }
         .padding(.horizontal, PreviewRibbonPalette.rowHorizontalPadding)
         .padding(.vertical, 5)
-        .background(PreviewRibbonPalette.secondaryRowBackground)
+        .background(PreviewRibbonPalette.outerBackground(for: style))
     }
 
-    // MARK: - Panel Lateral de Índice / Marcadores (`PDFOutline`)
+    // MARK: - Barra de Lectura Auto-Scroll (Manos Libres)
 
-    private var outlineSidebar: some View {
-        VStack(spacing: 0) {
+    private var autoScrollBar: some View {
+        let style = ribbonStyle
+        let ink = PreviewRibbonPalette.inkColor(for: style)
+        return HStack(spacing: 10) {
+            PreviewRibbonPillButton(
+                controller.isAutoScrolling
+                    ? loc.text(es: "Pausar", en: "Pause")
+                    : loc.text(es: "Reproducir", en: "Play"),
+                systemName: controller.isAutoScrolling ? "pause.fill" : "play.fill",
+                variant: controller.isAutoScrolling ? .active : .standard,
+                accentColor: accent
+            ) {
+                controller.toggleAutoScrollPlayback()
+            }
+
             HStack(spacing: 6) {
-                Image(systemName: "list.bullet.indent")
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(accent)
-                Text(loc.text(es: "Índice", en: "Outline"))
-                    .font(.system(size: 12, weight: .semibold))
-                Spacer()
+                Image(systemName: "tortoise")
+                    .font(.system(size: 11))
+                    .foregroundStyle(PreviewRibbonPalette.secondaryInkColor(for: style))
+                Slider(value: $controller.autoScrollSpeed, in: 16...200)
+                    .frame(width: 150)
+                    .tint(accent)
+                Image(systemName: "hare")
+                    .font(.system(size: 11))
+                    .foregroundStyle(PreviewRibbonPalette.secondaryInkColor(for: style))
+                Text("\(Int(controller.autoScrollSpeed)) pt/s")
+                    .font(.system(size: 11, weight: .medium).monospacedDigit())
+                    .foregroundStyle(ink)
+                    .frame(width: 52, alignment: .leading)
+            }
+
+            Spacer()
+
+            PreviewRibbonPillButton(
+                loc.text(es: "Cerrar", en: "Close"),
+                systemName: "xmark",
+                variant: .subtle
+            ) {
+                controller.toggleAutoScrollBar()
+            }
+        }
+        .padding(.horizontal, PreviewRibbonPalette.rowHorizontalPadding)
+        .padding(.vertical, 5)
+        .background(PreviewRibbonPalette.outerBackground(for: style))
+    }
+
+    // MARK: - Panel Lateral Izquierdo Claro (Índice + Resumen de Anotaciones)
+
+    private var leftInspectorSidebar: some View {
+        let style = ribbonStyle
+        return VStack(spacing: 0) {
+            HStack(spacing: 6) {
+                Picker("", selection: $controller.sidebarTab) {
+                    Text(loc.text(es: "Índice", en: "Outline")).tag(PDFSidebarTab.outline)
+                    Text("\(loc.text(es: "Notas", en: "Notes")) (\(controller.annotationSummaries.count))").tag(PDFSidebarTab.annotations)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .controlSize(.small)
+
                 Button {
-                    controller.showOutline = false
+                    controller.showSidebar = false
                 } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(PreviewRibbonPalette.secondaryInkColor(for: style))
                 }
                 .buttonStyle(.plain)
-                .help(loc.text(es: "Ocultar índice", en: "Hide outline"))
+                .help(loc.text(es: "Ocultar panel", en: "Hide sidebar"))
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .background(PreviewRibbonPalette.primaryRowBackground)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 7)
+            .background(PreviewRibbonPalette.outerBackground(for: style))
 
             Divider()
 
-            if controller.outlineEntries.isEmpty {
+            if controller.sidebarTab == .outline {
+                outlineSidebarBody
+            } else {
+                annotationsSidebarBody
+            }
+        }
+        .frame(width: 248)
+        .background(Color.white)
+    }
+
+    @ViewBuilder
+    private var outlineSidebarBody: some View {
+        if controller.outlineEntries.isEmpty {
+            VStack(spacing: 6) {
+                Image(systemName: "bookmark.slash")
+                    .font(.system(size: 22))
+                    .foregroundStyle(.secondary)
+                Text(loc.text(es: "Sin marcadores", en: "No Bookmarks"))
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.secondary)
+                Text(loc.text(es: "Este PDF no incluye tabla de contenido.", en: "This PDF has no embedded outline."))
+                    .font(.system(size: 11))
+                    .foregroundStyle(.tertiary)
+                    .multilineTextAlignment(.center)
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 2) {
+                    ForEach(controller.outlineEntries) { entry in
+                        Button {
+                            controller.navigateToOutline(entry)
+                        } label: {
+                            HStack(spacing: 6) {
+                                Text(entry.label)
+                                    .font(.system(size: 11.5, weight: entry.depth == 0 ? .semibold : .regular))
+                                    .foregroundStyle(PreviewRibbonPalette.officeInk)
+                                    .lineLimit(2)
+                                    .multilineTextAlignment(.leading)
+                                Spacer(minLength: 4)
+                                if let pageIdx = entry.pageIndex {
+                                    Text("\(pageIdx + 1)")
+                                        .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            .padding(.leading, CGFloat(entry.depth) * 12 + 8)
+                            .padding(.trailing, 8)
+                            .padding(.vertical, 5)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(
+                                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                    .fill(
+                                        entry.pageIndex == controller.currentPageIndex
+                                            ? accent.opacity(0.14)
+                                            : Color.clear
+                                    )
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(6)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var annotationsSidebarBody: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 6) {
+                Button {
+                    controller.exportAnnotationsAsMarkdown()
+                } label: {
+                    Label(loc.text(es: "Exportar .md", en: "Export .md"), systemImage: "square.and.arrow.up")
+                        .font(.system(size: 11, weight: .medium))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(controller.annotationSummaries.isEmpty)
+
+                Spacer()
+
+                Button {
+                    controller.rebuildAnnotationSummaries()
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 11, weight: .medium))
+                }
+                .buttonStyle(.plain)
+                .help(loc.text(es: "Actualizar lista", en: "Refresh list"))
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background(Color(red: 0.975, green: 0.978, blue: 0.985))
+
+            Divider()
+
+            if controller.annotationSummaries.isEmpty {
                 VStack(spacing: 6) {
-                    Image(systemName: "bookmark.slash")
+                    Image(systemName: "text.bubble")
                         .font(.system(size: 22))
                         .foregroundStyle(.secondary)
-                    Text(loc.text(es: "Sin marcadores", en: "No Bookmarks"))
+                    Text(loc.text(es: "Sin anotaciones", en: "No Annotations"))
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(.secondary)
-                    Text(loc.text(es: "Este PDF no incluye tabla de contenido.", en: "This PDF has no embedded outline."))
+                    Text(loc.text(es: "Resaltados, notas, formas, firmas y sellos aparecerán aquí.", en: "Highlights, notes, shapes, signatures & stamps will appear here."))
                         .font(.system(size: 11))
                         .foregroundStyle(.tertiary)
                         .multilineTextAlignment(.center)
@@ -2950,46 +5516,65 @@ public struct PDFPreviewView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 2) {
-                        ForEach(controller.outlineEntries) { entry in
-                            Button {
-                                controller.navigateToOutline(entry)
-                            } label: {
-                                HStack(spacing: 6) {
-                                    Text(entry.label)
-                                        .font(.system(size: 11.5, weight: entry.depth == 0 ? .semibold : .regular))
-                                        .foregroundStyle(.primary)
-                                        .lineLimit(2)
-                                        .multilineTextAlignment(.leading)
-                                    Spacer(minLength: 4)
-                                    if let pageIdx = entry.pageIndex {
-                                        Text("\(pageIdx + 1)")
-                                            .font(.system(size: 10.5, weight: .medium).monospacedDigit())
-                                            .foregroundStyle(.secondary)
+                    LazyVStack(alignment: .leading, spacing: 6) {
+                        ForEach(controller.annotationSummaries) { item in
+                            HStack(alignment: .top, spacing: 8) {
+                                Button {
+                                    controller.jumpToAnnotation(item)
+                                } label: {
+                                    HStack(alignment: .top, spacing: 7) {
+                                        Image(systemName: item.systemImage)
+                                            .font(.system(size: 12, weight: .semibold))
+                                            .foregroundStyle(item.tintColor)
+                                            .frame(width: 16, height: 16)
+                                            .padding(.top, 1)
+
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            HStack(spacing: 4) {
+                                                Text(item.typeLabel)
+                                                    .font(.system(size: 11, weight: .semibold))
+                                                    .foregroundStyle(PreviewRibbonPalette.officeInk)
+                                                Spacer(minLength: 4)
+                                                Text("\(loc.text(es: "Pág.", en: "P.")) \(item.pageIndex + 1)")
+                                                    .font(.system(size: 10, weight: .medium).monospacedDigit())
+                                                    .foregroundStyle(.secondary)
+                                            }
+                                            Text(item.snippet)
+                                                .font(.system(size: 11))
+                                                .foregroundStyle(.secondary)
+                                                .lineLimit(3)
+                                                .multilineTextAlignment(.leading)
+                                        }
                                     }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
                                 }
-                                .padding(.leading, CGFloat(entry.depth) * 12 + 8)
-                                .padding(.trailing, 8)
-                                .padding(.vertical, 5)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                        .fill(
-                                            entry.pageIndex == controller.currentPageIndex
-                                                ? accent.opacity(0.14)
-                                                : Color.clear
-                                        )
-                                )
+                                .buttonStyle(.plain)
+
+                                Button {
+                                    controller.deleteSingleAnnotation(item)
+                                } label: {
+                                    Image(systemName: "trash")
+                                        .font(.system(size: 10.5))
+                                        .foregroundStyle(.secondary)
+                                }
+                                .buttonStyle(.plain)
+                                .help(loc.text(es: "Eliminar anotación", en: "Delete annotation"))
                             }
-                            .buttonStyle(.plain)
+                            .padding(8)
+                            .background(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(Color(red: 0.972, green: 0.976, blue: 0.984))
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .stroke(PreviewRibbonPalette.officeBorder, lineWidth: 0.6)
+                            )
                         }
                     }
-                    .padding(6)
+                    .padding(8)
                 }
             }
         }
-        .frame(width: 220)
-        .background(Color(nsColor: .windowBackgroundColor))
     }
 
     // MARK: - Popover «Ir a página»
@@ -3060,22 +5645,27 @@ public struct PDFPreviewView: View {
                 )
                 .font(.system(size: 12, weight: .semibold))
                 Spacer()
-                Text("\(controller.annotationFontFamily.displayName) · \(Int(controller.annotationFontSize)) pt")
+                Text("\(controller.annotationFontFamilyName) · \(Int(controller.annotationFontSize)) pt")
                     .font(.system(size: 10.5))
                     .foregroundStyle(.secondary)
             }
 
             TextEditor(text: $controller.draftNoteText)
-                .font(controller.annotationFontFamily.swiftUIFont(size: min(16, max(11, CGFloat(controller.annotationFontSize)))))
-                .frame(width: 270, height: 104)
+                .font(
+                    PreviewFontResolver.resolveSwiftUIFont(
+                        familyName: controller.annotationFontFamilyName,
+                        size: min(16, max(11, CGFloat(controller.annotationFontSize)))
+                    )
+                )
+                .frame(width: 280, height: 104)
                 .padding(4)
                 .background(
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(Color(nsColor: .textBackgroundColor))
+                        .fill(Color.white)
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .stroke(PreviewRibbonPalette.controlStroke, lineWidth: 1)
+                        .stroke(PreviewRibbonPalette.officeInputBorder, lineWidth: 1)
                 )
 
             Toggle(
@@ -3104,6 +5694,587 @@ public struct PDFPreviewView: View {
                 .tint(accent)
                 .controlSize(.small)
                 .disabled(controller.draftNoteText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(12)
+    }
+
+    // MARK: - Popover de Nota Adhesiva Desplegable
+
+    private var stickyNotePopoverContent: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label(
+                loc.text(es: "Nota adhesiva desplegable", en: "Popup Sticky Note"),
+                systemImage: "text.bubble.fill"
+            )
+            .font(.system(size: 12, weight: .semibold))
+
+            TextEditor(text: $controller.draftStickyNoteText)
+                .font(.system(size: 12))
+                .frame(width: 250, height: 84)
+                .padding(4)
+                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.white))
+                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(PreviewRibbonPalette.officeInputBorder, lineWidth: 1))
+
+            HStack(spacing: 8) {
+                Button(loc.text(es: "Colocar con clic", en: "Click to Place")) {
+                    controller.setToolMode(.placeStickyNote)
+                    isStickyNotePopoverPresented = false
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
+                Spacer()
+
+                Button(loc.text(es: "Insertar ahora", en: "Insert Now")) {
+                    controller.addStickyNoteOnCurrentPage(text: controller.draftStickyNoteText)
+                    controller.draftStickyNoteText = ""
+                    isStickyNotePopoverPresented = false
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(accent)
+                .controlSize(.small)
+            }
+        }
+        .padding(12)
+    }
+
+    // MARK: - Popover de Firma Manuscrita (Pad Interactivo)
+
+    private var signaturePadPopoverContent: some View {
+        let canvasSize = CGSize(width: 310, height: 132)
+        let inkColors: [(hex: String, color: Color, nameES: String, nameEN: String)] = [
+            ("18181B", Color(red: 0.09, green: 0.09, blue: 0.11), "Negro", "Black"),
+            ("1D4ED8", Color(red: 0.11, green: 0.31, blue: 0.85), "Azul", "Blue"),
+            ("1E3A8A", Color(red: 0.12, green: 0.23, blue: 0.54), "Azul marino", "Navy"),
+            ("B91C1C", Color(red: 0.73, green: 0.11, blue: 0.11), "Carmesí", "Crimson")
+        ]
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label(loc.text(es: "Firma manuscrita", en: "Handwritten Signature"), systemImage: "signature")
+                    .font(.system(size: 12.5, weight: .semibold))
+                Spacer()
+                HStack(spacing: 5) {
+                    ForEach(inkColors, id: \.hex) { ink in
+                        Button {
+                            controller.signatureInkHex = ink.hex
+                        } label: {
+                            Circle()
+                                .fill(ink.color)
+                                .frame(width: 16, height: 16)
+                                .overlay(
+                                    Circle()
+                                        .stroke(controller.signatureInkHex == ink.hex ? accent : Color.black.opacity(0.2), lineWidth: controller.signatureInkHex == ink.hex ? 2 : 0.75)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .help(loc.text(es: ink.nameES, en: ink.nameEN))
+                    }
+                }
+            }
+
+            ZStack {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Color.white)
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .stroke(PreviewRibbonPalette.officeInputBorder, lineWidth: 1)
+
+                // Línea guía sutil para firmar
+                Path { path in
+                    path.move(to: CGPoint(x: 20, y: canvasSize.height - 28))
+                    path.addLine(to: CGPoint(x: canvasSize.width - 20, y: canvasSize.height - 28))
+                }
+                .stroke(Color.black.opacity(0.14), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
+
+                if controller.signatureStrokes.isEmpty {
+                    Text(loc.text(es: "Dibujá tu firma aquí con el mouse o trackpad", en: "Draw your signature here with mouse or trackpad"))
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                        .allowsHitTesting(false)
+                }
+
+                Canvas { context, _ in
+                    let inkColor = OfficeColorCodec.swiftUIColor(fromHex: controller.signatureInkHex) ?? .black
+                    for stroke in controller.signatureStrokes where stroke.count >= 2 {
+                        var path = Path()
+                        path.move(to: stroke[0])
+                        for pt in stroke.dropFirst() {
+                            path.addLine(to: pt)
+                        }
+                        context.stroke(
+                            path,
+                            with: .color(inkColor),
+                            style: StrokeStyle(lineWidth: controller.signatureLineWidth, lineCap: .round, lineJoin: .round)
+                        )
+                    }
+                }
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { value in
+                            let clamped = CGPoint(
+                                x: max(4, min(canvasSize.width - 4, value.location.x)),
+                                y: max(4, min(canvasSize.height - 4, value.location.y))
+                            )
+                            if value.translation == .zero {
+                                controller.signatureStrokes.append([clamped])
+                            } else if !controller.signatureStrokes.isEmpty {
+                                controller.signatureStrokes[controller.signatureStrokes.count - 1].append(clamped)
+                            } else {
+                                controller.signatureStrokes.append([clamped])
+                            }
+                        }
+                )
+            }
+            .frame(width: canvasSize.width, height: canvasSize.height)
+
+            HStack(spacing: 8) {
+                Button(loc.text(es: "Limpiar", en: "Clear")) {
+                    controller.signatureStrokes.removeAll()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(controller.signatureStrokes.isEmpty)
+
+                Button(loc.text(es: "Deshacer trazo", en: "Undo Stroke")) {
+                    _ = controller.signatureStrokes.popLast()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(controller.signatureStrokes.isEmpty)
+
+                Spacer()
+
+                Button(loc.text(es: "Estampar en pág. \(controller.currentPageIndex + 1)", en: "Stamp on Page \(controller.currentPageIndex + 1)")) {
+                    controller.stampHandwrittenSignatureOnCurrentPage(canvasSize: canvasSize)
+                    isSignaturePopoverPresented = false
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(accent)
+                .controlSize(.small)
+                .disabled(controller.signatureStrokes.isEmpty)
+            }
+        }
+        .padding(12)
+    }
+
+    // MARK: - Popover de Marca de Agua (Todas las Páginas)
+
+    private var watermarkPopoverContent: some View {
+        let presets = ["CONFIDENTIAL", "DRAFT", "COPY", "INTERNAL"]
+        let colorPresets = ["DC2626", "1D4ED8", "15803D", "6B7280", "18181B"]
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label(loc.text(es: "Marca de agua en todas las páginas", en: "Watermark All Pages"), systemImage: "drop.halffull")
+                    .font(.system(size: 12.5, weight: .semibold))
+                Spacer()
+                Text(controller.annotationFontFamilyName)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+            }
+
+            HStack(spacing: 5) {
+                ForEach(presets, id: \.self) { preset in
+                    Button(preset) {
+                        controller.watermarkText = preset
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                }
+            }
+
+            TextField(
+                loc.text(es: "Texto de marca de agua…", en: "Watermark text…"),
+                text: $controller.watermarkText
+            )
+            .textFieldStyle(.roundedBorder)
+
+            HStack(spacing: 10) {
+                Text(loc.text(es: "Ángulo", en: "Angle"))
+                    .font(.system(size: 11, weight: .medium))
+                    .frame(width: 58, alignment: .leading)
+                Slider(value: $controller.watermarkAngle, in: -60...60)
+                    .tint(accent)
+                Text("\(Int(controller.watermarkAngle))°")
+                    .font(.system(size: 11).monospacedDigit())
+                    .frame(width: 34, alignment: .trailing)
+            }
+
+            HStack(spacing: 10) {
+                Text(loc.text(es: "Opacidad", en: "Opacity"))
+                    .font(.system(size: 11, weight: .medium))
+                    .frame(width: 58, alignment: .leading)
+                Slider(value: $controller.watermarkOpacity, in: 0.08...0.60)
+                    .tint(accent)
+                Text("\(Int((controller.watermarkOpacity * 100).rounded()))%")
+                    .font(.system(size: 11).monospacedDigit())
+                    .frame(width: 34, alignment: .trailing)
+            }
+
+            HStack(spacing: 10) {
+                Text(loc.text(es: "Tamaño", en: "Size"))
+                    .font(.system(size: 11, weight: .medium))
+                    .frame(width: 58, alignment: .leading)
+                Slider(value: $controller.watermarkFontSize, in: 24...96)
+                    .tint(accent)
+                Text("\(Int(controller.watermarkFontSize)) pt")
+                    .font(.system(size: 11).monospacedDigit())
+                    .frame(width: 38, alignment: .trailing)
+            }
+
+            HStack(spacing: 8) {
+                Text(loc.text(es: "Color", en: "Color"))
+                    .font(.system(size: 11, weight: .medium))
+                ForEach(colorPresets, id: \.self) { hex in
+                    Button {
+                        controller.watermarkColorHex = hex
+                    } label: {
+                        Circle()
+                            .fill(OfficeColorCodec.swiftUIColor(fromHex: hex) ?? .red)
+                            .frame(width: 18, height: 18)
+                            .overlay(
+                                Circle()
+                                    .stroke(controller.watermarkColorHex == hex ? accent : Color.black.opacity(0.2), lineWidth: controller.watermarkColorHex == hex ? 2 : 0.75)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                }
+                Spacer()
+            }
+
+            Divider()
+
+            HStack {
+                Button(loc.text(es: "Quitar marcas", en: "Remove")) {
+                    controller.removeAllWatermarks()
+                    isWatermarkPopoverPresented = false
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
+                Spacer()
+
+                Button(loc.text(es: "Aplicar (\(controller.pageCount) págs.)", en: "Apply (\(controller.pageCount) pages)")) {
+                    controller.applyWatermarkToAllPages()
+                    isWatermarkPopoverPresented = false
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(accent)
+                .controlSize(.small)
+                .disabled(controller.watermarkText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(12)
+        .frame(width: 310)
+    }
+
+    // MARK: - Popover de Números de Página y Sello Bates
+
+    private var pageNumbersPopoverContent: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label(loc.text(es: "Números de página / Sello Bates", en: "Page Numbers / Bates Stamp"), systemImage: "number.square")
+                    .font(.system(size: 12.5, weight: .semibold))
+                Spacer()
+                Text("\(controller.annotationFontFamilyName) · \(Int(controller.annotationFontSize)) pt")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+            }
+
+            Picker(loc.text(es: "Formato", en: "Format"), selection: $controller.pageNumberMode) {
+                ForEach(PDFPageNumberMode.allCases) { mode in
+                    Text(mode.localizedTitle).tag(mode)
+                }
+            }
+            .font(.system(size: 11.5))
+
+            Picker(loc.text(es: "Posición", en: "Position"), selection: $controller.pageNumberPosition) {
+                ForEach(PDFStampCornerPosition.allCases) { pos in
+                    Text(pos.localizedTitle).tag(pos)
+                }
+            }
+            .font(.system(size: 11.5))
+
+            if controller.pageNumberMode == .batesStamp {
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(loc.text(es: "Prefijo", en: "Prefix"))
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(.secondary)
+                        TextField("DOC-", text: $controller.batesPrefix)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 96)
+                    }
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(loc.text(es: "Inicio", en: "Start"))
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(.secondary)
+                        TextField("1", value: $controller.batesStartNumber, format: .number)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 64)
+                    }
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(loc.text(es: "Dígitos", en: "Digits"))
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(.secondary)
+                        Stepper("\(controller.batesDigits)", value: $controller.batesDigits, in: 2...8)
+                            .controlSize(.small)
+                    }
+                }
+            }
+
+            HStack {
+                Spacer()
+                Button(loc.text(es: "Cancelar", en: "Cancel")) {
+                    isPageNumbersPopoverPresented = false
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
+                Button(loc.text(es: "Estampar en todas", en: "Apply to All Pages")) {
+                    controller.applyPageNumbersOrBatesToAllPages()
+                    isPageNumbersPopoverPresented = false
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(accent)
+                .controlSize(.small)
+            }
+        }
+        .padding(12)
+        .frame(width: 300)
+    }
+
+    // MARK: - Popover de Dividir / Extraer Rango de Páginas
+
+    private var splitRangePopoverContent: some View {
+        let parsed = controller.parsePageRangeIndices(controller.splitRangeInput)
+        return VStack(alignment: .leading, spacing: 10) {
+            Label(loc.text(es: "Dividir / Extraer rango de páginas", en: "Split / Extract Page Range"), systemImage: "scissors")
+                .font(.system(size: 12.5, weight: .semibold))
+
+            Text(loc.text(es: "Ingresá páginas o rangos separados por coma (ej. 1-3, 5). Total: \(controller.pageCount).", en: "Enter pages or ranges separated by commas (e.g. 1-3, 5). Total: \(controller.pageCount)."))
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+
+            TextField("1-3, 5", text: $controller.splitRangeInput)
+                .textFieldStyle(.roundedBorder)
+                .onSubmit {
+                    controller.splitAndExtractPageRange()
+                    isSplitRangePopoverPresented = false
+                }
+
+            Text(
+                parsed.isEmpty
+                    ? loc.text(es: "Ninguna página válida seleccionada", en: "No valid pages selected")
+                    : loc.text(es: "Se extraerán \(parsed.count) página(s)", en: "\(parsed.count) page(s) will be extracted")
+            )
+            .font(.system(size: 11, weight: .medium))
+            .foregroundStyle(parsed.isEmpty ? Color.orange : accent)
+
+            HStack {
+                Spacer()
+                Button(loc.text(es: "Cancelar", en: "Cancel")) {
+                    isSplitRangePopoverPresented = false
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
+                Button(loc.text(es: "Extraer PDF…", en: "Extract PDF…")) {
+                    controller.splitAndExtractPageRange()
+                    isSplitRangePopoverPresented = false
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(accent)
+                .controlSize(.small)
+                .disabled(parsed.isEmpty)
+            }
+        }
+        .padding(12)
+        .frame(width: 280)
+    }
+
+    // MARK: - Popover de Comprimir / Optimizar PDF
+
+    private var compressPopoverContent: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label(loc.text(es: "Comprimir / Optimizar PDF", en: "Compress / Optimize PDF"), systemImage: "arrow.down.right.and.arrow.up.left")
+                .font(.system(size: 12.5, weight: .semibold))
+
+            Text(loc.text(es: "Tamaño actual: \(ByteCountFormatter.string(fromByteCount: controller.fileSizeBytes, countStyle: .file))", en: "Current size: \(ByteCountFormatter.string(fromByteCount: controller.fileSizeBytes, countStyle: .file))"))
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+
+            Picker(loc.text(es: "Resolución", en: "Resolution"), selection: $controller.compressDPI) {
+                Text(loc.text(es: "72 DPI (Máxima compresión / Email)", en: "72 DPI (Smallest / Email)")).tag(72.0)
+                Text(loc.text(es: "110 DPI (Equilibrado)", en: "110 DPI (Balanced)")).tag(110.0)
+                Text(loc.text(es: "150 DPI (Alta legibilidad)", en: "150 DPI (High Legibility)")).tag(150.0)
+            }
+            .font(.system(size: 11.5))
+
+            HStack(spacing: 8) {
+                Text(loc.text(es: "Calidad JPEG", en: "JPEG Quality"))
+                    .font(.system(size: 11, weight: .medium))
+                Slider(value: $controller.compressJPEGQuality, in: 0.35...0.90)
+                    .tint(accent)
+                Text("\(Int((controller.compressJPEGQuality * 100).rounded()))%")
+                    .font(.system(size: 11).monospacedDigit())
+                    .frame(width: 36, alignment: .trailing)
+            }
+
+            HStack {
+                Spacer()
+                Button(loc.text(es: "Cancelar", en: "Cancel")) {
+                    isCompressPopoverPresented = false
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
+                Button(loc.text(es: "Guardar comprimido…", en: "Save Compressed…")) {
+                    isCompressPopoverPresented = false
+                    controller.saveCompressedPDF()
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(accent)
+                .controlSize(.small)
+            }
+        }
+        .padding(12)
+        .frame(width: 300)
+    }
+
+    // MARK: - Popover de Proteger / Encriptar PDF con Contraseña
+
+    private var encryptPopoverContent: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label(loc.text(es: "Proteger PDF con contraseña", en: "Password Protect PDF"), systemImage: "lock.doc")
+                .font(.system(size: 12.5, weight: .semibold))
+
+            Text(loc.text(es: "Guardará una copia encriptada que requiere contraseña para abrirse.", en: "Saves an encrypted copy that requires a password to open."))
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+
+            SecureField(loc.text(es: "Contraseña de apertura", en: "Open (User) Password"), text: $controller.encryptUserPassword)
+                .textFieldStyle(.roundedBorder)
+
+            SecureField(loc.text(es: "Confirmar contraseña", en: "Confirm Password"), text: $controller.encryptConfirmPassword)
+                .textFieldStyle(.roundedBorder)
+
+            SecureField(loc.text(es: "Contraseña de propietario (opcional)", en: "Owner Password (optional)"), text: $controller.encryptOwnerPassword)
+                .textFieldStyle(.roundedBorder)
+
+            if !controller.encryptConfirmPassword.isEmpty && controller.encryptUserPassword != controller.encryptConfirmPassword {
+                Text(loc.text(es: "Las contraseñas no coinciden.", en: "Passwords do not match."))
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.red)
+            }
+
+            HStack {
+                Spacer()
+                Button(loc.text(es: "Cancelar", en: "Cancel")) {
+                    isEncryptPopoverPresented = false
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
+                Button(loc.text(es: "Guardar encriptado…", en: "Save Encrypted…")) {
+                    if controller.saveEncryptedPDF() {
+                        isEncryptPopoverPresented = false
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(accent)
+                .controlSize(.small)
+                .disabled(controller.encryptUserPassword.isEmpty || controller.encryptUserPassword != controller.encryptConfirmPassword)
+            }
+        }
+        .padding(12)
+        .frame(width: 280)
+    }
+
+    // MARK: - Popover de Vision OCR (Página Actual / PDF Completo)
+
+    private var ocrPopoverContent: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label(loc.text(es: "Reconocimiento de texto (Vision OCR)", en: "Text Recognition (Vision OCR)"), systemImage: "text.viewfinder")
+                    .font(.system(size: 12.5, weight: .semibold))
+                Spacer()
+                if !controller.ocrSourceDescription.isEmpty {
+                    Text(controller.ocrSourceDescription)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            HStack(spacing: 8) {
+                Button {
+                    controller.runVisionOCR(fullDocument: false)
+                } label: {
+                    Label(loc.text(es: "OCR Página actual", en: "OCR Current Page"), systemImage: "doc.viewfinder")
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(accent)
+                .controlSize(.small)
+                .disabled(controller.isRunningOCR)
+
+                Button {
+                    controller.runVisionOCR(fullDocument: true)
+                } label: {
+                    Label(loc.text(es: "OCR Todo el PDF (\(controller.pageCount))", en: "OCR Full PDF (\(controller.pageCount))"), systemImage: "doc.text.viewfinder")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(controller.isRunningOCR)
+            }
+
+            if controller.isRunningOCR {
+                HStack(spacing: 8) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text(controller.ocrProgressText)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.vertical, 8)
+            } else {
+                TextEditor(text: $controller.ocrExtractedText)
+                    .font(.system(size: 12))
+                    .frame(width: 360, height: 190)
+                    .padding(4)
+                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.white))
+                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(PreviewRibbonPalette.officeInputBorder, lineWidth: 1))
+            }
+
+            HStack(spacing: 8) {
+                if !controller.ocrExtractedText.isEmpty {
+                    let wordCount = controller.ocrExtractedText.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).count
+                    Text("\(wordCount) \(loc.text(es: "palabras", en: "words"))")
+                        .font(.system(size: 11).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+
+                Spacer()
+
+                Button {
+                    controller.copyOCRText()
+                } label: {
+                    Label(loc.text(es: "Copiar", en: "Copy"), systemImage: "doc.on.doc")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(controller.ocrExtractedText.isEmpty || controller.isRunningOCR)
+
+                Button {
+                    controller.saveOCRTextToFile()
+                } label: {
+                    Label(loc.text(es: "Guardar .txt…", en: "Save .txt…"), systemImage: "square.and.arrow.down")
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(accent)
+                .controlSize(.small)
+                .disabled(controller.ocrExtractedText.isEmpty || controller.isRunningOCR)
             }
         }
         .padding(12)
