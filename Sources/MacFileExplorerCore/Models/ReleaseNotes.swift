@@ -95,6 +95,32 @@ public enum ReleaseNotesCatalog {
 
     public static let sections: [ReleaseNoteSection] = [
         ReleaseNoteSection(
+            id: "v5.0.0-desktop-animations-suite-visual-crop-and-showcase",
+            semanticVersion: "5.0.0",
+            versionLabelES: "Versión 5.0.0 — Suite completa de Animaciones de escritorio, Recorte visual PNG/imágenes y mejoras multimedia",
+            versionLabelEN: "Version 5.0.0 — Complete Desktop Animations Suite, Visual PNG/Image Crop Studio & Media Upgrades",
+            dateLabelES: "15 de diciembre de 2026",
+            dateLabelEN: "December 15, 2026",
+            items: [
+                ReleaseNoteItem(
+                    id: "v5-desktop-animations-showcase-and-physics",
+                    icon: "sparkles",
+                    titleES: "Gran lanzamiento de «Ver → Animaciones» con física real, 13 climas, Fórmula 1, Meteoritos LCD y 6 Adornos",
+                    titleEN: "Full Launch of «View → Animations» with Real Physics, 13 Weather Scenes, Formula 1, Cracked-LCD Meteors & 6 Toys",
+                    summaryES: "MacFileExplorer 5.0 inaugura la experiencia completa de Animaciones de escritorio (apagada por defecto y con cada módulo independiente): nieve, hojas de otoño, pétalos de sakura, lluvia y confeti que se acumulan de forma gradual sobre tus ventanas y caen al agitarlas o barrerlas con el mouse, guirnaldas de luces en ventanas, estelas del cursor, carreras de Fórmula 1 con saltos y explosiones al chocar, meteoritos con 4 estilos de rotura en vidrio y monitor LCD (incluyendo línea verde de píxeles), y 6 Adornos interactivos con selector de monitor —incluyendo el Barco de contenedores arrastrables y rompibles.",
+                    summaryEN: "MacFileExplorer 5.0 debuts the complete Desktop Animations experience (off by default with every module independently toggleable): snow, autumn leaves, sakura petals, rain, and confetti that naturally accumulate on open windows and spill when you shake windows or brush with your cursor, window string lights, cursor trails, Formula 1 racing with mid-air jumps and crash explosions, meteors with 4 glass/LCD fracture styles (including neon-green dead-pixel lines), and 6 mouse-interactive Desktop Toys with a monitor selector—including the Container Ship with draggable and breakable cargo."
+                ),
+                ReleaseNoteItem(
+                    id: "v5-visual-image-crop-and-media-suite",
+                    icon: "crop",
+                    titleES: "Estudio de Recorte visual para PNG/imágenes, Trim Video con fotogramas, .ts → MP4 y Propiedades instantáneas de discos",
+                    titleEN: "Visual PNG/Image Crop Studio, Trim Video Filmstrip, .ts → MP4 & Instant Drive Properties",
+                    summaryES: "Consolidamos las herramientas multimedia de nueva generación: recorte visual interactivo con 8 manijas, regla de tercios, proporciones, formas (Rectángulo, Redondeado y Círculo manteniendo transparencia PNG) y Auto PNG en 1 clic; barra de fotogramas con marcas amarillas arrastrables al recortar videos; conversión nativa de videos .ts/.m2ts/.mts a MP4; propiedades instantáneas de discos con barra de almacenamiento de macOS; y log de diagnóstico rotativo (máx. 2 MB) en las 4 apps.",
+                    summaryEN: "Consolidates our next-gen media & utility upgrades: interactive visual image cropping with 8 handles, rule-of-thirds grid, aspect ratios, shapes (Rectangle, Rounded, Circle keeping PNG alpha), and 1-click Trim PNG; QuickTime-style Trim Video filmstrip with draggable yellow cut markers; native .ts/.m2ts/.mts → MP4 conversion; instant macOS drive/volume properties with storage bar; and 2 MB rotating diagnostic logs across all 4 apps."
+                )
+            ]
+        ),
+        ReleaseNoteSection(
             id: "v4.1.0-desktop-animations-visual-crop-and-media-tools",
             semanticVersion: "4.1.0",
             versionLabelES: "Versión 4.1.0 — Animaciones de escritorio (Clima, F1, Meteoritos y Adornos), Recorte visual de PNG/imágenes y mejoras multimedia",

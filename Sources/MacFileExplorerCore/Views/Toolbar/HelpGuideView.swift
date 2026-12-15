@@ -983,8 +983,8 @@ extension HelpGuideView {
         HelpTopicCard(
             id: "hl-v410-desktop-animations",
             icon: "sparkles",
-            badgeES: "Nuevo · v4.1",
-            badgeEN: "New · v4.1",
+            badgeES: "Nuevo · v5.0",
+            badgeEN: "New · v5.0",
             titleES: "Animaciones de escritorio: 13 climas con física, Fórmula 1, Meteoritos LCD/vidrio y 6 Adornos interactivos",
             titleEN: "Desktop Animations: 13 Physics Weather Scenes, Formula 1, LCD/Glass Meteors & 6 Interactive Toys",
             bodyES: "Activá desde «Ver → Animaciones» 13 escenas climáticas fluidas (nieve, lluvia, tormenta, hojas de otoño, pétalos de sakura, luciérnagas, meteoritos, niebla, nubes, confeti, Matrix, aurora y cielo despejado) que se acumulan de forma gradual sobre tus ventanas y caen al agitarlas o barrerlas con el mouse. Sumá guirnaldas de luces en ventanas, estelas animadas en el cursor (con encendido individual), autos de Fórmula 1 que aceleran, saltan y explotan al chocar contra otras ventanas, meteoritos que astillan ventanas o el monitor (con tinta LCD y la clásica línea verde de píxeles rotos) y 6 Adornos interactivos con selector de monitor —incluyendo el nuevo Barco de contenedores arrastrables y rompibles.",
@@ -993,8 +993,8 @@ extension HelpGuideView {
         HelpTopicCard(
             id: "hl-v410-interactive-image-crop-and-media",
             icon: "crop",
-            badgeES: "Nuevo · v4.1",
-            badgeEN: "New · v4.1",
+            badgeES: "Nuevo · v5.0",
+            badgeEN: "New · v5.0",
             titleES: "Recorte visual de PNG/imágenes, Trim Video con fotogramas, .ts → MP4 y Propiedades instantáneas de discos",
             titleEN: "Visual PNG/Image Crop Studio, Trim Video Filmstrip, .ts → MP4 & Instant Disk Properties",
             bodyES: "Al abrir cualquier PNG o imagen y tocar «Recortar», elegís visualmente el área exacta con 8 manijas, regla de tercios, proporciones fijas (Libre, 1:1, 16:9, 4:3, 3:2, 9:16, 4:5), formas (Rectángulo, Redondeado o Círculo/Óvalo conservando transparencia PNG), coordenadas X/Y/Ancho/Alto y «Auto PNG» para recortar bordes transparentes en 1 clic. Además, «Recortar video…» suma barra de fotogramas con marcas amarillas arrastrables, clic derecho convierte videos .ts/.m2ts/.mts a MP4 y Propiedades (⌘I) sobre cualquier disco muestra capacidad y barra de espacio de macOS al instante.",

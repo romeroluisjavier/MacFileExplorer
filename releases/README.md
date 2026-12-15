@@ -2,7 +2,26 @@
 
 > ☕ **MacFileExplorer es 100% gratis y sin anuncios.** Si te resulta útil y querés colaborar con una **propina opcional** para apoyar el desarrollo, podés invitar un café en [**ko-fi.com/luisjavierromero**](https://ko-fi.com/luisjavierromero) *(o escanear el código QR desde *Acerca de MacFileExplorer* o *Ayuda → Historial de releases* dentro de la app)*.
 
-## Versión 4.1.0 (Versión Actual)
+## Versión 5.0.0 (Versión Actual)
+
+- **Instalador (GitHub Releases):** [`MacFileExplorer-5.0.0.dmg`](https://github.com/romeroluisjavier/MacFileExplorer/releases/download/v5.0.0/MacFileExplorer-5.0.0.dmg) *(copia local: [`./MacFileExplorer-5.0.0.dmg`](./MacFileExplorer-5.0.0.dmg))*
+- **Tamaño:** ~94 MB *(incluye MacFileExplorer + MacDocs + MacSheets + MacSlides)*
+- **Arquitectura:** Binario Universal (`arm64` Apple Silicon + `x86_64` Intel)
+- **Requisitos del sistema:** macOS 14.0 (Sonoma) o posterior
+- **Guía de Animaciones (15 videos reales + capturas):** [romeroluisjavier.github.io/MacFileExplorer/animations.html](https://romeroluisjavier.github.io/MacFileExplorer/animations.html)
+
+### Novedades principales en la v5.0.0:
+1. **Suite completa de Animaciones de escritorio (`Ver → Animaciones`) + Nueva sección en Summary y 15 videos reales en la web**:
+   - 13 escenas climáticas con física simulada y acumulación gradual sobre ventanas que cae al agitarlas de lado a lado o empujarlas con el mouse, guirnaldas de luces, estelas independientes del cursor, modo **Fórmula 1** con saltos y explosiones al chocar contra ventanas, **Meteoritos** con 4 estilos realistas de rotura en vidrio y monitor LCD (con línea verde de píxeles muertos), y **6 Adornos interactivos** con selector de monitor (incluyendo el **Barco de contenedores** arrastrables y rompibles).
+   - Nueva pestaña **Animaciones** en la sección **Summary** de la web oficial con vista en vivo y página dedicada con **15 videos reales de macOS** (5 completos de 30 s + 10 clips rápidos de 10 s mostrando movimiento de ventanas, nieve, lluvia, hojas, sakura, confeti, F1 y contenedores).
+2. **Estudio de recorte visual de PNG e imágenes + Acciones rápidas multimedia**:
+   - Recorte visual interactivo sobre la imagen con 8 manijas, regla de tercios, proporciones fijas, formas (`Rectángulo`, `Esquinas redondeadas`, `Círculo/Óvalo` conservando transparencia PNG), coordenadas `X/Y/Ancho/Alto` y **Auto PNG** en 1 clic; barra de fotogramas con marcas amarillas arrastrables en «Recortar video…» y conversión nativa de `.ts` / `.m2ts` / `.mts` a MP4.
+3. **Propiedades instantáneas de discos y estabilidad total**:
+   - Datos reales de discos y volúmenes de macOS al instante con barra visual de espacio, corrección de estabilidad al abrir/cerrar la tapa del MacBook y log rotativo de diagnóstico (máx. 2 MB) en las 4 apps.
+
+---
+
+## Versión 4.1.0
 
 - **Instalador (GitHub Releases):** [`MacFileExplorer-4.1.0.dmg`](https://github.com/romeroluisjavier/MacFileExplorer/releases/download/v4.1.0/MacFileExplorer-4.1.0.dmg) *(copia local: [`./MacFileExplorer-4.1.0.dmg`](./MacFileExplorer-4.1.0.dmg))*
 - **Tamaño:** ~94 MB *(incluye MacFileExplorer + MacDocs + MacSheets + MacSlides)*
