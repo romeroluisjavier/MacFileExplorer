@@ -28,6 +28,34 @@ public struct MediaMetadataInfo: Sendable, Equatable {
     }
 }
 
+/// Metadatos instantáneos de un disco o volumen montado en macOS (sin recorrido recursivo lento).
+public struct VolumeMetadataInfo: Sendable, Equatable {
+    public var volumeName: String = ""
+    public var formatDescription: String = ""
+    public var totalCapacityBytes: Int64 = 0
+    public var availableBytes: Int64 = 0
+    public var purgeableBytes: Int64 = 0
+    public var usedBytes: Int64 = 0
+    public var mountPoint: String = "/"
+    public var devicePath: String = ""
+    public var isInternal: Bool = true
+    public var isRemovable: Bool = false
+    public var isEjectable: Bool = false
+    public var isReadOnly: Bool = false
+    public var isRootFileSystem: Bool = false
+    public var isLocal: Bool = true
+
+    public var usedRatio: Double {
+        guard totalCapacityBytes > 0 else { return 0 }
+        return min(1.0, max(0.0, Double(usedBytes) / Double(totalCapacityBytes)))
+    }
+
+    public var purgeableRatio: Double {
+        guard totalCapacityBytes > 0, purgeableBytes > 0 else { return 0 }
+        return min(max(0.0, 1.0 - usedRatio), Double(purgeableBytes) / Double(totalCapacityBytes))
+    }
+}
+
 /// Estadísticas detalladas calculadas en segundo plano para el diálogo de "Propiedades" (estilo Windows 11 Explorer).
 public struct DetailedItemMetadata: Sendable {
     public var logicalBytes: Int64 = 0
@@ -42,6 +70,7 @@ public struct DetailedItemMetadata: Sendable {
     public var posixPermissionsOctal: String = ""
     public var ownerName: String = ""
     public var media: MediaMetadataInfo = MediaMetadataInfo()
+    public var volume: VolumeMetadataInfo? = nil
 }
 
 /// Modal "Propiedades / Properties" estilo Windows 11 Explorer con estética nativa de macOS.
@@ -157,32 +186,49 @@ public struct ItemPropertiesContentView: View {
     public var body: some View {
         ScrollView(.vertical, showsIndicators: true) {
             VStack(alignment: .leading, spacing: 14) {
-                // 1. Identidad del archivo o carpeta (Icono/Miniatura + Nombre)
+                // 1. Identidad del archivo, carpeta o disco (Icono/Miniatura + Nombre)
                 identitySection
 
                 Divider()
 
-                // 2. Tipo de archivo y "Se abre con"
-                typeAndAppSection
+                if let vol = metadata.volume {
+                    // Vista instantánea de Propiedades de Disco / Volumen (estilo macOS Storage + Windows Drive Properties)
+                    volumeStorageSection(vol)
 
-                Divider()
-
-                // 3. Ubicación, Tamaño, Tamaño en disco y Conteo (para carpetas)
-                locationAndSizeSection
-
-                Divider()
-
-                // 4. Fechas (Creado, Modificado, Último acceso)
-                timestampsSection
-
-                Divider()
-
-                // 5. Atributos y Permisos (Solo lectura, Oculto, Permisos POSIX)
-                attributesSection
-
-                if !metadata.media.isEmpty {
                     Divider()
-                    mediaMetadataSection
+
+                    volumeDetailsSection(vol)
+
+                    Divider()
+
+                    timestampsSection
+
+                    Divider()
+
+                    attributesSection
+                } else {
+                    // 2. Tipo de archivo y "Se abre con"
+                    typeAndAppSection
+
+                    Divider()
+
+                    // 3. Ubicación, Tamaño, Tamaño en disco y Conteo (para carpetas)
+                    locationAndSizeSection
+
+                    Divider()
+
+                    // 4. Fechas (Creado, Modificado, Último acceso)
+                    timestampsSection
+
+                    Divider()
+
+                    // 5. Atributos y Permisos (Solo lectura, Oculto, Permisos POSIX)
+                    attributesSection
+
+                    if !metadata.media.isEmpty {
+                        Divider()
+                        mediaMetadataSection
+                    }
                 }
             }
             .padding(.horizontal, horizontalPadding)
@@ -371,19 +417,239 @@ public struct ItemPropertiesContentView: View {
             }
 
             VStack(alignment: .leading, spacing: 5) {
-                Text(item.name)
+                Text(metadata.volume?.volumeName.isEmpty == false ? (metadata.volume?.volumeName ?? item.name) : item.name)
                     .font(.system(size: 14.5, weight: .bold))
                     .foregroundStyle(.primary)
                     .textSelection(.enabled)
                     .lineLimit(2)
 
-                Text(loc.localizedKindDescription(for: item))
+                Text(identitySubtitle)
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
             }
 
             Spacer()
         }
+    }
+
+    private var identitySubtitle: String {
+        if let vol = metadata.volume {
+            let typeLabel = volumeTypeLabel(for: vol)
+            if !vol.formatDescription.isEmpty {
+                return "\(typeLabel) · \(vol.formatDescription)"
+            }
+            return typeLabel
+        }
+        return loc.localizedKindDescription(for: item)
+    }
+
+    private func volumeTypeLabel(for vol: VolumeMetadataInfo) -> String {
+        if !vol.isLocal {
+            return loc.text(es: "Volumen de red", en: "Network Volume")
+        }
+        if vol.isRootFileSystem || (vol.isInternal && !vol.isEjectable && !vol.isRemovable) {
+            return loc.text(es: "Disco local", en: "Local Disk")
+        }
+        if vol.isRemovable {
+            return loc.text(es: "Unidad externa", en: "External Drive")
+        }
+        if vol.isEjectable {
+            return loc.text(es: "Volumen extraíble / Imagen de disco", en: "Ejectable Volume / Disk Image")
+        }
+        return loc.text(es: "Volumen local", en: "Local Volume")
+    }
+
+    private func volumeBarColor(for ratio: Double) -> Color {
+        if ratio >= 0.90 { return Color.red }
+        if ratio >= 0.78 { return Color.orange }
+        return Color.accentColor
+    }
+
+    @ViewBuilder
+    private func volumeStorageSection(_ vol: VolumeMetadataInfo) -> some View {
+        let usedPercent = Int((vol.usedRatio * 100.0).rounded())
+        let barColor = volumeBarColor(for: vol.usedRatio)
+
+        VStack(alignment: .leading, spacing: 11) {
+            // Encabezado + porcentaje usado
+            HStack(alignment: .firstTextBaseline) {
+                Text(loc.text(es: "Almacenamiento del disco", en: "Disk Storage"))
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.primary)
+
+                Spacer()
+
+                Text(loc.text(es: "\(usedPercent)% en uso", en: "\(usedPercent)% used"))
+                    .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(barColor)
+            }
+
+            // Barra visual estilo macOS Almacenamiento / Windows Propiedades de disco
+            GeometryReader { geo in
+                let totalW = max(1, geo.size.width)
+                let usedW = max(vol.usedRatio > 0 ? 4 : 0, totalW * vol.usedRatio)
+                let purgeW = totalW * vol.purgeableRatio
+
+                ZStack(alignment: .leading) {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(Color.primary.opacity(0.09))
+
+                    HStack(spacing: 0) {
+                        Rectangle()
+                            .fill(barColor.gradient)
+                            .frame(width: usedW)
+
+                        if purgeW > 1.5 {
+                            Rectangle()
+                                .fill(Color.secondary.opacity(0.32))
+                                .frame(width: min(purgeW, max(0, totalW - usedW)))
+                        }
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                }
+            }
+            .frame(height: 14)
+
+            // Leyenda compacta estilo macOS
+            HStack(spacing: 14) {
+                HStack(spacing: 5) {
+                    Circle().fill(barColor).frame(width: 8, height: 8)
+                    Text(loc.text(es: "Usado: \(formattedShortBytes(vol.usedBytes))", en: "Used: \(formattedShortBytes(vol.usedBytes))"))
+                        .font(.system(size: 11).monospacedDigit())
+                        .foregroundStyle(.primary)
+                }
+
+                if vol.purgeableBytes > 100_000_000 {
+                    HStack(spacing: 5) {
+                        Circle().fill(Color.secondary.opacity(0.45)).frame(width: 8, height: 8)
+                        Text(loc.text(es: "Purgable: \(formattedShortBytes(vol.purgeableBytes))", en: "Purgeable: \(formattedShortBytes(vol.purgeableBytes))"))
+                            .font(.system(size: 11).monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                Spacer()
+
+                HStack(spacing: 5) {
+                    Circle().fill(Color.primary.opacity(0.14)).frame(width: 8, height: 8)
+                    Text(loc.text(es: "Libre: \(formattedShortBytes(vol.availableBytes))", en: "Free: \(formattedShortBytes(vol.availableBytes))"))
+                        .font(.system(size: 11).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            Divider().opacity(0.5)
+
+            // Filas detalladas idénticas a Obtener información de macOS + Propiedades de disco
+            propertyRow(
+                label: loc.text(es: "Capacidad:", en: "Capacity:"),
+                value: formattedBytesWithExactCount(vol.totalCapacityBytes),
+                monospaced: true
+            )
+
+            propertyRow(
+                label: loc.text(es: "Espacio usado:", en: "Used space:"),
+                value: formattedBytesWithExactCount(vol.usedBytes),
+                monospaced: true
+            )
+
+            propertyRow(
+                label: loc.text(es: "Disponible:", en: "Available:"),
+                value: vol.purgeableBytes > 100_000_000
+                    ? "\(formattedBytesWithExactCount(vol.availableBytes)) (\(formattedShortBytes(vol.purgeableBytes)) \(loc.text(es: "purgable", en: "purgeable")))"
+                    : formattedBytesWithExactCount(vol.availableBytes),
+                monospaced: true
+            )
+
+            if vol.isRootFileSystem {
+                HStack {
+                    Spacer()
+                    Button {
+                        if let url = URL(string: "x-apple.systempreferences:com.apple.settings.Storage") {
+                            NSWorkspace.shared.open(url)
+                        }
+                    } label: {
+                        Label(
+                            loc.text(es: "Abrir Almacenamiento de macOS…", en: "Open macOS Storage Settings…"),
+                            systemImage: "internaldrive"
+                        )
+                        .font(.system(size: 11.5, weight: .medium))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+                .padding(.top, 2)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func volumeDetailsSection(_ vol: VolumeMetadataInfo) -> some View {
+        VStack(alignment: .leading, spacing: 9) {
+            propertyRow(
+                label: loc.text(es: "Tipo:", en: "Type:"),
+                value: volumeTypeLabel(for: vol)
+            )
+
+            if !vol.formatDescription.isEmpty {
+                propertyRow(
+                    label: loc.text(es: "Sistema de archivos:", en: "File system:"),
+                    value: vol.formatDescription
+                )
+            }
+
+            HStack(alignment: .top, spacing: 8) {
+                Text(loc.text(es: "Punto de montaje:", en: "Mount point:"))
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 118, alignment: .leading)
+
+                Text(vol.mountPoint)
+                    .font(.system(size: 12).monospacedDigit())
+                    .foregroundStyle(.primary)
+                    .textSelection(.enabled)
+                    .lineLimit(2)
+                    .truncationMode(.middle)
+
+                Spacer(minLength: 4)
+
+                Button {
+                    let pb = NSPasteboard.general
+                    pb.clearContents()
+                    pb.setString(vol.mountPoint, forType: .string)
+                    copiedPathFeedback = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                        copiedPathFeedback = false
+                    }
+                } label: {
+                    Image(systemName: copiedPathFeedback ? "checkmark" : "doc.on.doc")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(copiedPathFeedback ? Color.green : Color.secondary)
+                }
+                .buttonStyle(.plain)
+                .help(loc.text(es: "Copiar ruta de montaje", en: "Copy mount path"))
+            }
+
+            if !vol.devicePath.isEmpty {
+                propertyRow(
+                    label: loc.text(es: "Dispositivo:", en: "Device:"),
+                    value: vol.devicePath,
+                    monospaced: true
+                )
+            }
+        }
+    }
+
+    private func formattedShortBytes(_ bytes: Int64) -> String {
+        if bytes <= 0 { return "0 KB" }
+        return bytes.formatted(
+            .byteCount(
+                style: .file,
+                allowedUnits: [.kb, .mb, .gb, .tb],
+                spellsOutZero: false,
+                includesActualByteCount: false
+            )
+        )
     }
 
     private var typeAndAppSection: some View {
@@ -647,7 +913,7 @@ public struct ItemPropertiesContentView: View {
         let targetURL = item.url
         let isDir = item.isDirectory
 
-        // 1. Leer atributos directos del elemento
+        // 1. Leer atributos directos del elemento (y metadatos instantáneos si es un disco / volumen)
         let initial = await Task.detached(priority: .userInitiated) { () -> DetailedItemMetadata in
             var result = DetailedItemMetadata()
             let fm = FileManager.default
@@ -658,8 +924,23 @@ public struct ItemPropertiesContentView: View {
                 .contentAccessDateKey,
                 .isReadableKey,
                 .isWritableKey,
-                .isExecutableKey
+                .isExecutableKey,
+                .isVolumeKey,
+                .volumeNameKey,
+                .volumeLocalizedFormatDescriptionKey,
+                .volumeTotalCapacityKey,
+                .volumeAvailableCapacityKey,
+                .volumeAvailableCapacityForImportantUsageKey,
+                .volumeIsInternalKey,
+                .volumeIsRemovableKey,
+                .volumeIsEjectableKey,
+                .volumeIsReadOnlyKey,
+                .volumeIsRootFileSystemKey,
+                .volumeIsLocalKey
             ]
+
+            let standardizedPath = targetURL.standardizedFileURL.path(percentEncoded: false)
+            var detectedVolume = (standardizedPath == "/")
 
             if let values = try? targetURL.resourceValues(forKeys: keys) {
                 result.lastAccessDate = values.contentAccessDate
@@ -667,7 +948,52 @@ public struct ItemPropertiesContentView: View {
                 result.isWritable = values.isWritable ?? true
                 result.isExecutable = values.isExecutable ?? false
 
-                if !isDir {
+                if values.isVolume == true {
+                    detectedVolume = true
+                }
+
+                if detectedVolume {
+                    var vol = VolumeMetadataInfo()
+                    vol.volumeName = values.volumeName ?? targetURL.lastPathComponent
+                    vol.formatDescription = values.volumeLocalizedFormatDescription ?? ""
+                    vol.mountPoint = standardizedPath.isEmpty ? "/" : standardizedPath
+                    vol.isInternal = values.volumeIsInternal ?? true
+                    vol.isRemovable = values.volumeIsRemovable ?? false
+                    vol.isEjectable = values.volumeIsEjectable ?? false
+                    vol.isReadOnly = values.volumeIsReadOnly ?? false
+                    vol.isRootFileSystem = values.volumeIsRootFileSystem ?? (standardizedPath == "/")
+                    vol.isLocal = values.volumeIsLocal ?? true
+
+                    let totalCap = Int64(values.volumeTotalCapacity ?? 0)
+                    let rawAvail = Int64(values.volumeAvailableCapacity ?? 0)
+                    let importantAvail = values.volumeAvailableCapacityForImportantUsage ?? rawAvail
+                    let bestAvail = max(rawAvail, importantAvail)
+
+                    vol.totalCapacityBytes = totalCap
+                    vol.availableBytes = bestAvail
+                    vol.purgeableBytes = max(0, importantAvail - rawAvail)
+                    vol.usedBytes = max(0, totalCap - bestAvail)
+
+                    var fsInfo = statfs()
+                    if statfs(vol.mountPoint, &fsInfo) == 0 {
+                        let devName = withUnsafePointer(to: &fsInfo.f_mntfromname) { ptr in
+                            ptr.withMemoryRebound(to: CChar.self, capacity: Int(MAXPATHLEN)) { cStr in
+                                String(cString: cStr)
+                            }
+                        }
+                        vol.devicePath = devName
+                        if vol.totalCapacityBytes <= 0 {
+                            let bsize = Int64(fsInfo.f_bsize)
+                            vol.totalCapacityBytes = Int64(fsInfo.f_blocks) * bsize
+                            vol.availableBytes = Int64(fsInfo.f_bavail) * bsize
+                            vol.usedBytes = max(0, vol.totalCapacityBytes - vol.availableBytes)
+                        }
+                    }
+
+                    result.volume = vol
+                    result.logicalBytes = vol.usedBytes
+                    result.allocatedBytes = vol.usedBytes
+                } else if !isDir {
                     let logical = Int64(values.fileSize ?? 0)
                     let allocated = Int64(values.totalFileAllocatedSize ?? values.fileAllocatedSize ?? Int(logical))
                     result.logicalBytes = logical
@@ -685,13 +1011,14 @@ public struct ItemPropertiesContentView: View {
                 }
             }
 
-            result.isScanningFolder = isDir
+            // Nunca hacer recorrido recursivo en un disco/volumen completo: los datos ya llegan al instante desde macOS.
+            result.isScanningFolder = isDir && (result.volume == nil)
             return result
         }.value
 
         metadata = initial
 
-        guard isDir else { return }
+        guard isDir, metadata.volume == nil else { return }
 
         // 2. Si es carpeta o paquete, calcular recursivamente tamaño, tamaño en disco y cantidad de archivos/carpetas
         let stream = AsyncStream<(Int64, Int64, Int, Int, Bool)> { continuation in

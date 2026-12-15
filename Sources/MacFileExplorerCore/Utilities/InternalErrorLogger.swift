@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import Darwin
 import Foundation
 
@@ -97,7 +98,43 @@ public final class InternalErrorLogger: @unchecked Sendable {
     private var lastMainThreadHeartbeat = Date()
     private var lastSlowMainThreadStack: String?
     private var lastSystemWakeUptime: TimeInterval = -1000
-    private var wakeObserver: NSObjectProtocol?
+    private var lifecycleObservers: [NSObjectProtocol] = []
+
+    /// Buffer circular liviano con los últimos 20 hitos del sistema/app (sin datos privados) para diagnosticar crashes.
+    private static let maxBreadcrumbs = 20
+    private var breadcrumbs: [String] = []
+    private nonisolated(unsafe) static var cachedProcessBanner: String = "Process: MacFileExplorer (dev)"
+    private nonisolated(unsafe) static var cachedBreadcrumbsSnapshot: String = ""
+
+    /// Registra un hito liviano (sin datos personales) en el buffer circular de diagnóstico.
+    public func recordBreadcrumb(_ event: String) {
+        guard !Self.isRunningUnderTests else { return }
+        let sanitized = Self.sanitizeForPublicReport(event).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !sanitized.isEmpty else { return }
+
+        var rawTime = time(nil)
+        var localTime = tm()
+        localtime_r(&rawTime, &localTime)
+        var timeBuf = [CChar](repeating: 0, count: 16)
+        let len = strftime(&timeBuf, timeBuf.count, "%H:%M:%S", &localTime)
+        let hhmmss = timeBuf.withUnsafeBytes { String(decoding: $0.prefix(len), as: UTF8.self) }
+        let line = "[\(hhmmss)] \(sanitized)"
+
+        lock.lock()
+        breadcrumbs.append(line)
+        if breadcrumbs.count > Self.maxBreadcrumbs {
+            breadcrumbs.removeFirst(breadcrumbs.count - Self.maxBreadcrumbs)
+        }
+        Self.cachedBreadcrumbsSnapshot = breadcrumbs.joined(separator: " | ")
+        lock.unlock()
+    }
+
+    private func recentBreadcrumbsString() -> String {
+        lock.lock()
+        let copy = breadcrumbs.joined(separator: " | ")
+        lock.unlock()
+        return copy
+    }
 
     public static let logFileURL: URL = {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
@@ -124,12 +161,30 @@ public final class InternalErrorLogger: @unchecked Sendable {
         lock.unlock()
 
         ensureLogFileAndSymlink()
+        let procName = ProcessInfo.processInfo.processName
+        let appVer = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "dev"
+        let osVer = ProcessInfo.processInfo.operatingSystemVersionString
+        Self.cachedProcessBanner = "Process: \(procName) v\(appVer) | macOS: \(osVer)"
+        recordBreadcrumb("app.started (\(procName) v\(appVer))")
+
         queue.async {
             Self.rotateLogIfNeeded()
         }
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
-            let obs = NSWorkspace.shared.notificationCenter.addObserver(
+            let wsCenter = NSWorkspace.shared.notificationCenter
+            let defaultCenter = NotificationCenter.default
+            var observers: [NSObjectProtocol] = []
+
+            observers.append(wsCenter.addObserver(
+                forName: NSWorkspace.willSleepNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                self?.recordBreadcrumb("system.willSleep")
+            })
+
+            observers.append(wsCenter.addObserver(
                 forName: NSWorkspace.didWakeNotification,
                 object: nil,
                 queue: .main
@@ -139,9 +194,43 @@ public final class InternalErrorLogger: @unchecked Sendable {
                 self.lock.lock()
                 self.lastSystemWakeUptime = now
                 self.lock.unlock()
-            }
+                self.recordBreadcrumb("system.didWake")
+            })
+
+            observers.append(wsCenter.addObserver(
+                forName: NSWorkspace.screensDidSleepNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                self?.recordBreadcrumb("system.screensDidSleep")
+            })
+
+            observers.append(wsCenter.addObserver(
+                forName: NSWorkspace.screensDidWakeNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                self?.recordBreadcrumb("system.screensDidWake")
+            })
+
+            observers.append(defaultCenter.addObserver(
+                forName: NSApplication.didChangeScreenParametersNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                self?.recordBreadcrumb("system.displayChanged(\(NSScreen.screens.count))")
+            })
+
+            observers.append(defaultCenter.addObserver(
+                forName: .AVAudioEngineConfigurationChange,
+                object: nil,
+                queue: nil
+            ) { [weak self] _ in
+                self?.recordBreadcrumb("audio.configChanged")
+            })
+
             self.lock.lock()
-            self.wakeObserver = obs
+            self.lifecycleObservers.append(contentsOf: observers)
             self.lock.unlock()
         }
         installUncaughtExceptionHandler()
@@ -176,6 +265,9 @@ public final class InternalErrorLogger: @unchecked Sendable {
         let sanitizedMessage = Self.sanitizeForPublicReport(message)
 
         var enriched = context
+        if enriched["process"] == nil {
+            enriched["process"] = ProcessInfo.processInfo.processName
+        }
         if enriched["appVersion"] == nil {
             enriched["appVersion"] = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "dev"
         }
@@ -190,10 +282,14 @@ public final class InternalErrorLogger: @unchecked Sendable {
                 .sorted()
                 .joined(separator: ", ")
 
+        let crumbs = recentBreadcrumbsString()
+        let crumbsLine = crumbs.isEmpty ? "" : "\nBreadcrumbs: \(crumbs)"
+
         let entry = """
         \(Self.entrySeparator)
         [INTERNAL_ERROR] [\(timestamp)] [\(category)]
-        Message: \(sanitizedMessage)\(contextText)
+        \(Self.cachedProcessBanner)
+        Message: \(sanitizedMessage)\(contextText)\(crumbsLine)
         \(stack.isEmpty ? "" : "Stack:\n  \(stack)\n")
         """
 
@@ -597,6 +693,7 @@ public final class InternalErrorLogger: @unchecked Sendable {
     }
 
     private static func appendTextToLog(_ text: String) {
+        rotateLogIfNeeded()
         guard let data = text.data(using: .utf8) else { return }
         let path = logFileURL.path(percentEncoded: false)
         if let handle = FileHandle(forWritingAtPath: path) {
@@ -690,11 +787,14 @@ public final class InternalErrorLogger: @unchecked Sendable {
         NSSetUncaughtExceptionHandler { exception in
             let timestamp = ISO8601DateFormatter().string(from: Date())
             let stack = exception.callStackSymbols.joined(separator: "\n  ")
+            let crumbs = InternalErrorLogger.cachedBreadcrumbsSnapshot
+            let crumbsLine = crumbs.isEmpty ? "" : "\nBreadcrumbs: \(crumbs)"
             let entry = """
             \(InternalErrorLogger.entrySeparator)
             [INTERNAL_ERROR] [\(timestamp)] [UNCAUGHT_NSEXCEPTION]
+            \(InternalErrorLogger.cachedProcessBanner)
             Name: \(exception.name.rawValue)
-            Reason: \(exception.reason ?? "unknown")
+            Reason: \(InternalErrorLogger.sanitizeForPublicReport(exception.reason ?? "unknown"))\(crumbsLine)
             Stack:
               \(stack)
 
@@ -719,7 +819,10 @@ public final class InternalErrorLogger: @unchecked Sendable {
                         String(decoding: rawBuf.prefix(tsLen), as: UTF8.self)
                     }
 
-                    let header = "\n\(InternalErrorLogger.entrySeparator)\n[INTERNAL_ERROR] [\(tsStr)] [FATAL_SIGNAL_\(receivedSignal)]\n"
+                    let banner = InternalErrorLogger.cachedProcessBanner
+                    let crumbs = InternalErrorLogger.cachedBreadcrumbsSnapshot
+                    let crumbsLine = crumbs.isEmpty ? "" : "Breadcrumbs: \(crumbs)\n"
+                    let header = "\n\(InternalErrorLogger.entrySeparator)\n[INTERNAL_ERROR] [\(tsStr)] [FATAL_SIGNAL_\(receivedSignal)]\n\(banner)\n\(crumbsLine)"
                     _ = header.withCString { ptr in
                         write(fd, ptr, strlen(ptr))
                     }

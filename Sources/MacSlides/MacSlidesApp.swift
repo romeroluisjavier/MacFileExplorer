@@ -8,6 +8,7 @@ struct MacSlidesApp: App {
     @ViewState private var session: StandaloneOfficeAppSession
 
     init() {
+        InternalErrorLogger.shared.install()
         StandaloneOfficeAppDelegate.sharedKind = .macSlides
         let s = StandaloneOfficeAppSession(kind: .macSlides)
         StandaloneOfficeAppDelegate.activeSession = s

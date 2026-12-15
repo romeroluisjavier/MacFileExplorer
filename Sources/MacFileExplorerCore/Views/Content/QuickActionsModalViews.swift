@@ -255,12 +255,17 @@ public struct QuickActionVideoTrimModalView: View {
     @ViewState private var durationSeconds: Double = 10.0
     @ViewState private var startSeconds: Double = 0.0
     @ViewState private var endSeconds: Double = 10.0
+    @ViewState private var currentPlayheadSeconds: Double = 0.0
+    @ViewState private var isPlaying = false
+    @ViewState private var timelineThumbnails: [NSImage] = []
     @ViewState private var timelineZoom: Double = 1.0
     @ViewState private var fadeInSeconds: Double = 0.0
     @ViewState private var fadeOutSeconds: Double = 0.0
     @ViewState private var isLoaded = false
     @ViewState private var isProcessing = false
     @ViewState private var segmentStopTask: Task<Void, Never>? = nil
+    @ViewState private var timeObserverToken: Any? = nil
+    @ViewState private var observedPlayer: AVPlayer? = nil
 
     private var loc: LocalizationManager { LocalizationManager.shared }
 
@@ -318,7 +323,7 @@ public struct QuickActionVideoTrimModalView: View {
                         playSelectedSegment()
                     } label: {
                         Label(
-                            loc.text(es: "Reproducir", en: "Play"),
+                            loc.text(es: "Reproducir recorte", en: "Play Trim"),
                             systemImage: "play.fill"
                         )
                         .font(.system(size: 11.5, weight: .medium))
@@ -331,17 +336,78 @@ public struct QuickActionVideoTrimModalView: View {
             // Vista previa del video en vivo
             ZStack {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(Color.black.opacity(0.9))
+                    .fill(Color.black.opacity(0.92))
 
-                if let player {
+                if let player, !isProcessing {
                     NativeTrimAVPlayerView(player: player)
                         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .onTapGesture {
+                            togglePlayPause()
+                        }
+                } else if isProcessing {
+                    VStack(spacing: 8) {
+                        ProgressView()
+                            .tint(.white)
+                        Text(loc.text(es: "Recortando y guardando video…", en: "Trimming & saving video…"))
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.9))
+                    }
                 } else {
                     ProgressView(loc.text(es: "Cargando video…", en: "Loading video…"))
                         .tint(.white)
                 }
             }
-            .frame(height: 290)
+            .frame(height: 280)
+
+            // Barra de reproducción interactiva con miniaturas y marcas visuales de corte (Inicio / Fin)
+            if isLoaded {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 10) {
+                        Button {
+                            togglePlayPause()
+                        } label: {
+                            Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+                                .font(.system(size: 12, weight: .semibold))
+                                .frame(width: 24, height: 22)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .help(loc.text(es: "Reproducir / Pausar", en: "Play / Pause"))
+
+                        Text("\(formatTime(currentPlayheadSeconds)) / \(formatTime(durationSeconds))")
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(.secondary)
+
+                        Spacer()
+
+                        HStack(spacing: 10) {
+                            HStack(spacing: 4) {
+                                RoundedRectangle(cornerRadius: 2)
+                                    .fill(Color.yellow)
+                                    .frame(width: 8, height: 8)
+                                Text(loc.text(
+                                    es: "Corte: \(formatTime(startSeconds)) → \(formatTime(endSeconds))",
+                                    en: "Trim: \(formatTime(startSeconds)) → \(formatTime(endSeconds))"
+                                ))
+                                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                                .foregroundStyle(.primary)
+                            }
+                        }
+                    }
+
+                    TrimTimelineBarView(
+                        duration: durationSeconds,
+                        startSeconds: $startSeconds,
+                        endSeconds: $endSeconds,
+                        playheadSeconds: $currentPlayheadSeconds,
+                        thumbnails: timelineThumbnails,
+                        onSeek: { secs in
+                            seekPlayer(to: secs)
+                        }
+                    )
+                    .frame(height: 48)
+                }
+            }
 
             if isLoaded {
                 VStack(alignment: .leading, spacing: 10) {
@@ -531,24 +597,97 @@ public struct QuickActionVideoTrimModalView: View {
         .frame(width: 680)
         .task {
             let asset = AVURLAsset(url: targetURL)
+            var loadedDuration = 10.0
             if let cmDuration = try? await asset.load(.duration) {
                 let secs = max(0.5, CMTimeGetSeconds(cmDuration))
+                loadedDuration = secs
                 durationSeconds = secs
                 startSeconds = 0
                 endSeconds = secs
             }
-            player = AVPlayer(url: targetURL)
+            let newPlayer = AVPlayer(url: targetURL)
+            player = newPlayer
+            installTimeObserver(on: newPlayer)
             isLoaded = true
+
+            // Generar tira de miniaturas en segundo plano para la barra de reproducción
+            let urlCopy = targetURL
+            let durCopy = loadedDuration
+            let thumbs = await Task.detached(priority: .utility) { () -> [NSImage] in
+                let thumbAsset = AVURLAsset(url: urlCopy)
+                let gen = AVAssetImageGenerator(asset: thumbAsset)
+                gen.appliesPreferredTrackTransform = true
+                gen.maximumSize = CGSize(width: 140, height: 80)
+                let count = 12
+                var images: [NSImage] = []
+                images.reserveCapacity(count)
+                for i in 0..<count {
+                    if Task.isCancelled { break }
+                    let frac = (Double(i) + 0.5) / Double(count)
+                    let t = CMTime(seconds: durCopy * frac, preferredTimescale: 600)
+                    if let cg = try? gen.copyCGImage(at: t, actualTime: nil) {
+                        images.append(NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height)))
+                    }
+                }
+                return images
+            }.value
+            if !Task.isCancelled {
+                timelineThumbnails = thumbs
+            }
         }
         .onDisappear {
             cleanupPlayer()
         }
     }
 
+    private func installTimeObserver(on avPlayer: AVPlayer) {
+        removeTimeObserver()
+        let interval = CMTime(seconds: 1.0 / 30.0, preferredTimescale: 600)
+        let token = avPlayer.addPeriodicTimeObserver(forInterval: interval, queue: .main) { time in
+            let secs = CMTimeGetSeconds(time)
+            if secs.isFinite {
+                Task { @MainActor in
+                    currentPlayheadSeconds = max(0, min(durationSeconds, secs))
+                    isPlaying = avPlayer.rate > 0.01
+                }
+            }
+        }
+        timeObserverToken = token
+        observedPlayer = avPlayer
+    }
+
+    private func removeTimeObserver() {
+        if let token = timeObserverToken, let obs = observedPlayer {
+            obs.removeTimeObserver(token)
+        }
+        timeObserverToken = nil
+        observedPlayer = nil
+    }
+
+    private func togglePlayPause() {
+        guard let player else { return }
+        segmentStopTask?.cancel()
+        if player.rate > 0.01 {
+            player.pause()
+            isPlaying = false
+        } else {
+            if currentPlayheadSeconds >= durationSeconds - 0.05 {
+                let start = CMTime(seconds: max(0, startSeconds), preferredTimescale: 1000)
+                player.seek(to: start, toleranceBefore: .zero, toleranceAfter: .zero)
+                currentPlayheadSeconds = startSeconds
+            }
+            player.play()
+            isPlaying = true
+        }
+    }
+
     private func seekPlayer(to seconds: Double) {
         segmentStopTask?.cancel()
         player?.pause()
-        let target = CMTime(seconds: max(0, seconds), preferredTimescale: 1000)
+        isPlaying = false
+        let clamped = max(0, min(durationSeconds, seconds))
+        currentPlayheadSeconds = clamped
+        let target = CMTime(seconds: clamped, preferredTimescale: 1000)
         player?.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
     }
 
@@ -557,15 +696,18 @@ public struct QuickActionVideoTrimModalView: View {
         segmentStopTask?.cancel()
         let start = CMTime(seconds: max(0, startSeconds), preferredTimescale: 1000)
         let segmentDuration = max(0.05, endSeconds - startSeconds)
+        currentPlayheadSeconds = startSeconds
         player.seek(to: start, toleranceBefore: .zero, toleranceAfter: .zero) { _ in
             Task { @MainActor in
                 player.play()
+                isPlaying = true
             }
         }
         segmentStopTask = Task { @MainActor in
             try? await Task.sleep(for: .seconds(segmentDuration))
             if !Task.isCancelled {
                 player.pause()
+                isPlaying = false
             }
         }
     }
@@ -573,7 +715,9 @@ public struct QuickActionVideoTrimModalView: View {
     private func cleanupPlayer() {
         segmentStopTask?.cancel()
         segmentStopTask = nil
+        removeTimeObserver()
         player?.pause()
+        isPlaying = false
         player = nil
     }
 
@@ -586,6 +730,175 @@ public struct QuickActionVideoTrimModalView: View {
     }
 }
 
+/// Barra de reproducción interactiva con tira de fotogramas, cabezal en vivo y marcas arrastrables de corte (Inicio / Fin).
+private struct TrimTimelineBarView: View {
+    let duration: Double
+    @Binding var startSeconds: Double
+    @Binding var endSeconds: Double
+    @Binding var playheadSeconds: Double
+    let thumbnails: [NSImage]
+    let onSeek: (Double) -> Void
+
+    private enum DragTarget {
+        case none
+        case startHandle
+        case endHandle
+        case playhead
+    }
+
+    @ViewState private var activeDrag: DragTarget = .none
+
+    private let handleWidth: CGFloat = 14
+
+    var body: some View {
+        GeometryReader { geo in
+            let totalWidth = max(1, geo.size.width)
+            let trackWidth = max(1, totalWidth - handleWidth * 2)
+            let safeDuration = max(0.1, duration)
+            let startRatio = min(1, max(0, startSeconds / safeDuration))
+            let endRatio = min(1, max(startRatio, endSeconds / safeDuration))
+            let playheadRatio = min(1, max(0, playheadSeconds / safeDuration))
+
+            let startX = handleWidth + CGFloat(startRatio) * trackWidth
+            let endX = handleWidth + CGFloat(endRatio) * trackWidth
+            let playheadX = handleWidth + CGFloat(playheadRatio) * trackWidth
+
+            ZStack(alignment: .leading) {
+                // 1. Fondo con tira de fotogramas del video (filmstrip)
+                HStack(spacing: 0) {
+                    if thumbnails.isEmpty {
+                        LinearGradient(
+                            colors: [Color.white.opacity(0.08), Color.white.opacity(0.04)],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    } else {
+                        ForEach(Array(thumbnails.enumerated()), id: \.offset) { _, img in
+                            Image(nsImage: img)
+                                .resizable()
+                                .aspectRatio(contentMode: .fill)
+                                .frame(width: trackWidth / CGFloat(thumbnails.count), height: geo.size.height - 6)
+                                .clipped()
+                        }
+                    }
+                }
+                .frame(width: trackWidth, height: geo.size.height - 6)
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .offset(x: handleWidth)
+
+                // 2. Zonas oscurecidas fuera del recorte (lo que se descarta)
+                if startX > handleWidth {
+                    Rectangle()
+                        .fill(Color.black.opacity(0.64))
+                        .frame(width: max(0, startX - handleWidth), height: geo.size.height - 6)
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .offset(x: handleWidth)
+                }
+
+                if endX < handleWidth + trackWidth {
+                    Rectangle()
+                        .fill(Color.black.opacity(0.64))
+                        .frame(width: max(0, (handleWidth + trackWidth) - endX), height: geo.size.height - 6)
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .offset(x: endX)
+                }
+
+                // 3. Marco amarillo/ámbar del segmento seleccionado (estilo QuickTime)
+                VStack(spacing: 0) {
+                    Rectangle().fill(Color.yellow).frame(height: 3)
+                    Spacer()
+                    Rectangle().fill(Color.yellow).frame(height: 3)
+                }
+                .frame(width: max(2, endX - startX), height: geo.size.height - 4)
+                .offset(x: startX)
+
+                // 4. Marca / tirador de corte INICIO (izquierda)
+                trimHandle(isStart: true, isActive: activeDrag == .startHandle)
+                    .frame(width: handleWidth, height: geo.size.height - 4)
+                    .offset(x: startX - handleWidth)
+
+                // 5. Marca / tirador de corte FIN (derecha)
+                trimHandle(isStart: false, isActive: activeDrag == .endHandle)
+                    .frame(width: handleWidth, height: geo.size.height - 4)
+                    .offset(x: endX)
+
+                // 6. Cabezal de reproducción en vivo (playhead blanco)
+                ZStack(alignment: .top) {
+                    Rectangle()
+                        .fill(Color.white)
+                        .frame(width: 2, height: geo.size.height)
+                        .shadow(color: .black.opacity(0.75), radius: 2, x: 0, y: 0)
+
+                    Circle()
+                        .fill(Color.white)
+                        .frame(width: 8, height: 8)
+                        .shadow(color: .black.opacity(0.6), radius: 2, x: 0, y: 1)
+                        .offset(y: -2)
+                }
+                .offset(x: playheadX - 4)
+                .allowsHitTesting(false)
+            }
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        let x = value.location.x
+                        if activeDrag == .none {
+                            let distStart = abs(x - (startX - handleWidth * 0.5))
+                            let distEnd = abs(x - (endX + handleWidth * 0.5))
+                            let hitThreshold: CGFloat = 18
+                            if distStart <= hitThreshold && distStart <= distEnd {
+                                activeDrag = .startHandle
+                            } else if distEnd <= hitThreshold {
+                                activeDrag = .endHandle
+                            } else {
+                                activeDrag = .playhead
+                            }
+                        }
+
+                        let normalized = Double(min(max(0, x - handleWidth), trackWidth) / trackWidth)
+                        let targetSecs = normalized * safeDuration
+
+                        switch activeDrag {
+                        case .startHandle:
+                            let clamped = min(max(0, targetSecs), max(0, endSeconds - 0.05))
+                            startSeconds = clamped
+                            onSeek(clamped)
+                        case .endHandle:
+                            let clamped = max(min(safeDuration, targetSecs), min(safeDuration, startSeconds + 0.05))
+                            endSeconds = clamped
+                            onSeek(clamped)
+                        case .playhead, .none:
+                            let clamped = min(max(0, targetSecs), safeDuration)
+                            playheadSeconds = clamped
+                            onSeek(clamped)
+                        }
+                    }
+                    .onEnded { _ in
+                        activeDrag = .none
+                    }
+            )
+        }
+    }
+
+    private func trimHandle(isStart: Bool, isActive: Bool) -> some View {
+        ZStack {
+            UnevenRoundedRectangle(
+                topLeadingRadius: isStart ? 6 : 0,
+                bottomLeadingRadius: isStart ? 6 : 0,
+                bottomTrailingRadius: isStart ? 0 : 6,
+                topTrailingRadius: isStart ? 0 : 6
+            )
+            .fill(isActive ? Color.orange : Color.yellow)
+            .shadow(color: .black.opacity(0.35), radius: 2, x: 0, y: 1)
+
+            Image(systemName: isStart ? "chevron.compact.left" : "chevron.compact.right")
+                .font(.system(size: 11, weight: .bold))
+                .foregroundStyle(Color.black.opacity(0.85))
+        }
+    }
+}
+
 /// Reproductor nativo AppKit (`AVPlayerView`) para evitar el crash de `_AVKit_SwiftUI.VideoPlayer`
 /// (`_swift_initClassMetadataImpl` / `getSuperclassMetadata`) en paquetes SwiftPM con macOS 15/26.
 private struct NativeTrimAVPlayerView: NSViewRepresentable {
@@ -593,7 +906,7 @@ private struct NativeTrimAVPlayerView: NSViewRepresentable {
 
     func makeNSView(context: Context) -> AVPlayerView {
         let view = AVPlayerView()
-        view.controlsStyle = .inline
+        view.controlsStyle = .none
         view.showsFullScreenToggleButton = false
         view.videoGravity = .resizeAspect
         view.player = player

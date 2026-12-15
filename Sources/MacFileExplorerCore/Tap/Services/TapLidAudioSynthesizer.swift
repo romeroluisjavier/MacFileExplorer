@@ -1,3 +1,4 @@
+import AppKit
 import AVFoundation
 import Foundation
 
@@ -37,10 +38,63 @@ public final class TapLidAudioSynthesizer: @unchecked Sendable {
     private var liveSynthesisState = TapLidSynthesisState()
     private var scheduledBuffersCount: Int = 0
     private var isCurrentlyPlayingLive = false
+    private var isSystemSleeping = false
+    private var wakeGraceWorkItem: DispatchWorkItem?
 
     private let sampleRate: Double = 44_100.0
 
-    private init() {}
+    private init() {
+        registerLifecycleObservers()
+    }
+
+    private func registerLifecycleObservers() {
+        let wsCenter = NSWorkspace.shared.notificationCenter
+        wsCenter.addObserver(
+            forName: NSWorkspace.willSleepNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            guard let self else { return }
+            self.audioQueue.async {
+                self.wakeGraceWorkItem?.cancel()
+                self.wakeGraceWorkItem = nil
+                self.isSystemSleeping = true
+                self.stopAndReleaseOnAudioQueue()
+            }
+        }
+
+        wsCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            guard let self else { return }
+            self.audioQueue.async {
+                self.stopAndReleaseOnAudioQueue()
+                self.isSystemSleeping = true
+                self.wakeGraceWorkItem?.cancel()
+                let grace = DispatchWorkItem { [weak self] in
+                    guard let self else { return }
+                    self.isSystemSleeping = false
+                }
+                self.wakeGraceWorkItem = grace
+                // Esperar a que CoreAudio termine de reactivar el hardware de salida al despertar
+                self.audioQueue.asyncAfter(deadline: .now() + 0.85, execute: grace)
+            }
+        }
+
+        NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            guard let self else { return }
+            self.audioQueue.async {
+                // Invalidar el grafo obsoleto ante cambios de salida/hardware para evitar NSException al reproducir
+                self.stopAndReleaseOnAudioQueue()
+            }
+        }
+    }
 
     /// Reproduce una demostración completa del efecto sonoro elegido barriendo el rango real de ángulos (nunca bloquea el hilo principal).
     public func playPreview(
@@ -318,8 +372,13 @@ public final class TapLidAudioSynthesizer: @unchecked Sendable {
         return (eng, node, fmt)
     }
 
+    private func hasHealthyAudioOutput(_ eng: AVAudioEngine) -> Bool {
+        let outFmt = eng.outputNode.outputFormat(forBus: 0)
+        return outFmt.channelCount > 0 && outFmt.sampleRate > 0
+    }
+
     private func playSamplesOnAudioQueue(_ samples: [Float], volume: Float, interruptCurrent: Bool) {
-        guard !samples.isEmpty else { return }
+        guard !samples.isEmpty, !isSystemSleeping else { return }
 
         if !interruptCurrent && scheduledBuffersCount >= 2 {
             return
@@ -331,6 +390,10 @@ public final class TapLidAudioSynthesizer: @unchecked Sendable {
         autoReleaseWorkItem = nil
 
         guard let (eng, node, fmt) = ensureEngineReadyOnAudioQueue() else { return }
+        guard hasHealthyAudioOutput(eng) else {
+            stopAndReleaseOnAudioQueue()
+            return
+        }
         guard let buffer = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: AVAudioFrameCount(samples.count)) else {
             return
         }
@@ -344,33 +407,58 @@ public final class TapLidAudioSynthesizer: @unchecked Sendable {
         }
 
         node.volume = volume
-        if !eng.isRunning {
+        var activeEngine = eng
+        var activeNode = node
+        if !activeEngine.isRunning {
             do {
-                try eng.start()
+                try activeEngine.start()
             } catch {
                 // Reintentar reconstruyendo el grafo una vez si cambió el dispositivo de salida
                 stopAndReleaseOnAudioQueue()
-                guard let (freshEng, freshNode, _) = ensureEngineReadyOnAudioQueue() else { return }
+                guard let (freshEng, freshNode, _) = ensureEngineReadyOnAudioQueue(),
+                      hasHealthyAudioOutput(freshEng) else {
+                    stopAndReleaseOnAudioQueue()
+                    return
+                }
                 freshNode.volume = volume
                 do {
                     try freshEng.start()
                 } catch {
+                    stopAndReleaseOnAudioQueue()
                     return
                 }
-                scheduleAndPlay(buffer: buffer, on: freshNode, samplesCount: samples.count, interruptCurrent: interruptCurrent)
-                return
+                activeEngine = freshEng
+                activeNode = freshNode
             }
         }
 
-        scheduleAndPlay(buffer: buffer, on: node, samplesCount: samples.count, interruptCurrent: interruptCurrent)
+        guard activeEngine.isRunning,
+              activeNode.engine === activeEngine,
+              activeEngine.attachedNodes.contains(activeNode),
+              hasHealthyAudioOutput(activeEngine) else {
+            stopAndReleaseOnAudioQueue()
+            return
+        }
+
+        scheduleAndPlay(buffer: buffer, on: activeNode, engine: activeEngine, samplesCount: samples.count, interruptCurrent: interruptCurrent)
     }
 
     private func scheduleAndPlay(
         buffer: AVAudioPCMBuffer,
         on node: AVAudioPlayerNode,
+        engine eng: AVAudioEngine,
         samplesCount: Int,
         interruptCurrent: Bool
     ) {
+        guard !isSystemSleeping,
+              eng.isRunning,
+              node.engine === eng,
+              eng.attachedNodes.contains(node),
+              hasHealthyAudioOutput(eng) else {
+            stopAndReleaseOnAudioQueue()
+            return
+        }
+
         if interruptCurrent && node.isPlaying {
             // Seguro: no sostenemos ningún NSLock, y el completionHandler solo encola async en audioQueue
             node.stop()
@@ -385,6 +473,12 @@ public final class TapLidAudioSynthesizer: @unchecked Sendable {
             self.audioQueue.async {
                 self.scheduledBuffersCount = max(0, self.scheduledBuffersCount - 1)
             }
+        }
+
+        // Doble verificación inmediatamente antes de `node.play()` para evitar NSException de AVAudioPlayerNodeImpl::StartImpl
+        guard !isSystemSleeping, eng.isRunning, node.engine === eng, hasHealthyAudioOutput(eng) else {
+            stopAndReleaseOnAudioQueue()
+            return
         }
 
         if !node.isPlaying {

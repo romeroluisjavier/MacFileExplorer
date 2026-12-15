@@ -5,11 +5,11 @@ Un explorador de archivos nativo, ágil y moderno para macOS, inspirado en la pr
 ![macOS 14+](https://img.shields.io/badge/macOS-14.0%2B-blue?logo=apple)
 ![Swift 6](https://img.shields.io/badge/Swift-6.0-orange?logo=swift)
 ![Architecture](https://img.shields.io/badge/Architecture-Universal%20(Apple%20Silicon%20%2B%20Intel)-brightgreen)
-![Release](https://img.shields.io/badge/Release-v4.0.0-blueviolet)
+![Release](https://img.shields.io/badge/Release-v4.1.0-blueviolet)
 [![Downloads](https://img.shields.io/github/downloads/romeroluisjavier/MacFileExplorer/total?label=Downloads&color=0071E3)](https://github.com/romeroluisjavier/MacFileExplorer/releases)
 [![Support me on Ko-fi](https://img.shields.io/badge/Ko--fi-Support%20me%20(Optional%20Tip)-F57373?logo=ko-fi&logoColor=white)](https://ko-fi.com/luisjavierromero)
 
-🌐 **Sitio web oficial con demos en vivo e instalación paso a paso:** [romeroluisjavier.github.io/MacFileExplorer](https://romeroluisjavier.github.io/MacFileExplorer/)
+🌐 **Sitio web oficial con demos en vivo e instalación paso a paso:** [romeroluisjavier.github.io/MacFileExplorer](https://romeroluisjavier.github.io/MacFileExplorer/) · ✨ **[Guía de Animaciones de Escritorio (5 videos reales)](https://romeroluisjavier.github.io/MacFileExplorer/animations.html)**
 
 ---
 
@@ -36,13 +36,13 @@ Un explorador de archivos nativo, ágil y moderno para macOS, inspirado en la pr
 
 ---
 
-## ✨ Novedades recientes (v4.0.0)
+## ✨ Novedades recientes (v4.1.0)
 
-- 🧩 **Nuevas aplicaciones independientes: MacDocs, MacSheets y MacSlides**: se instalan junto con MacFileExplorer con barra de menú nativa en la parte superior de macOS e íconos estilo Google Workspace (azul para `.doc/.docx/.rtf/.odt`, verde para `.xls/.xlsx/.ods/.csv/.tsv` y ámbar para `.ppt/.pptx/.odp`). Al hacer doble clic en un archivo se abre una única ventana limpia directo en su app.
-- 🎨 **Barra estilo Google Workspace, menú contextual y autoajuste de columnas**: iconografía y orden de herramientas idénticos a Google Docs/Sheets/Slides sin menús duplicados, menú contextual con clic derecho dentro de cada editor y doble clic en el separador de columnas de MacSheets para autoajustar el ancho al contenido más largo.
-- ☁️ **«Abrir en Drive» unificado con indicador de subida en vivo**: respeta tu navegador elegido (Chrome o pestaña interna), copia el archivo a tu carpeta de Google Drive y muestra una píldora de progreso en tiempo real en la barra inferior de estado.
-- 📊 **Fidelidad visual completa en el modo Editor de Excel (`.xlsx`)**: respeta cuadrícula oculta, celdas combinadas en primer plano, anchos reales de columna, alturas automáticas para textos multilínea y bordes punteados o discontinuos.
-- ✂️ **Recortar video estable y scroll siempre visible**: se corrigió el cierre inesperado de «Recortar video…» con un reproductor nativo estable y se aseguró que el scroll vertical del listado de archivos se muestre siempre.
+- ✨ **Animaciones de escritorio con física simulada (`Ver → Animaciones`)**: 13 escenas climáticas (nieve, hojas de otoño, pétalos de sakura, lluvia, tormenta, meteoritos, aurora boreal, confeti, luciérnagas, Matrix, niebla, nubes y cielo despejado) con acumulación gradual sobre tus ventanas que cae al agitarlas de lado a lado o barrerlas con el mouse, guirnaldas de luces en ventanas y estelas en el cursor (con encendido independiente). 👉 [Mirá los 5 videos reales y capturas en `animations.html`](https://romeroluisjavier.github.io/MacFileExplorer/animations.html).
+- 🏎️ **Fórmula 1 con choques explosivos y Meteoritos con rotura de vidrio/LCD**: autos de Fórmula 1 que corren, saltan desde ventanas y explotan en ruedas y chispas al chocar contra otras ventanas; y meteoritos que dejan 4 tipos realistas de grietas en ventanas o en el monitor (con mancha oscura de tinta LCD y la clásica línea vertical de píxeles verdes de monitor roto).
+- 🚢 **6 Adornos interactivos de escritorio + Barco de contenedores y selector de monitor**: elegí en qué monitor aparecen tus adornos (Pino, Cabaña, Farol, Zorro curioso, Muñeco de nieve y el nuevo Barco de contenedores donde podés arrastrar, empujar o romper los contenedores según la velocidad del mouse).
+- ✂️ **Recorte visual interactivo de PNG e imágenes**: arrastrá 8 manijas directamente sobre la imagen con regla de tercios, proporciones fijas (`Libre`, `1:1`, `16:9`, `4:3`, `3:2`, `9:16`, `4:5`), formas (`Rectángulo`, `Esquinas redondeadas` o `Círculo/Óvalo` manteniendo transparencia PNG), coordenadas exactas y **Auto PNG** en 1 clic.
+- 🎬 **Mejoras multimedia, discos y estabilidad**: barra de fotogramas con marcas amarillas arrastrables en «Recortar video…», conversión nativa de videos `.ts` / `.m2ts` / `.mts` a MP4 desde Acciones rápidas, Propiedades instantáneas de discos con barra de almacenamiento de macOS, corrección de estabilidad al cerrar/abrir la tapa del MacBook y log rotativo (máx. 2 MB) en las 4 apps.
 
 ---
 
@@ -79,12 +79,12 @@ Un explorador de archivos nativo, ágil y moderno para macOS, inspirado en la pr
 
 ### 1. Descargar el instalador
 Descarga la versión más reciente en formato `.dmg` directamente desde GitHub Releases:
-- 👉 **[Descargar MacFileExplorer-4.0.0.dmg](https://github.com/romeroluisjavier/MacFileExplorer/releases/download/v4.0.0/MacFileExplorer-4.0.0.dmg)** *(también disponible en [GitHub Releases](https://github.com/romeroluisjavier/MacFileExplorer/releases) y en [`releases/README.md`](./releases/README.md))*
+- 👉 **[Descargar MacFileExplorer-4.1.0.dmg](https://github.com/romeroluisjavier/MacFileExplorer/releases/download/v4.1.0/MacFileExplorer-4.1.0.dmg)** *(también disponible en [GitHub Releases](https://github.com/romeroluisjavier/MacFileExplorer/releases) y en [`releases/README.md`](./releases/README.md))*
 
 ---
 
 ### 2. Instalación en tu Mac
-1. Haz doble clic en el archivo descargado **`MacFileExplorer-4.0.0.dmg`**.
+1. Haz doble clic en el archivo descargado **`MacFileExplorer-4.1.0.dmg`**.
 2. Arrastra **MacFileExplorer** (y las apps **MacDocs**, **MacSheets** y **MacSlides**, o ejecutá `Instalar MacFileExplorer.command`) a la carpeta **Applications** (Aplicaciones).
 
 ---

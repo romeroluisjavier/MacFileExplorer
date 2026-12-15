@@ -24,6 +24,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NotchManager.shared.installIfNeeded()
         TapManager.shared.installIfNeeded()
         StatusBarManager.shared.installIfNeeded()
+        DesktopAnimationsManager.shared.startIfEnabled()
         LocalizationManager.shared.installMenuTrackingObserverIfNeeded()
         LocalizationManager.shared.applyLanguageToMainMenu()
         DispatchQueue.main.async {
@@ -76,7 +77,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             || NotchPreferences.shared.isEnabled
             || NotchPreferences.shared.blockAppleMusicAutoLaunch
             || TapPreferences.shared.isEnabled
-            || TapPreferences.shared.lidEffectsEnabled)
+            || TapPreferences.shared.lidEffectsEnabled
+            || DesktopAnimationsPreferences.shared.isEnabled)
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -85,6 +87,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AltTabManager.shared.prepareForTermination()
         NotchManager.shared.prepareForTermination()
         TapManager.shared.prepareForTermination()
+        DesktopAnimationsManager.shared.stopAll()
         GoogleAccountsManager.shared.prepareForTermination()
         return .terminateNow
     }
@@ -95,6 +98,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AltTabManager.shared.prepareForTermination()
         NotchManager.shared.prepareForTermination()
         TapManager.shared.prepareForTermination()
+        DesktopAnimationsManager.shared.stopAll()
         GoogleAccountsManager.shared.prepareForTermination()
     }
 }
@@ -120,6 +124,7 @@ struct MacFileExplorerApp: App {
     @Bindable private var notchManager = NotchManager.shared
     @Bindable private var tapPrefs = TapPreferences.shared
     @Bindable private var tapManager = TapManager.shared
+    @Bindable private var animationsPrefs = DesktopAnimationsPreferences.shared
     @Bindable private var officePrefs = OfficePreferences.shared
     @Bindable private var drivePrefs = GoogleDriveUploadPreferences.shared
     @Bindable private var googleManager = GoogleAccountsManager.shared
@@ -137,6 +142,7 @@ struct MacFileExplorerApp: App {
                         SetupWizardWindowController.shared.refreshLocalizedTitle()
                         TapSettingsWindowController.shared.refreshLocalizedTitle()
                         OfficeSettingsWindowController.shared.refreshLocalizedTitle()
+                        DesktopAnimationsSettingsWindowController.shared.refreshLocalizedTitle()
                     }
                 }
         }
@@ -725,6 +731,186 @@ struct MacFileExplorerApp: App {
 
                 Toggle(isOn: $mousePrefs.swapSideButtons) {
                     Label(loc.text(es: "Invertir botones laterales del ratón (Atrás/Adelante)", en: "Swap mouse side buttons (Back/Forward)"), systemImage: "computermouse")
+                }
+
+                Divider()
+
+                Menu {
+                    Toggle(isOn: $animationsPrefs.isEnabled) {
+                        Label(
+                            loc.text(es: "Activar animaciones", en: "Enable Animations"),
+                            systemImage: "sparkles"
+                        )
+                    }
+
+                    Toggle(isOn: $animationsPrefs.isPaused) {
+                        Label(
+                            loc.text(es: "Pausar animaciones", en: "Pause Animations"),
+                            systemImage: "pause.circle"
+                        )
+                    }
+                    .disabled(!animationsPrefs.isEnabled)
+
+                    Divider()
+
+                    Toggle(isOn: $animationsPrefs.weatherEnabled) {
+                        Label(
+                            loc.text(es: "Clima atmosférico", en: "Atmospheric Weather"),
+                            systemImage: "cloud.snow.fill"
+                        )
+                    }
+
+                    Menu {
+                        Picker(
+                            loc.text(es: "Clima / Escena", en: "Weather Scene"),
+                            selection: Binding(
+                                get: { animationsPrefs.weatherScene },
+                                set: { newScene in
+                                    animationsPrefs.weatherScene = newScene
+                                    if !animationsPrefs.weatherEnabled {
+                                        animationsPrefs.weatherEnabled = true
+                                    }
+                                    if !animationsPrefs.isEnabled {
+                                        animationsPrefs.isEnabled = true
+                                    }
+                                    if animationsPrefs.isPaused {
+                                        animationsPrefs.isPaused = false
+                                    }
+                                }
+                            )
+                        ) {
+                            ForEach(DesktopWeatherScene.allCases) { scene in
+                                Label(scene.localizedTitle(using: loc), systemImage: scene.systemImage)
+                                    .tag(scene)
+                            }
+                        }
+                        .pickerStyle(.inline)
+                    } label: {
+                        Label(
+                            loc.text(es: "Clima / Escena", en: "Weather Scene"),
+                            systemImage: animationsPrefs.weatherScene.systemImage
+                        )
+                    }
+
+                    Menu {
+                        Picker(
+                            loc.text(es: "Intensidad", en: "Intensity"),
+                            selection: $animationsPrefs.intensity
+                        ) {
+                            ForEach(DesktopAnimationIntensity.allCases) { intensity in
+                                Text(intensity.localizedTitle(using: loc))
+                                    .tag(intensity)
+                            }
+                        }
+                        .pickerStyle(.inline)
+                    } label: {
+                        Label(
+                            loc.text(es: "Intensidad", en: "Intensity"),
+                            systemImage: "gauge.medium"
+                        )
+                    }
+
+                    Divider()
+
+                    Toggle(isOn: $animationsPrefs.isFormula1Enabled) {
+                        Label(
+                            loc.text(es: "Fórmula 1 (Ventanas y Pista)", en: "Formula 1 Racing (Windows & Track)"),
+                            systemImage: "flag.checkered"
+                        )
+                    }
+
+                    Toggle(isOn: $animationsPrefs.cursorAnimationEnabled) {
+                        Label(
+                            loc.text(es: "Animación en el mouse", en: "Mouse Cursor Animation"),
+                            systemImage: "cursorarrow.motionlines"
+                        )
+                    }
+
+                    Toggle(isOn: $animationsPrefs.stringLightsEnabled) {
+                        Label(
+                            loc.text(es: "Luces en ventanas", en: "Window String Lights"),
+                            systemImage: "lightbulb.led.fill"
+                        )
+                    }
+
+                    Menu {
+                        Toggle(isOn: $animationsPrefs.desktopToysEnabled) {
+                            Label(
+                                loc.text(es: "Activar adornos en escritorio", en: "Enable Desktop Toys"),
+                                systemImage: "gift.fill"
+                            )
+                        }
+
+                        Divider()
+
+                        ForEach(DesktopAnimationToyKind.allCases) { toy in
+                            Toggle(isOn: Binding(
+                                get: { animationsPrefs.isToyEnabled(toy) },
+                                set: { animationsPrefs.setToy(toy, enabled: $0) }
+                            )) {
+                                Label(toy.localizedTitle(using: loc), systemImage: toy.systemImage)
+                            }
+                        }
+                    } label: {
+                        Label(
+                            loc.text(es: "Adornos en escritorio", en: "Desktop Toys"),
+                            systemImage: "gift.fill"
+                        )
+                    }
+
+                    Divider()
+
+                    Button {
+                        DesktopAnimationsManager.shared.triggerFormula1Burst()
+                    } label: {
+                        Label(
+                            loc.text(es: "Lanzar largada Fórmula 1", en: "Launch F1 Grid Race"),
+                            systemImage: "flag.checkered.2.crossed"
+                        )
+                    }
+
+                    Button {
+                        DesktopAnimationsManager.shared.triggerSnowGlobe()
+                    } label: {
+                        Label(
+                            loc.text(es: "Agitar esfera", en: "Shake Snow Globe"),
+                            systemImage: "sparkles"
+                        )
+                    }
+                    .disabled(!animationsPrefs.isEnabled || animationsPrefs.isPaused)
+
+                    Button {
+                        DesktopAnimationsManager.shared.triggerSnowplough()
+                    } label: {
+                        Label(
+                            loc.text(es: "Enviar quitanieves", en: "Send Snowplough"),
+                            systemImage: "car.side.fill"
+                        )
+                    }
+                    .disabled(!animationsPrefs.isEnabled || animationsPrefs.isPaused)
+
+                    Button {
+                        DesktopAnimationsManager.shared.triggerBrushOffAll()
+                    } label: {
+                        Label(
+                            loc.text(es: "Barrer todo", en: "Brush Everything Off"),
+                            systemImage: "wind"
+                        )
+                    }
+                    .disabled(!animationsPrefs.isEnabled || animationsPrefs.isPaused)
+
+                    Divider()
+
+                    Button {
+                        DesktopAnimationsSettingsWindowController.shared.show()
+                    } label: {
+                        Label(
+                            loc.text(es: "Configuración de Animaciones…", en: "Animations Settings…"),
+                            systemImage: "slider.horizontal.3"
+                        )
+                    }
+                } label: {
+                    Label(loc.text(es: "Animaciones", en: "Animations"), systemImage: "sparkles")
                 }
 
                 Divider()

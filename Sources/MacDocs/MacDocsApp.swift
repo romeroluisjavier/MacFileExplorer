@@ -8,6 +8,7 @@ struct MacDocsApp: App {
     @ViewState private var session: StandaloneOfficeAppSession
 
     init() {
+        InternalErrorLogger.shared.install()
         StandaloneOfficeAppDelegate.sharedKind = .macDocs
         let s = StandaloneOfficeAppSession(kind: .macDocs)
         StandaloneOfficeAppDelegate.activeSession = s

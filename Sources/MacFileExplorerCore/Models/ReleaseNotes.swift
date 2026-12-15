@@ -95,12 +95,78 @@ public enum ReleaseNotesCatalog {
 
     public static let sections: [ReleaseNoteSection] = [
         ReleaseNoteSection(
+            id: "v4.1.0-desktop-animations-visual-crop-and-media-tools",
+            semanticVersion: "4.1.0",
+            versionLabelES: "Versión 4.1.0 — Animaciones de escritorio (Clima, F1, Meteoritos y Adornos), Recorte visual de PNG/imágenes y mejoras multimedia",
+            versionLabelEN: "Version 4.1.0 — Desktop Animations (Weather, F1, Meteors & Toys), Visual PNG/Image Crop & Media Upgrades",
+            dateLabelES: "15 de diciembre de 2026",
+            dateLabelEN: "December 15, 2026",
+            items: [
+                ReleaseNoteItem(
+                    id: "view-desktop-weather-animations",
+                    icon: "sparkles",
+                    titleES: "Animaciones de escritorio: 13 climas con física, Fórmula 1 con choques, meteoritos con rotura LCD/vidrio y 6 Adornos interactivos",
+                    titleEN: "Desktop Animations: 13 Physics Weather Scenes, Formula 1 Crashes, LCD/Glass Meteor Cracks & 6 Interactive Desktop Toys",
+                    summaryES: "Activá desde «Ver → Animaciones» 13 escenas climáticas con física simulada (nieve, lluvia, tormenta, hojas de otoño, pétalos de sakura, luciérnagas, meteoritos, niebla, nubes, confeti, Matrix, aurora y cielo despejado) con acumulación gradual sobre tus ventanas que cae al agitarlas de lado a lado o empujarla con el mouse. Incluye guirnaldas de luces en ventanas, estelas animadas en el cursor (encendido independiente), modo Fórmula 1 con autos corriendo y saltando entre ventanas que explotan al chocar, meteoritos que astillan ventanas o el monitor (con 4 estilos realistas, mancha de tinta LCD y línea vertical de píxeles verdes de monitor roto), y 6 Adornos interactivos con selector de monitor —incluyendo el nuevo Barco de contenedores arrastrables y rompibles con el mouse.",
+                    summaryEN: "Enable from «View → Animations» 13 simulated-physics weather scenes (Snow, Rain, Storm, Autumn Leaves, Sakura Petals, Fireflies, Meteors, Mist, Clouds, Confetti, Matrix Rain, Aurora, and Clear Sky) with natural gradual window buildup you can shake off by dragging windows or brush away with your cursor. Includes window string lights, independent mouse cursor trails, Formula 1 mode with cars racing and leaping across windows that crash and explode on impact, meteors that crack windows or your display (4 realistic styles including dark LCD ink bleed and the iconic neon-green dead-pixel line), and 6 mouse-interactive Desktop Toys with a display picker—including the new Container Ship whose cargo containers you can drag, knock, or smash with your cursor."
+                ),
+                ReleaseNoteItem(
+                    id: "interactive-visual-image-png-crop",
+                    icon: "crop",
+                    titleES: "Recorte visual interactivo de PNG e imágenes (área libre, formas y auto-recorte transparente)",
+                    titleEN: "Interactive Visual Image & PNG Crop (Freeform Selection, Shapes & Transparent Auto-Trim)",
+                    summaryES: "Al abrir cualquier PNG o imagen y tocar «Recortar», ahora elegís visualmente exactamente dónde y cómo recortar sobre la imagen: arrastrá las 8 manijas de esquinas y bordes, mové el recuadro o dibujá una selección nueva con regla de tercios y tamaño en píxeles en vivo. Elegí proporción libre u opciones fijas (Original, 1:1, 16:9, 4:3, 3:2, 9:16, 4:5), forma de recorte (Rectángulo, Esquinas redondeadas con radio ajustable o Círculo/Óvalo conservando transparencia PNG), ajustá píxeles exactos (X, Y, Ancho, Alto), mové con flechas del teclado o tocá «Auto PNG» para ajustar automáticamente quitando bordes transparentes.",
+                    summaryEN: "Clicking «Crop» on any PNG or image now opens an interactive visual crop box right on the image: drag any of the 8 corner and edge handles, move the box, or draw a brand-new selection with a live rule-of-thirds grid and pixel readout. Pick Freeform or locked ratios (Original, 1:1, 16:9, 4:3, 3:2, 9:16, 4:5), choose a shape (Rectangle, Rounded corners with adjustable radius, or Circle/Oval keeping transparent PNG alpha), enter exact X/Y/Width/Height pixels, nudge with arrow keys, or click «Trim PNG» to snap tightly around non-transparent content automatically."
+                ),
+                ReleaseNoteItem(
+                    id: "quick-actions-ts-video-to-mp4",
+                    icon: "film.stack",
+                    titleES: "Convertir videos .ts / .m2ts / .mts a MP4 desde Acciones rápidas",
+                    titleEN: "Convert .ts / .m2ts / .mts Videos to MP4 in Quick Actions",
+                    summaryES: "Ahora al hacer clic derecho sobre archivos de video MPEG-TS (.ts, .m2ts o .mts) aparece «Acciones rápidas → Convertir a MP4…» con conversión nativa rápida sin recodificar (o con compresión según calidad/peso), distinguiendo automáticamente videos .ts de archivos de código TypeScript.",
+                    summaryEN: "Right-clicking MPEG-TS video files (.ts, .m2ts, or .mts) now offers «Quick Actions → Convert to MP4…» with fast native lossless remuxing (or quality/size compression), automatically distinguishing .ts video streams from TypeScript source files."
+                ),
+                ReleaseNoteItem(
+                    id: "trim-video-visual-cut-markers-timeline",
+                    icon: "scissors",
+                    titleES: "Barra de reproducción con marcas visuales de corte en Recortar video (Trim)",
+                    titleEN: "Visual Trim Cut Markers & Filmstrip Playback Bar in Trim Video",
+                    summaryES: "Al usar «Recortar video…», ahora ves una barra de reproducción estilo QuickTime con tira de fotogramas del video, cabezal en vivo, zonas descartadas oscurecidas y marcas amarillas arrastrables para el corte de inicio y fin, sincronizadas en tiempo real con el reproductor.",
+                    summaryEN: "When using «Trim Video…», you now get a QuickTime-style playback timeline with video frame thumbnails, a live playhead, dimmed trimmed-out regions, and draggable yellow start/end cut markers synced in real time with the video preview."
+                ),
+                ReleaseNoteItem(
+                    id: "instant-volume-disk-properties",
+                    icon: "internaldrive",
+                    titleES: "Propiedades instantáneas de discos y volúmenes con barra de almacenamiento",
+                    titleEN: "Instant Disk & Volume Properties with macOS-Style Storage Bar",
+                    summaryES: "Al abrir Propiedades sobre Macintosh HD o cualquier disco externo/volumen montado, ahora se muestran al instante los datos reales de macOS —capacidad total, espacio usado, espacio disponible y purgable, sistema de archivos (APFS, ExFAT, etc.), punto de montaje y barra visual de uso— sin esperar a que recorra todos los archivos del disco, más acceso directo a Almacenamiento de macOS.",
+                    summaryEN: "Opening Properties on Macintosh HD or any external drive/mounted volume now loads real macOS volume stats instantaneously—total capacity, used space, available & purgeable space, file system format (APFS, ExFAT, etc.), mount point, and a visual usage bar—without scanning every file on disk, plus a shortcut to macOS Storage Settings."
+                ),
+                ReleaseNoteItem(
+                    id: "fix-lid-audio-sleep-wake-crash",
+                    icon: "checkmark.shield",
+                    titleES: "Estabilidad al cerrar y abrir la tapa del MacBook con sonidos de tapa activos",
+                    titleEN: "Stability Fix When Closing or Opening the MacBook Lid with Lid Audio Enabled",
+                    summaryES: "Corregimos un cierre inesperado que podía ocurrir al suspender o despertar la Mac mientras sonaba el efecto de puerta de la tapa: ahora el motor de audio se detiene limpiamente antes del reposo, espera a que el audio del sistema vuelva a estar listo al despertar y se reinicia ante cambios de salida sin cerrar la app.",
+                    summaryEN: "Fixed a crash that could occur when putting your Mac to sleep or waking it while the lid door sound effect was active: the audio engine now tears down cleanly before sleep, waits briefly for macOS audio hardware on wake, and resets safely on output changes."
+                ),
+                ReleaseNoteItem(
+                    id: "enhanced-rotating-diagnostic-logger",
+                    icon: "doc.text.magnifyingglass",
+                    titleES: "Registro de diagnóstico mejorado y rotativo (máx. 2 MB) en todas las apps",
+                    titleEN: "Enhanced Rotating Diagnostic Log (2 MB Cap) Across All Companion Apps",
+                    summaryES: "El registro interno de errores ahora también cubre MacDocs, MacSheets y MacSlides, guarda la versión de la app y de macOS más los últimos eventos del sistema (reposo, despertar, pantallas y audio) antes de cualquier fallo, y rota automáticamente al superar 2 MB para no ocupar espacio en disco.",
+                    summaryEN: "The internal diagnostic log now also covers MacDocs, MacSheets, and MacSlides, records app/macOS version plus recent system breadcrumbs (sleep, wake, display, and audio events) before any crash, and rotates automatically at 2 MB so it never grows unbounded on disk."
+                )
+            ]
+        ),
+        ReleaseNoteSection(
             id: "v4.0.0-macdocs-macsheets-macslides-standalone-apps",
             semanticVersion: "4.0.0",
             versionLabelES: "Versión 4.0.0 — Apps independientes MacDocs, MacSheets y MacSlides + fidelidad Office y mejoras clave",
             versionLabelEN: "Version 4.0.0 — Standalone MacDocs, MacSheets & MacSlides Apps + Office Fidelity & Key Fixes",
-            dateLabelES: "9 de diciembre de 2026",
-            dateLabelEN: "December 9, 2026",
+            dateLabelES: "10 de diciembre de 2026",
+            dateLabelEN: "December 10, 2026",
             items: [
                 ReleaseNoteItem(
                     id: "standalone-macdocs-macsheets-macslides-apps",

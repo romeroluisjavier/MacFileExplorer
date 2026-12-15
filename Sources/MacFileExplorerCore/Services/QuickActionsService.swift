@@ -93,7 +93,7 @@ public enum QuickActionsService {
     ]
 
     public static let supportedVideoExtensions: Set<String> = [
-        "mov", "mp4", "m4v", "avi", "mkv"
+        "mov", "mp4", "m4v", "avi", "mkv", "m2ts", "mts"
     ]
 
     public static func isImageURL(_ url: URL) -> Bool {
@@ -101,7 +101,14 @@ public enum QuickActionsService {
     }
 
     public static func isVideoURL(_ url: URL) -> Bool {
-        supportedVideoExtensions.contains(url.pathExtension.lowercased())
+        let ext = url.pathExtension.lowercased()
+        if supportedVideoExtensions.contains(ext) {
+            return true
+        }
+        if ext == "ts" {
+            return MPEGTSRemuxer.isMPEGTransportStream(url)
+        }
+        return false
     }
 
     // MARK: - Imágenes: Conversión con Calidad, PPP (DPI), Ancho y Peso en MB
@@ -463,30 +470,111 @@ public enum QuickActionsService {
     ) async throws -> [URL] {
         var results: [URL] = []
         for url in urls {
-            let asset = AVURLAsset(url: url)
+            let ext = url.pathExtension.lowercased()
             let destURL = uniqueDestinationURL(
                 in: url.deletingLastPathComponent(),
                 baseName: url.deletingPathExtension().lastPathComponent,
                 extension: "mp4"
             )
-            guard let session = AVAssetExportSession(asset: asset, presetName: options.quality.avPreset) else {
-                throw NSError(domain: "QuickActionsService", code: 10, userInfo: [
-                    NSLocalizedDescriptionKey: localizedText(
-                        es: "No se pudo inicializar la exportación de video para \(url.lastPathComponent).",
-                        en: "Could not initialize video export for \(url.lastPathComponent)."
-                    )
-                ])
+
+            if ext == "ts" || ext == "m2ts" || ext == "mts" {
+                try await convertTransportStreamToMP4(sourceURL: url, destURL: destURL, options: options)
+                results.append(destURL)
+                continue
             }
-            session.outputURL = destURL
-            session.outputFileType = .mp4
-            session.shouldOptimizeForNetworkUse = true
-            if options.useTargetMaxSizeMB && options.targetMaxSizeMB > 0 {
-                session.fileLengthLimit = Int64(options.targetMaxSizeMB * 1_048_576.0)
-            }
-            try await runExportSession(session)
+
+            try await exportAssetToMP4(sourceURL: url, destURL: destURL, options: options)
             results.append(destURL)
         }
         return results
+    }
+
+    private static func exportAssetToMP4(
+        sourceURL: URL,
+        destURL: URL,
+        options: QuickActionVideoConvertOptions
+    ) async throws {
+        let asset = AVURLAsset(url: sourceURL)
+        guard let session = AVAssetExportSession(asset: asset, presetName: options.quality.avPreset) else {
+            throw NSError(domain: "QuickActionsService", code: 10, userInfo: [
+                NSLocalizedDescriptionKey: localizedText(
+                    es: "No se pudo inicializar la exportación de video para \(sourceURL.lastPathComponent).",
+                    en: "Could not initialize video export for \(sourceURL.lastPathComponent)."
+                )
+            ])
+        }
+        session.outputURL = destURL
+        session.outputFileType = .mp4
+        session.shouldOptimizeForNetworkUse = true
+        if options.useTargetMaxSizeMB && options.targetMaxSizeMB > 0 {
+            session.fileLengthLimit = Int64(options.targetMaxSizeMB * 1_048_576.0)
+        }
+        try await runExportSession(session)
+    }
+
+    private static func convertTransportStreamToMP4(
+        sourceURL: URL,
+        destURL: URL,
+        options: QuickActionVideoConvertOptions
+    ) async throws {
+        let needsReencode = (options.quality != .highest) || (options.useTargetMaxSizeMB && options.targetMaxSizeMB > 0)
+
+        // 1) Remux nativo Swift puro (H.264/HEVC + AAC sin pérdida, sin dependencias externas)
+        do {
+            if needsReencode {
+                let tempMP4 = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("mfe_ts_remux_\(UUID().uuidString).mp4")
+                defer { try? FileManager.default.removeItem(at: tempMP4) }
+                try await MPEGTSRemuxer.remuxToMP4(sourceURL: sourceURL, destinationURL: tempMP4)
+                try await exportAssetToMP4(sourceURL: tempMP4, destURL: destURL, options: options)
+            } else {
+                try await MPEGTSRemuxer.remuxToMP4(sourceURL: sourceURL, destinationURL: destURL)
+            }
+            return
+        } catch {
+            // Continuar con fallbacks (ffmpeg si está instalado o AVAssetExportSession directo)
+            try? FileManager.default.removeItem(at: destURL)
+        }
+
+        // 2) Fallback: ffmpeg del sistema si está instalado (soporta codecs extra como MPEG-2 o AC-3)
+        if let ffmpegPath = ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/usr/bin/ffmpeg"]
+            .first(where: { FileManager.default.isExecutableFile(atPath: $0) }) {
+            let ok = await Task.detached(priority: .userInitiated) { () -> Bool in
+                let proc = Process()
+                proc.executableURL = URL(fileURLWithPath: ffmpegPath)
+                if needsReencode {
+                    let crf = options.quality == .low ? "28" : "23"
+                    proc.arguments = [
+                        "-y", "-i", sourceURL.path(percentEncoded: false),
+                        "-c:v", "libx264", "-preset", "fast", "-crf", crf,
+                        "-c:a", "aac", "-b:a", "128k",
+                        "-movflags", "+faststart",
+                        destURL.path(percentEncoded: false)
+                    ]
+                } else {
+                    proc.arguments = [
+                        "-y", "-i", sourceURL.path(percentEncoded: false),
+                        "-c", "copy", "-bsf:a", "aac_adtstoasc",
+                        "-movflags", "+faststart",
+                        destURL.path(percentEncoded: false)
+                    ]
+                }
+                proc.standardOutput = Pipe()
+                proc.standardError = Pipe()
+                do {
+                    try proc.run()
+                    proc.waitUntilExit()
+                    return proc.terminationStatus == 0 && FileManager.default.fileExists(atPath: destURL.path(percentEncoded: false))
+                } catch {
+                    return false
+                }
+            }.value
+            if ok { return }
+            try? FileManager.default.removeItem(at: destURL)
+        }
+
+        // 3) Fallback final: intentar exportación directa vía AVAssetExportSession
+        try await exportAssetToMP4(sourceURL: sourceURL, destURL: destURL, options: options)
     }
 
     public static func trimVideo(

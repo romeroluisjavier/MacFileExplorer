@@ -75,32 +75,80 @@ public enum ImageExportFormat: String, CaseIterable, Identifiable, Sendable {
 }
 
 public enum ImageCropPreset: String, CaseIterable, Identifiable, Sendable {
+    case freeform
+    case original
     case square1x1
     case wide16x9
     case classic4x3
     case photo3x2
-    case trim10Percent
+    case vertical9x16
+    case portrait4x5
+
+    public var id: String { rawValue }
+
+    /// Relación ancho/alto fija (`nil` para modo libre; `-1` para usar proporción original de la imagen).
+    public var fixedAspectRatio: CGFloat? {
+        switch self {
+        case .freeform: return nil
+        case .original: return -1
+        case .square1x1: return 1.0
+        case .wide16x9: return 16.0 / 9.0
+        case .classic4x3: return 4.0 / 3.0
+        case .photo3x2: return 3.0 / 2.0
+        case .vertical9x16: return 9.0 / 16.0
+        case .portrait4x5: return 4.0 / 5.0
+        }
+    }
+
+    @MainActor
+    public func localizedTitle(using loc: LocalizationManager = .shared) -> String {
+        switch self {
+        case .freeform: return loc.text(es: "Libre", en: "Free")
+        case .original: return loc.text(es: "Original", en: "Original")
+        case .square1x1: return "1:1"
+        case .wide16x9: return "16:9"
+        case .classic4x3: return "4:3"
+        case .photo3x2: return "3:2"
+        case .vertical9x16: return "9:16"
+        case .portrait4x5: return "4:5"
+        }
+    }
+
+    public var symbolName: String {
+        switch self {
+        case .freeform: return "crop"
+        case .original: return "aspectratio"
+        case .square1x1: return "square"
+        case .wide16x9: return "rectangle.ratio.16.to.9"
+        case .classic4x3: return "rectangle.ratio.4.to.3"
+        case .photo3x2: return "rectangle.ratio.3.to.2"
+        case .vertical9x16: return "rectangle.ratio.9.to.16"
+        case .portrait4x5: return "rectangle.portrait"
+        }
+    }
+}
+
+public enum ImageCropShape: String, CaseIterable, Identifiable, Sendable {
+    case rectangle
+    case roundedRectangle
+    case ellipse
 
     public var id: String { rawValue }
 
     @MainActor
     public func localizedTitle(using loc: LocalizationManager = .shared) -> String {
         switch self {
-        case .square1x1: return loc.text(es: "Cuadrado 1:1", en: "1:1 Square")
-        case .wide16x9: return loc.text(es: "Panorámico 16:9", en: "16:9 Widescreen")
-        case .classic4x3: return loc.text(es: "Clásico 4:3", en: "4:3 Classic")
-        case .photo3x2: return loc.text(es: "Fotografía 3:2", en: "3:2 Photo")
-        case .trim10Percent: return loc.text(es: "Recortar bordes 10%", en: "Trim 10% Margin")
+        case .rectangle: return loc.text(es: "Rectángulo", en: "Rectangle")
+        case .roundedRectangle: return loc.text(es: "Redondeado", en: "Rounded")
+        case .ellipse: return loc.text(es: "Círculo / Óvalo", en: "Circle / Oval")
         }
     }
 
     public var symbolName: String {
         switch self {
-        case .square1x1: return "square"
-        case .wide16x9: return "rectangle.ratio.16.to.9"
-        case .classic4x3: return "rectangle.ratio.4.to.3"
-        case .photo3x2: return "rectangle.ratio.3.to.2"
-        case .trim10Percent: return "crop"
+        case .rectangle: return "rectangle"
+        case .roundedRectangle: return "rectangle.roundedtop"
+        case .ellipse: return "circle"
         }
     }
 }
@@ -765,45 +813,154 @@ private enum ImageProcessingEngine {
         return ctx.makeImage() ?? cgImage
     }
 
-    static func crop(_ cgImage: CGImage, preset: ImageCropPreset) -> CGImage {
-        let w = CGFloat(cgImage.width)
-        let h = CGFloat(cgImage.height)
-        guard w > 4, h > 4 else { return cgImage }
+    static func crop(
+        _ cgImage: CGImage,
+        normalizedRect: CGRect,
+        shape: ImageCropShape = .rectangle,
+        cornerRadiusFraction: CGFloat = 0.16
+    ) -> CGImage {
+        let imgW = CGFloat(cgImage.width)
+        let imgH = CGFloat(cgImage.height)
+        guard imgW > 2, imgH > 2 else { return cgImage }
 
-        let cropRect: CGRect
-        switch preset {
-        case .trim10Percent:
-            let insetX = floor(w * 0.10)
-            let insetY = floor(h * 0.10)
-            cropRect = CGRect(
-                x: insetX,
-                y: insetY,
-                width: max(2, w - insetX * 2),
-                height: max(2, h - insetY * 2)
-            )
-        case .square1x1:
-            cropRect = centeredAspectRect(width: w, height: h, targetAspect: 1.0)
-        case .wide16x9:
-            cropRect = centeredAspectRect(width: w, height: h, targetAspect: 16.0 / 9.0)
-        case .classic4x3:
-            cropRect = centeredAspectRect(width: w, height: h, targetAspect: 4.0 / 3.0)
-        case .photo3x2:
-            cropRect = centeredAspectRect(width: w, height: h, targetAspect: 3.0 / 2.0)
+        let clampedMinX = max(0, min(1, normalizedRect.minX))
+        let clampedMinY = max(0, min(1, normalizedRect.minY))
+        let clampedMaxX = max(clampedMinX, min(1, normalizedRect.maxX))
+        let clampedMaxY = max(clampedMinY, min(1, normalizedRect.maxY))
+
+        let pxX = floor(clampedMinX * imgW)
+        let pxY = floor(clampedMinY * imgH)
+        let pxW = max(1, min(imgW - pxX, round((clampedMaxX - clampedMinX) * imgW)))
+        let pxH = max(1, min(imgH - pxY, round((clampedMaxY - clampedMinY) * imgH)))
+
+        let pixelRect = CGRect(x: pxX, y: pxY, width: pxW, height: pxH).integral
+        guard let rectCropped = cgImage.cropping(to: pixelRect) else { return cgImage }
+
+        guard shape != .rectangle else {
+            return rectCropped
         }
 
-        return cgImage.cropping(to: cropRect.integral) ?? cgImage
+        // Apply anti-aliased alpha mask (rounded rectangle or circle/oval — preserves PNG transparency!)
+        let outW = rectCropped.width
+        let outH = rectCropped.height
+        let colorSpace = resolvedRGBColorSpace(from: cgImage)
+        guard let ctx = CGContext(
+            data: nil,
+            width: outW,
+            height: outH,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            return rectCropped
+        }
+
+        let drawRect = CGRect(x: 0, y: 0, width: outW, height: outH)
+        ctx.clear(drawRect)
+        ctx.setAllowsAntialiasing(true)
+        ctx.setShouldAntialias(true)
+
+        switch shape {
+        case .rectangle:
+            break
+        case .roundedRectangle:
+            let radius = min(CGFloat(outW), CGFloat(outH)) * max(0, min(0.5, cornerRadiusFraction))
+            let clipPath = CGPath(roundedRect: drawRect, cornerWidth: radius, cornerHeight: radius, transform: nil)
+            ctx.addPath(clipPath)
+            ctx.clip()
+        case .ellipse:
+            let clipPath = CGPath(ellipseIn: drawRect, transform: nil)
+            ctx.addPath(clipPath)
+            ctx.clip()
+        }
+
+        ctx.draw(rectCropped, in: drawRect)
+        return ctx.makeImage() ?? rectCropped
     }
 
-    private static func centeredAspectRect(width w: CGFloat, height h: CGFloat, targetAspect: CGFloat) -> CGRect {
-        let currentAspect = w / h
-        if currentAspect > targetAspect {
-            let newW = floor(h * targetAspect)
-            let x = floor((w - newW) / 2.0)
-            return CGRect(x: x, y: 0, width: max(2, newW), height: h)
+    /// Detects the tightest normalized bounding box (`0...1`, top-left origin) of non-transparent pixels in a PNG/image.
+    /// Returns `nil` if the image has no meaningful transparent margins or is completely transparent.
+    static func detectNonTransparentNormalizedBounds(_ cgImage: CGImage, alphaThreshold: UInt8 = 10) -> CGRect? {
+        let w = cgImage.width
+        let h = cgImage.height
+        guard w > 4, h > 4 else { return nil }
+
+        // Check alphaInfo quickly — if strictly opaque, no transparent margins exist
+        switch cgImage.alphaInfo {
+        case .none, .noneSkipFirst, .noneSkipLast:
+            return nil
+        default:
+            break
+        }
+
+        let bytesPerRow = w * 4
+        var buffer = [UInt8](repeating: 0, count: h * bytesPerRow)
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+
+        let rendered: Bool = buffer.withUnsafeMutableBytes { rawPtr in
+            guard let base = rawPtr.baseAddress,
+                  let ctx = CGContext(
+                      data: base,
+                      width: w,
+                      height: h,
+                      bitsPerComponent: 8,
+                      bytesPerRow: bytesPerRow,
+                      space: colorSpace,
+                      bitmapInfo: bitmapInfo
+                  ) else {
+                return false
+            }
+            ctx.clear(CGRect(x: 0, y: 0, width: w, height: h))
+            ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: w, height: h))
+            return true
+        }
+        guard rendered else { return nil }
+
+        var minX = w
+        var maxX = -1
+        var minY = h
+        var maxY = -1
+
+        for row in 0..<h {
+            let rowStart = row * bytesPerRow
+            for col in 0..<w {
+                let alpha = buffer[rowStart + col * 4 + 3]
+                if alpha >= alphaThreshold {
+                    if col < minX { minX = col }
+                    if col > maxX { maxX = col }
+                    if row < minY { minY = row }
+                    if row > maxY { maxY = row }
+                }
+            }
+        }
+
+        guard maxX >= minX, maxY >= minY else { return nil }
+        // If already flush with all 4 borders, nothing to trim
+        if minX == 0 && minY == 0 && maxX == w - 1 && maxY == h - 1 {
+            return nil
+        }
+
+        return CGRect(
+            x: CGFloat(minX) / CGFloat(w),
+            y: CGFloat(minY) / CGFloat(h),
+            width: CGFloat(maxX - minX + 1) / CGFloat(w),
+            height: CGFloat(maxY - minY + 1) / CGFloat(h)
+        )
+    }
+
+    static func centeredNormalizedRect(imageWidth w: CGFloat, imageHeight h: CGFloat, targetAspect: CGFloat) -> CGRect {
+        guard w > 1, h > 1, targetAspect > 0.05 else {
+            return CGRect(x: 0.05, y: 0.05, width: 0.90, height: 0.90)
+        }
+        let imageAspect = w / h
+        if imageAspect > targetAspect {
+            let normW = min(1.0, targetAspect / imageAspect)
+            return CGRect(x: (1.0 - normW) * 0.5, y: 0, width: normW, height: 1.0)
         } else {
-            let newH = floor(w / targetAspect)
-            let y = floor((h - newH) / 2.0)
-            return CGRect(x: 0, y: y, width: w, height: max(2, newH))
+            let normH = min(1.0, imageAspect / targetAspect)
+            return CGRect(x: 0, y: (1.0 - normH) * 0.5, width: 1.0, height: normH)
         }
     }
 
@@ -1182,6 +1339,404 @@ private struct ImageCheckerboardCanvas: View {
     }
 }
 
+// MARK: - Overlay Interactivo de Recorte Visual (8 Manijas + Mover + Dibujar Libre + Formas PNG)
+
+private struct ImageInteractiveCropOverlay: View {
+    let displaySize: CGSize
+    let pixelSize: CGSize
+    @Binding var cropRect: CGRect
+    let lockedAspect: CGFloat?
+    let shape: ImageCropShape
+    let cornerRadiusFraction: CGFloat
+    let accentColor: Color
+
+    private enum DragMode {
+        case none
+        case move
+        case drawNew
+        case topLeft, topRight, bottomLeft, bottomRight
+        case top, bottom, left, right
+    }
+
+    @ViewState private var dragMode: DragMode = .none
+    @ViewState private var dragStartRect: CGRect = .zero
+    @ViewState private var dragStartPoint: CGPoint = .zero
+
+    private var imageAspect: CGFloat {
+        guard pixelSize.height > 0 else { return 1.0 }
+        return max(0.05, pixelSize.width / pixelSize.height)
+    }
+
+    private var normalizedAspect: CGFloat? {
+        guard let lockedAspect, lockedAspect > 0.05 else { return nil }
+        return lockedAspect / imageAspect
+    }
+
+    private var pixelSelectionRect: CGRect {
+        let w = max(1, pixelSize.width)
+        let h = max(1, pixelSize.height)
+        let pxX = floor(cropRect.minX * w)
+        let pxY = floor(cropRect.minY * h)
+        let pxW = max(1, min(w - pxX, round(cropRect.width * w)))
+        let pxH = max(1, min(h - pxY, round(cropRect.height * h)))
+        return CGRect(x: pxX, y: pxY, width: pxW, height: pxH)
+    }
+
+    var body: some View {
+        let viewRect = CGRect(
+            x: cropRect.minX * displaySize.width,
+            y: cropRect.minY * displaySize.height,
+            width: max(8, cropRect.width * displaySize.width),
+            height: max(8, cropRect.height * displaySize.height)
+        )
+        let isDragging = dragMode != .none
+
+        ZStack(alignment: .topLeading) {
+            // 1. Máscara oscurecida exterior + rejilla de tercios + marco + 8 manijas
+            Canvas { context, size in
+                let fullRect = CGRect(origin: .zero, size: size)
+                let cutoutPath = shapePath(in: viewRect)
+
+                // Dimmed exterior with exact EvenOdd cutout matching active shape (Rect / Rounded / Oval)
+                var maskPath = Path()
+                maskPath.addRect(fullRect)
+                maskPath.addPath(cutoutPath)
+                context.fill(maskPath, with: .color(Color.black.opacity(0.56)), style: FillStyle(eoFill: true))
+
+                // Rule-of-thirds grid clipped neatly inside the crop shape
+                context.drawLayer { layerCtx in
+                    layerCtx.clip(to: cutoutPath)
+                    var grid = Path()
+                    for step in 1...2 {
+                        let frac = CGFloat(step) / 3.0
+                        let gx = viewRect.minX + viewRect.width * frac
+                        let gy = viewRect.minY + viewRect.height * frac
+                        grid.move(to: CGPoint(x: gx, y: viewRect.minY))
+                        grid.addLine(to: CGPoint(x: gx, y: viewRect.maxY))
+                        grid.move(to: CGPoint(x: viewRect.minX, y: gy))
+                        grid.addLine(to: CGPoint(x: viewRect.maxX, y: gy))
+                    }
+                    layerCtx.stroke(grid, with: .color(Color.black.opacity(isDragging ? 0.35 : 0.22)), lineWidth: 1.5)
+                    layerCtx.stroke(grid, with: .color(Color.white.opacity(isDragging ? 0.72 : 0.42)), lineWidth: 0.75)
+                }
+
+                // Dashed outer bounding box guide when using rounded/circle shape so handles stay crystal clear
+                if shape != .rectangle {
+                    let boxPath = Path(viewRect)
+                    context.stroke(
+                        boxPath,
+                        with: .color(Color.white.opacity(0.45)),
+                        style: StrokeStyle(lineWidth: 0.9, dash: [4, 3])
+                    )
+                }
+
+                // Crisp high-contrast outline around exact cutout shape
+                context.stroke(cutoutPath, with: .color(Color.black.opacity(0.55)), lineWidth: 2.6)
+                context.stroke(cutoutPath, with: .color(Color.white.opacity(0.96)), lineWidth: 1.4)
+
+                // 4 thick L-shaped corner brackets
+                let arm = min(18.0, min(viewRect.width, viewRect.height) * 0.28)
+                var corners = Path()
+                // Top-left
+                corners.move(to: CGPoint(x: viewRect.minX, y: viewRect.minY + arm))
+                corners.addLine(to: CGPoint(x: viewRect.minX, y: viewRect.minY))
+                corners.addLine(to: CGPoint(x: viewRect.minX + arm, y: viewRect.minY))
+                // Top-right
+                corners.move(to: CGPoint(x: viewRect.maxX - arm, y: viewRect.minY))
+                corners.addLine(to: CGPoint(x: viewRect.maxX, y: viewRect.minY))
+                corners.addLine(to: CGPoint(x: viewRect.maxX, y: viewRect.minY + arm))
+                // Bottom-left
+                corners.move(to: CGPoint(x: viewRect.minX, y: viewRect.maxY - arm))
+                corners.addLine(to: CGPoint(x: viewRect.minX, y: viewRect.maxY))
+                corners.addLine(to: CGPoint(x: viewRect.minX + arm, y: viewRect.maxY))
+                // Bottom-right
+                corners.move(to: CGPoint(x: viewRect.maxX - arm, y: viewRect.maxY))
+                corners.addLine(to: CGPoint(x: viewRect.maxX, y: viewRect.maxY))
+                corners.addLine(to: CGPoint(x: viewRect.maxX, y: viewRect.maxY - arm))
+
+                context.stroke(
+                    corners,
+                    with: .color(Color.black.opacity(0.55)),
+                    style: StrokeStyle(lineWidth: 5.0, lineCap: .round, lineJoin: .round)
+                )
+                context.stroke(
+                    corners,
+                    with: .color(Color.white),
+                    style: StrokeStyle(lineWidth: 3.0, lineCap: .round, lineJoin: .round)
+                )
+
+                // 4 mid-edge pill bars (Top, Bottom, Left, Right)
+                let edgeBar = min(22.0, min(viewRect.width, viewRect.height) * 0.24)
+                if edgeBar >= 6.0 {
+                    var edges = Path()
+                    // Top
+                    edges.move(to: CGPoint(x: viewRect.midX - edgeBar * 0.5, y: viewRect.minY))
+                    edges.addLine(to: CGPoint(x: viewRect.midX + edgeBar * 0.5, y: viewRect.minY))
+                    // Bottom
+                    edges.move(to: CGPoint(x: viewRect.midX - edgeBar * 0.5, y: viewRect.maxY))
+                    edges.addLine(to: CGPoint(x: viewRect.midX + edgeBar * 0.5, y: viewRect.maxY))
+                    // Left
+                    edges.move(to: CGPoint(x: viewRect.minX, y: viewRect.midY - edgeBar * 0.5))
+                    edges.addLine(to: CGPoint(x: viewRect.minX, y: viewRect.midY + edgeBar * 0.5))
+                    // Right
+                    edges.move(to: CGPoint(x: viewRect.maxX, y: viewRect.midY - edgeBar * 0.5))
+                    edges.addLine(to: CGPoint(x: viewRect.maxX, y: viewRect.midY + edgeBar * 0.5))
+
+                    context.stroke(edges, with: .color(Color.black.opacity(0.50)), style: StrokeStyle(lineWidth: 4.8, lineCap: .round))
+                    context.stroke(edges, with: .color(Color.white), style: StrokeStyle(lineWidth: 2.8, lineCap: .round))
+                }
+            }
+            .frame(width: displaySize.width, height: displaySize.height)
+            .allowsHitTesting(false)
+
+            // 2. Live floating dimensions badge near bottom center of selection
+            let px = pixelSelectionRect
+            let pillY = (viewRect.maxY + 26 < displaySize.height)
+                ? (viewRect.maxY + 14)
+                : max(14, viewRect.maxY - 16)
+            let pillX = min(max(52, viewRect.midX), max(52, displaySize.width - 52))
+            Text("\(Int(px.width)) × \(Int(px.height)) px")
+                .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(Color.black.opacity(0.76))
+                        .overlay(
+                            Capsule(style: .continuous)
+                                .strokeBorder(accentColor.opacity(0.65), lineWidth: 0.75)
+                        )
+                )
+                .position(x: pillX, y: pillY)
+                .allowsHitTesting(false)
+        }
+        .frame(width: displaySize.width, height: displaySize.height)
+        .contentShape(Rectangle())
+        .gesture(
+            DragGesture(minimumDistance: 0, coordinateSpace: .local)
+                .onChanged { value in
+                    if dragMode == .none {
+                        dragMode = hitTestDragMode(at: value.startLocation, viewRect: viewRect)
+                        dragStartRect = cropRect
+                        dragStartPoint = value.startLocation
+                    }
+                    updateCrop(for: value)
+                }
+                .onEnded { _ in
+                    dragMode = .none
+                }
+        )
+    }
+
+    private func shapePath(in rect: CGRect) -> Path {
+        switch shape {
+        case .rectangle:
+            return Path(rect)
+        case .roundedRectangle:
+            let radius = min(rect.width, rect.height) * max(0, min(0.5, cornerRadiusFraction))
+            return Path(roundedRect: rect, cornerRadius: radius, style: .continuous)
+        case .ellipse:
+            return Path(ellipseIn: rect)
+        }
+    }
+
+    private func hitTestDragMode(at point: CGPoint, viewRect: CGRect) -> DragMode {
+        let cornerHit: CGFloat = 18.0
+        let edgeHit: CGFloat = 14.0
+
+        if hypot(point.x - viewRect.minX, point.y - viewRect.minY) <= cornerHit { return .topLeft }
+        if hypot(point.x - viewRect.maxX, point.y - viewRect.minY) <= cornerHit { return .topRight }
+        if hypot(point.x - viewRect.minX, point.y - viewRect.maxY) <= cornerHit { return .bottomLeft }
+        if hypot(point.x - viewRect.maxX, point.y - viewRect.maxY) <= cornerHit { return .bottomRight }
+
+        let withinX = point.x >= viewRect.minX - edgeHit && point.x <= viewRect.maxX + edgeHit
+        let withinY = point.y >= viewRect.minY - edgeHit && point.y <= viewRect.maxY + edgeHit
+
+        if withinX && abs(point.y - viewRect.minY) <= edgeHit { return .top }
+        if withinX && abs(point.y - viewRect.maxY) <= edgeHit { return .bottom }
+        if withinY && abs(point.x - viewRect.minX) <= edgeHit { return .left }
+        if withinY && abs(point.x - viewRect.maxX) <= edgeHit { return .right }
+
+        if viewRect.contains(point) { return .move }
+        return .drawNew
+    }
+
+    private func updateCrop(for value: DragGesture.Value) {
+        guard displaySize.width > 1, displaySize.height > 1 else { return }
+        let dx = (value.location.x - dragStartPoint.x) / displaySize.width
+        let dy = (value.location.y - dragStartPoint.y) / displaySize.height
+        let minNormW = max(0.02, 16.0 / max(16.0, pixelSize.width))
+        let minNormH = max(0.02, 16.0 / max(16.0, pixelSize.height))
+
+        switch dragMode {
+        case .none:
+            return
+
+        case .move:
+            var newX = dragStartRect.minX + dx
+            var newY = dragStartRect.minY + dy
+            newX = max(0, min(1.0 - dragStartRect.width, newX))
+            newY = max(0, min(1.0 - dragStartRect.height, newY))
+            cropRect = CGRect(x: newX, y: newY, width: dragStartRect.width, height: dragStartRect.height)
+
+        case .drawNew:
+            let startX = max(0, min(1, dragStartPoint.x / displaySize.width))
+            let startY = max(0, min(1, dragStartPoint.y / displaySize.height))
+            var curX = max(0, min(1, value.location.x / displaySize.width))
+            var curY = max(0, min(1, value.location.y / displaySize.height))
+
+            if let normAspect = normalizedAspect {
+                let rawDx = curX - startX
+                let rawDy = curY - startY
+                let signX: CGFloat = rawDx >= 0 ? 1 : -1
+                let signY: CGFloat = rawDy >= 0 ? 1 : -1
+                let maxAvailW = signX > 0 ? (1.0 - startX) : startX
+                let maxAvailH = signY > 0 ? (1.0 - startY) : startY
+                var targetW = max(minNormW, abs(rawDx))
+                var targetH = targetW / normAspect
+                if targetH > maxAvailH {
+                    targetH = maxAvailH
+                    targetW = targetH * normAspect
+                }
+                if targetW > maxAvailW {
+                    targetW = maxAvailW
+                    targetH = targetW / normAspect
+                }
+                curX = startX + signX * targetW
+                curY = startY + signY * targetH
+            }
+
+            let minX = min(startX, curX)
+            let minY = min(startY, curY)
+            let w = max(minNormW, abs(curX - startX))
+            let h = max(minNormH, abs(curY - startY))
+            cropRect = CGRect(
+                x: min(1.0 - minNormW, max(0, minX)),
+                y: min(1.0 - minNormH, max(0, minY)),
+                width: min(1.0 - max(0, minX), w),
+                height: min(1.0 - max(0, minY), h)
+            )
+
+        case .topLeft, .topRight, .bottomLeft, .bottomRight:
+            resizeFromCorner(mode: dragMode, dx: dx, dy: dy, minW: minNormW, minH: minNormH)
+
+        case .top, .bottom, .left, .right:
+            resizeFromEdge(mode: dragMode, dx: dx, dy: dy, minW: minNormW, minH: minNormH)
+        }
+    }
+
+    private func resizeFromCorner(mode: DragMode, dx: CGFloat, dy: CGFloat, minW: CGFloat, minH: CGFloat) {
+        let anchorX: CGFloat
+        let anchorY: CGFloat
+        let signX: CGFloat
+        let signY: CGFloat
+
+        switch mode {
+        case .topLeft:
+            anchorX = dragStartRect.maxX; anchorY = dragStartRect.maxY; signX = -1; signY = -1
+        case .topRight:
+            anchorX = dragStartRect.minX; anchorY = dragStartRect.maxY; signX = 1; signY = -1
+        case .bottomLeft:
+            anchorX = dragStartRect.maxX; anchorY = dragStartRect.minY; signX = -1; signY = 1
+        default: // .bottomRight
+            anchorX = dragStartRect.minX; anchorY = dragStartRect.minY; signX = 1; signY = 1
+        }
+
+        let maxAvailW = signX > 0 ? (1.0 - anchorX) : anchorX
+        let maxAvailH = signY > 0 ? (1.0 - anchorY) : anchorY
+
+        var newW = max(minW, min(maxAvailW, dragStartRect.width + signX * dx))
+        var newH = max(minH, min(maxAvailH, dragStartRect.height + signY * dy))
+
+        if let normAspect = normalizedAspect {
+            // Drive locked ratio by the dominant axis change
+            if abs(dx) >= abs(dy) {
+                newH = newW / normAspect
+                if newH > maxAvailH {
+                    newH = maxAvailH
+                    newW = newH * normAspect
+                }
+            } else {
+                newW = newH * normAspect
+                if newW > maxAvailW {
+                    newW = maxAvailW
+                    newH = newW / normAspect
+                }
+            }
+            newW = max(minW, min(maxAvailW, newW))
+            newH = max(minH, min(maxAvailH, newH))
+        }
+
+        let originX = signX > 0 ? anchorX : (anchorX - newW)
+        let originY = signY > 0 ? anchorY : (anchorY - newH)
+        cropRect = CGRect(x: max(0, originX), y: max(0, originY), width: newW, height: newH)
+    }
+
+    private func resizeFromEdge(mode: DragMode, dx: CGFloat, dy: CGFloat, minW: CGFloat, minH: CGFloat) {
+        if let normAspect = normalizedAspect {
+            // Keep locked aspect centered on the perpendicular axis when dragging a side edge
+            var rect = dragStartRect
+            switch mode {
+            case .left:
+                let anchorX = dragStartRect.maxX
+                let maxW = min(anchorX, 1.0 * normAspect)
+                var newW = max(minW, min(maxW, dragStartRect.width - dx))
+                var newH = newW / normAspect
+                if newH > 1.0 { newH = 1.0; newW = newH * normAspect }
+                let newY = max(0, min(1.0 - newH, dragStartRect.midY - newH * 0.5))
+                rect = CGRect(x: anchorX - newW, y: newY, width: newW, height: newH)
+            case .right:
+                let anchorX = dragStartRect.minX
+                let maxW = min(1.0 - anchorX, 1.0 * normAspect)
+                var newW = max(minW, min(maxW, dragStartRect.width + dx))
+                var newH = newW / normAspect
+                if newH > 1.0 { newH = 1.0; newW = newH * normAspect }
+                let newY = max(0, min(1.0 - newH, dragStartRect.midY - newH * 0.5))
+                rect = CGRect(x: anchorX, y: newY, width: newW, height: newH)
+            case .top:
+                let anchorY = dragStartRect.maxY
+                let maxH = min(anchorY, 1.0 / normAspect)
+                var newH = max(minH, min(maxH, dragStartRect.height - dy))
+                var newW = newH * normAspect
+                if newW > 1.0 { newW = 1.0; newH = newW / normAspect }
+                let newX = max(0, min(1.0 - newW, dragStartRect.midX - newW * 0.5))
+                rect = CGRect(x: newX, y: anchorY - newH, width: newW, height: newH)
+            default: // .bottom
+                let anchorY = dragStartRect.minY
+                let maxH = min(1.0 - anchorY, 1.0 / normAspect)
+                var newH = max(minH, min(maxH, dragStartRect.height + dy))
+                var newW = newH * normAspect
+                if newW > 1.0 { newW = 1.0; newH = newW / normAspect }
+                let newX = max(0, min(1.0 - newW, dragStartRect.midX - newW * 0.5))
+                rect = CGRect(x: newX, y: anchorY, width: newW, height: newH)
+            }
+            cropRect = rect
+            return
+        }
+
+        // Freeform edge drag
+        var minX = dragStartRect.minX
+        var maxX = dragStartRect.maxX
+        var minY = dragStartRect.minY
+        var maxY = dragStartRect.maxY
+
+        switch mode {
+        case .left:
+            minX = max(0, min(maxX - minW, dragStartRect.minX + dx))
+        case .right:
+            maxX = min(1.0, max(minX + minW, dragStartRect.maxX + dx))
+        case .top:
+            minY = max(0, min(maxY - minH, dragStartRect.minY + dy))
+        case .bottom:
+            maxY = min(1.0, max(minY + minH, dragStartRect.maxY + dy))
+        default:
+            break
+        }
+        cropRect = CGRect(x: minX, y: minY, width: max(minW, maxX - minX), height: max(minH, maxY - minY))
+    }
+}
+
 // MARK: - Visor y Editor Nativo de Imágenes (Vista Rápida Unificada)
 
 /// Visor y editor no destructivo nativo para imágenes rasterizadas (`png`, `jpg`, `jpeg`, `gif`, `webp`, `heic`, `tiff`, `bmp`).
@@ -1234,6 +1789,18 @@ public struct ImagePreviewEditorView: View {
     @ViewState private var resizeHeightInput: String = ""
     @ViewState private var resizeLockAspect: Bool = true
     @ViewState private var isSyncingResizeFields: Bool = false
+
+    // Estado del Recorte Visual Interactivo (PNG e imágenes)
+    @ViewState private var isCropping: Bool = false
+    @ViewState private var cropRectNormalized: CGRect = CGRect(x: 0.08, y: 0.08, width: 0.84, height: 0.84)
+    @ViewState private var cropAspectPreset: ImageCropPreset = .freeform
+    @ViewState private var cropShape: ImageCropShape = .rectangle
+    @ViewState private var cropCornerRadiusFraction: Double = 0.16
+    @ViewState private var showCropCustomCoordsPopover: Bool = false
+    @ViewState private var cropInputX: String = ""
+    @ViewState private var cropInputY: String = ""
+    @ViewState private var cropInputW: String = ""
+    @ViewState private var cropInputH: String = ""
 
     // Estado asíncrono y mensajes en barra de estado
     @ViewState private var isProcessingAction: Bool = false
@@ -1309,6 +1876,10 @@ public struct ImagePreviewEditorView: View {
     public var body: some View {
         VStack(spacing: 0) {
             unifiedRibbon
+
+            if isCropping, let activeCG = displayedCGImage {
+                cropControlBar(for: activeCG)
+            }
 
             ZStack {
                 canvasBackdropFill
@@ -1935,20 +2506,15 @@ public struct ImagePreviewEditorView: View {
                     applyFlip(horizontal: false)
                 }
 
-                PreviewRibbonMenu(
+                PreviewRibbonPillButton(
                     loc.text(es: "Recortar", en: "Crop"),
                     systemName: "crop",
+                    variant: isCropping ? .active : .standard,
                     accentColor: accent,
-                    help: loc.text(es: "Recortar según relación de aspecto o márgenes", en: "Crop by aspect ratio or trim margin"),
+                    help: loc.text(es: "Abrir recorte interactivo visual (libre, proporción, forma PNG o auto-transparente)", en: "Open interactive visual crop (freeform, aspect ratio, PNG shape, or auto-trim transparency)"),
                     disabled: disabled
                 ) {
-                    ForEach(ImageCropPreset.allCases) { preset in
-                        Button {
-                            applyCrop(preset)
-                        } label: {
-                            Label(preset.localizedTitle(using: loc), systemImage: preset.symbolName)
-                        }
-                    }
+                    toggleCropMode()
                 }
 
                 PreviewRibbonPillButton(
@@ -2112,6 +2678,18 @@ public struct ImagePreviewEditorView: View {
                         .resizable()
                         .interpolation(activeScale >= 2.0 ? .none : .high)
                         .frame(width: displayW, height: displayH)
+
+                    if isCropping {
+                        ImageInteractiveCropOverlay(
+                            displaySize: CGSize(width: displayW, height: displayH),
+                            pixelSize: CGSize(width: pixelW, height: pixelH),
+                            cropRect: $cropRectNormalized,
+                            lockedAspect: resolvedCropAspectRatio(imageWidth: pixelW, imageHeight: pixelH),
+                            shape: cropShape,
+                            cornerRadiusFraction: CGFloat(cropCornerRadiusFraction),
+                            accentColor: accent
+                        )
+                    }
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 2, style: .continuous))
                 .overlay(
@@ -2127,6 +2705,7 @@ public struct ImagePreviewEditorView: View {
                 )
             }
             .onTapGesture(count: 2) {
+                guard !isCropping else { return }
                 if isFitToWindow {
                     isFitToWindow = false
                     zoomPercent = 100
@@ -2160,6 +2739,235 @@ public struct ImagePreviewEditorView: View {
                 }
             }
         }
+    }
+
+    // MARK: - Barra Interactiva de Recorte (Dónde y Cómo Recortar)
+
+    private func cropControlBar(for cgImage: CGImage) -> some View {
+        let imgW = max(1, CGFloat(cgImage.width))
+        let imgH = max(1, CGFloat(cgImage.height))
+        let pxX = Int(floor(cropRectNormalized.minX * imgW))
+        let pxY = Int(floor(cropRectNormalized.minY * imgH))
+        let pxW = max(1, Int(round(cropRectNormalized.width * imgW)))
+        let pxH = max(1, Int(round(cropRectNormalized.height * imgH)))
+
+        return VStack(spacing: 0) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    // 1. Selector de proporción (Libre / Original / 1:1 / 16:9 / 4:3 / 3:2 / 9:16 / 4:5)
+                    Menu {
+                        ForEach(ImageCropPreset.allCases) { preset in
+                            Button {
+                                selectCropAspectPreset(preset, imageWidth: imgW, imageHeight: imgH)
+                            } label: {
+                                HStack {
+                                    Label(preset.localizedTitle(using: loc), systemImage: preset.symbolName)
+                                    if cropAspectPreset == preset {
+                                        Image(systemName: "checkmark")
+                                    }
+                                }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: cropAspectPreset.symbolName)
+                                .font(.system(size: 11, weight: .semibold))
+                            Text(loc.text(es: "Proporción:", en: "Ratio:"))
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                            Text(cropAspectPreset.localizedTitle(using: loc))
+                                .font(.system(size: 11, weight: .semibold))
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 8.5, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4.5)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(Color.black.opacity(0.05))
+                        )
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+
+                    // Invertir orientación del recorte (Horizontal <-> Vertical)
+                    Button {
+                        swapCropOrientation(imageWidth: imgW, imageHeight: imgH)
+                    } label: {
+                        Image(systemName: "rectangle.portrait.rotate")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .frame(width: 24, height: 24)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .help(loc.text(es: "Invertir orientación del recorte (ancho ↔ alto)", en: "Swap crop orientation (width ↔ height)"))
+
+                    Divider().frame(height: 18)
+
+                    // 2. Forma de recorte (Rectángulo / Esquinas redondeadas / Círculo u óvalo con transparencia PNG)
+                    HStack(spacing: 3) {
+                        ForEach(ImageCropShape.allCases) { shapeOption in
+                            let selected = cropShape == shapeOption
+                            Button {
+                                cropShape = shapeOption
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: shapeOption.symbolName)
+                                        .font(.system(size: 11, weight: .semibold))
+                                    Text(shapeOption.localizedTitle(using: loc))
+                                        .font(.system(size: 11, weight: selected ? .semibold : .medium))
+                                }
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 4)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        .fill(selected ? accent.opacity(0.16) : Color.clear)
+                                )
+                                .foregroundStyle(selected ? accent : .primary)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+
+                    // Control deslizante de radio cuando se elige "Redondeado"
+                    if cropShape == .roundedRectangle {
+                        HStack(spacing: 5) {
+                            Text(loc.text(es: "Radio", en: "Radius"))
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(.secondary)
+                            Slider(value: $cropCornerRadiusFraction, in: 0.04...0.45)
+                                .frame(width: 72)
+                                .controlSize(.mini)
+                            Text("\(Int((cropCornerRadiusFraction * 100).rounded()))%")
+                                .font(.system(size: 10.5, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 30, alignment: .trailing)
+                        }
+                    }
+
+                    Divider().frame(height: 18)
+
+                    // 3. Auto-recortar bordes transparentes (ideal para PNG)
+                    Button {
+                        autoSnapCropToNonTransparentPNG()
+                    } label: {
+                        Label(
+                            loc.text(es: "Auto PNG", en: "Trim PNG"),
+                            systemImage: "wand.and.rays"
+                        )
+                        .font(.system(size: 11, weight: .medium))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .help(loc.text(es: "Ajusta el recorte automáticamente al contenido visible quitando bordes transparentes del PNG", en: "Automatically snap crop tightly around non-transparent PNG content"))
+
+                    // 4. Coordenadas y tamaño exacto en píxeles (clic para editar X, Y, Ancho, Alto)
+                    Button {
+                        prepareCropCoordInputs(x: pxX, y: pxY, w: pxW, h: pxH)
+                        showCropCustomCoordsPopover.toggle()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "ruler")
+                                .font(.system(size: 10.5))
+                            Text("\(pxW) × \(pxH) px")
+                                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .help(loc.text(es: "Editar coordenadas exactas (X, Y, Ancho, Alto en píxeles)", en: "Edit exact pixel coordinates (X, Y, Width, Height)"))
+                    .popover(isPresented: $showCropCustomCoordsPopover, arrowEdge: .bottom) {
+                        cropCoordinatesPopover(imageWidth: Int(imgW), imageHeight: Int(imgH))
+                    }
+
+                    // Restablecer selección al 100%
+                    Button {
+                        cropAspectPreset = .freeform
+                        cropRectNormalized = CGRect(x: 0, y: 0, width: 1, height: 1)
+                    } label: {
+                        Text(loc.text(es: "Todo", en: "Full"))
+                            .font(.system(size: 11))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .help(loc.text(es: "Seleccionar la imagen completa", en: "Reset crop box to full image"))
+
+                    Spacer(minLength: 8)
+
+                    // 5. Cancelar (Esc) y Aplicar recorte (Enter)
+                    Button(loc.text(es: "Cancelar", en: "Cancel")) {
+                        cancelCropMode()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+
+                    Button {
+                        applyInteractiveCrop()
+                    } label: {
+                        Label(
+                            loc.text(es: "Aplicar recorte", en: "Apply Crop"),
+                            systemImage: "checkmark"
+                        )
+                        .font(.system(size: 11.5, weight: .semibold))
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(accent)
+                    .controlSize(.small)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+            }
+            .background(Color.white)
+            .environment(\.colorScheme, .light)
+
+            Divider()
+        }
+    }
+
+    private func cropCoordinatesPopover(imageWidth: Int, imageHeight: Int) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(loc.text(es: "Área exacta de recorte (px)", en: "Exact Crop Area (px)"))
+                .font(.system(size: 12, weight: .semibold))
+
+            Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 6) {
+                GridRow {
+                    Text("X:").font(.system(size: 11)).foregroundStyle(.secondary)
+                    TextField("0", text: $cropInputX)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 68)
+                    Text("Y:").font(.system(size: 11)).foregroundStyle(.secondary)
+                    TextField("0", text: $cropInputY)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 68)
+                }
+                GridRow {
+                    Text(loc.text(es: "Ancho:", en: "Width:")).font(.system(size: 11)).foregroundStyle(.secondary)
+                    TextField("\(imageWidth)", text: $cropInputW)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 68)
+                    Text(loc.text(es: "Alto:", en: "Height:")).font(.system(size: 11)).foregroundStyle(.secondary)
+                    TextField("\(imageHeight)", text: $cropInputH)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 68)
+                }
+            }
+
+            HStack {
+                Text(loc.text(es: "Imagen: \(imageWidth) × \(imageHeight) px", en: "Image: \(imageWidth) × \(imageHeight) px"))
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button(loc.text(es: "Ajustar", en: "Set")) {
+                    applyCustomCropCoordInputs(imageWidth: imageWidth, imageHeight: imageHeight)
+                    showCropCustomCoordsPopover = false
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+            }
+        }
+        .padding(12)
+        .frame(width: 265)
     }
 
     // MARK: - Popover: Ajustes CoreImage
@@ -2618,6 +3426,10 @@ public struct ImagePreviewEditorView: View {
         stripMetadataOnSave = false
         hasUnsavedChanges = false
         isComparingOriginal = false
+        isCropping = false
+        showCropCustomCoordsPopover = false
+        cropShape = .rectangle
+        cropAspectPreset = .freeform
         isFitToWindow = true
         zoomPercent = 100
         ocrExtractedText = ""
@@ -2771,6 +3583,8 @@ public struct ImagePreviewEditorView: View {
         watermark = ImageTextWatermark()
         stripMetadataOnSave = false
         isComparingOriginal = false
+        isCropping = false
+        showCropCustomCoordsPopover = false
         hasUnsavedChanges = false
         scheduleRender()
         showStatus(loc.text(es: "Imagen restablecida al original", en: "Reset to original"))
@@ -2805,12 +3619,179 @@ public struct ImagePreviewEditorView: View {
         )
     }
 
-    private func applyCrop(_ preset: ImageCropPreset) {
+    private func toggleCropMode() {
+        if isCropping {
+            cancelCropMode()
+        } else {
+            enterCropMode()
+        }
+    }
+
+    private func enterCropMode() {
+        guard displayedCGImage != nil else { return }
+        isComparingOriginal = false
+        cropAspectPreset = .freeform
+        cropRectNormalized = CGRect(x: 0.08, y: 0.08, width: 0.84, height: 0.84)
+        isCropping = true
+        showStatus(
+            loc.text(
+                es: "Arrastrá las esquinas, bordes o dibujá el área · Enter para aplicar · Esc para cancelar",
+                en: "Drag corners, edges, or draw a box · Enter to apply · Esc to cancel"
+            )
+        )
+    }
+
+    private func cancelCropMode() {
+        isCropping = false
+        showCropCustomCoordsPopover = false
+    }
+
+    private func resolvedCropAspectRatio(imageWidth: CGFloat, imageHeight: CGFloat) -> CGFloat? {
+        guard let fixed = cropAspectPreset.fixedAspectRatio else { return nil }
+        if fixed < 0 {
+            guard imageHeight > 0 else { return 1.0 }
+            return imageWidth / imageHeight
+        }
+        return fixed
+    }
+
+    private func selectCropAspectPreset(_ preset: ImageCropPreset, imageWidth: CGFloat, imageHeight: CGFloat) {
+        cropAspectPreset = preset
+        guard let fixed = preset.fixedAspectRatio else { return }
+        let targetAspect = (fixed < 0) ? (imageWidth / max(1, imageHeight)) : fixed
+        let fitted = ImageProcessingEngine.centeredNormalizedRect(
+            imageWidth: imageWidth,
+            imageHeight: imageHeight,
+            targetAspect: targetAspect
+        )
+        // Slight inset (92%) if full height/width so handles are immediately comfortable to grab
+        if fitted.width >= 0.99 && fitted.height >= 0.99 {
+            cropRectNormalized = CGRect(x: 0.04, y: 0.04, width: 0.92, height: 0.92)
+        } else {
+            cropRectNormalized = fitted
+        }
+    }
+
+    private func swapCropOrientation(imageWidth: CGFloat, imageHeight: CGFloat) {
+        switch cropAspectPreset {
+        case .wide16x9:
+            selectCropAspectPreset(.vertical9x16, imageWidth: imageWidth, imageHeight: imageHeight)
+        case .vertical9x16:
+            selectCropAspectPreset(.wide16x9, imageWidth: imageWidth, imageHeight: imageHeight)
+        default:
+            let curPxW = cropRectNormalized.width * imageWidth
+            let curPxH = cropRectNormalized.height * imageHeight
+            guard curPxW > 4, curPxH > 4 else { return }
+            cropAspectPreset = .freeform
+            let swappedAspect = curPxH / curPxW
+            let center = CGPoint(x: cropRectNormalized.midX, y: cropRectNormalized.midY)
+            var newNormW = min(1.0, (curPxH) / imageWidth)
+            var newNormH = min(1.0, (curPxW) / imageHeight)
+            // Keep inside 0...1 preserving swapped ratio
+            let normRatio = swappedAspect / (imageWidth / max(1, imageHeight))
+            if newNormH > 1.0 { newNormH = 1.0; newNormW = min(1.0, newNormH * normRatio) }
+            if newNormW > 1.0 { newNormW = 1.0; newNormH = min(1.0, newNormW / normRatio) }
+            let nx = max(0, min(1.0 - newNormW, center.x - newNormW * 0.5))
+            let ny = max(0, min(1.0 - newNormH, center.y - newNormH * 0.5))
+            cropRectNormalized = CGRect(x: nx, y: ny, width: newNormW, height: newNormH)
+        }
+    }
+
+    private func autoSnapCropToNonTransparentPNG() {
+        guard let active = displayedCGImage else { return }
+        if let tightBounds = ImageProcessingEngine.detectNonTransparentNormalizedBounds(active) {
+            cropAspectPreset = .freeform
+            cropShape = .rectangle
+            cropRectNormalized = tightBounds
+            let pxW = Int(round(tightBounds.width * CGFloat(active.width)))
+            let pxH = Int(round(tightBounds.height * CGFloat(active.height)))
+            showStatus(
+                loc.text(
+                    es: "Ajustado al contenido visible (\(pxW) × \(pxH) px)",
+                    en: "Snapped to visible content (\(pxW) × \(pxH) px)"
+                )
+            )
+        } else {
+            showStatus(
+                loc.text(
+                    es: "Esta imagen no tiene bordes transparentes para recortar",
+                    en: "This image has no transparent margins to trim"
+                )
+            )
+        }
+    }
+
+    private func prepareCropCoordInputs(x: Int, y: Int, w: Int, h: Int) {
+        cropInputX = "\(x)"
+        cropInputY = "\(y)"
+        cropInputW = "\(w)"
+        cropInputH = "\(h)"
+    }
+
+    private func applyCustomCropCoordInputs(imageWidth: Int, imageHeight: Int) {
+        guard imageWidth > 1, imageHeight > 1 else { return }
+        let rawX = Int(cropInputX.trimmingCharacters(in: .whitespaces)) ?? 0
+        let rawY = Int(cropInputY.trimmingCharacters(in: .whitespaces)) ?? 0
+        let rawW = Int(cropInputW.trimmingCharacters(in: .whitespaces)) ?? imageWidth
+        let rawH = Int(cropInputH.trimmingCharacters(in: .whitespaces)) ?? imageHeight
+
+        let x = max(0, min(imageWidth - 2, rawX))
+        let y = max(0, min(imageHeight - 2, rawY))
+        let w = max(2, min(imageWidth - x, rawW))
+        let h = max(2, min(imageHeight - y, rawH))
+
+        cropAspectPreset = .freeform
+        cropRectNormalized = CGRect(
+            x: CGFloat(x) / CGFloat(imageWidth),
+            y: CGFloat(y) / CGFloat(imageHeight),
+            width: CGFloat(w) / CGFloat(imageWidth),
+            height: CGFloat(h) / CGFloat(imageHeight)
+        )
+    }
+
+    private func nudgeCropBox(dxPixels: CGFloat, dyPixels: CGFloat) {
+        guard let active = displayedCGImage else { return }
+        let du = dxPixels / max(1, CGFloat(active.width))
+        let dv = dyPixels / max(1, CGFloat(active.height))
+        let nx = max(0, min(1.0 - cropRectNormalized.width, cropRectNormalized.minX + du))
+        let ny = max(0, min(1.0 - cropRectNormalized.height, cropRectNormalized.minY + dv))
+        cropRectNormalized = CGRect(
+            x: nx,
+            y: ny,
+            width: cropRectNormalized.width,
+            height: cropRectNormalized.height
+        )
+    }
+
+    private func applyInteractiveCrop() {
         guard let currentBase = baseImage else { return }
         pushUndoSnapshot()
-        baseImage = ImageProcessingEngine.crop(currentBase, preset: preset)
+        let cropped = ImageProcessingEngine.crop(
+            currentBase,
+            normalizedRect: cropRectNormalized,
+            shape: cropShape,
+            cornerRadiusFraction: CGFloat(cropCornerRadiusFraction)
+        )
+        baseImage = cropped
+        if cropShape != .rectangle {
+            backdropMode = .checkerboard
+        }
+        isCropping = false
+        showCropCustomCoordsPopover = false
         markDirtyAndRender()
-        showStatus(loc.text(es: "Recortada (\(preset.localizedTitle(using: loc)))", en: "Cropped (\(preset.localizedTitle(using: loc)))"))
+        let shapeSuffix: String = {
+            switch cropShape {
+            case .rectangle: return ""
+            case .roundedRectangle: return " · " + loc.text(es: "redondeado", en: "rounded")
+            case .ellipse: return " · " + loc.text(es: "óvalo", en: "oval")
+            }
+        }()
+        showStatus(
+            loc.text(
+                es: "Recortada a \(cropped.width) × \(cropped.height) px\(shapeSuffix)",
+                en: "Cropped to \(cropped.width) × \(cropped.height) px\(shapeSuffix)"
+            )
+        )
     }
 
     private func prepareResizeInputs() {
@@ -3199,6 +4180,27 @@ public struct ImagePreviewEditorView: View {
 
         let responder = NSApp.keyWindow?.firstResponder
         let isEditingTextField = (responder is NSTextView) || (responder is NSText)
+
+        // Atajos directos dentro del modo Recorte Interactivo (Enter, Escape, flechas para mover 1px / 10px)
+        if isCropping && !isEditingTextField {
+            let keyCode = event.keyCode
+            if keyCode == 36 || keyCode == 76 { // Return / Numpad Enter
+                applyInteractiveCrop()
+                return true
+            } else if keyCode == 53 { // Escape
+                cancelCropMode()
+                return true
+            } else if flags.isEmpty || flags == .shift {
+                let step: CGFloat = (flags == .shift) ? 10.0 : 1.0
+                switch keyCode {
+                case 123: nudgeCropBox(dxPixels: -step, dyPixels: 0); return true // Left
+                case 124: nudgeCropBox(dxPixels: step, dyPixels: 0); return true  // Right
+                case 125: nudgeCropBox(dxPixels: 0, dyPixels: step); return true  // Down
+                case 126: nudgeCropBox(dxPixels: 0, dyPixels: -step); return true // Up
+                default: break
+                }
+            }
+        }
 
         if flags == .command {
             switch key {

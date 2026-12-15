@@ -45,9 +45,9 @@
         "description": "Free macOS utility combining a Windows-style Tabbed File Explorer, customizable bottom Taskbar & Start Menu, AltTab window switcher, dynamic Notch player (YouTube Music, Spotify, Apple Music, 5-band Equalizer, Google Calendar & Meet alerts), Clipboard History, and built-in Word, Excel, PowerPoint, CSV & interactive PDF preview and editing.",
         "applicationCategory": "UtilitiesApplication",
         "operatingSystem": "macOS 14.0 or later (Apple Silicon M1-M4 & Intel)",
-        "softwareVersion": "4.0.0",
+        "softwareVersion": "4.1.0",
         "url": "https://romeroluisjavier.github.io/MacFileExplorer/",
-        "downloadUrl": "https://github.com/romeroluisjavier/MacFileExplorer/releases/download/v4.0.0/MacFileExplorer-4.0.0.dmg",
+        "downloadUrl": "https://github.com/romeroluisjavier/MacFileExplorer/releases/download/v4.1.0/MacFileExplorer-4.1.0.dmg",
         "installUrl": "https://romeroluisjavier.github.io/MacFileExplorer/#install",
         "featureList": [
           "Tabbed File Explorer with Quick Access, editable path bar, Back/Forward mouse buttons & instant Cmd+Z undo",
@@ -256,13 +256,14 @@
           <img id="nav-app-icon" src="assets/app-icon-mono-dark.png" alt="MacFileExplorer" class="w-8 h-8 rounded-lg shadow-sm group-hover:scale-105 transition-transform shrink-0" />
           <div class="flex items-center gap-2 min-w-0">
             <span class="font-bold tracking-tight text-[15px] text-slate-900 dark:text-white truncate">MacFileExplorer</span>
-            <span id="nav-version-pill" class="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-brand-500/12 text-brand-600 dark:text-brand-400 border border-brand-500/20">v4.0.0</span>
+            <span id="nav-version-pill" class="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-brand-500/12 text-brand-600 dark:text-brand-400 border border-brand-500/20">v4.1.0</span>
           </div>
         </a>
 
         <!-- Desktop Links (always single-line in EN & ES) -->
         <div class="hidden lg:flex items-center gap-0.5 xl:gap-1 text-[13px] font-medium text-slate-600 dark:text-slate-300">
           <a href="features.html" class="nav-link whitespace-nowrap px-2.5 py-1.5 rounded-xl hover:bg-slate-900/5 dark:hover:bg-white/10 hover:text-slate-950 dark:hover:text-white transition-colors" data-i18n="nav.features">What it does</a>
+          <a href="animations.html" class="nav-link whitespace-nowrap px-2.5 py-1.5 rounded-xl hover:bg-indigo-500/10 hover:text-indigo-600 dark:hover:text-indigo-300 transition-colors" data-i18n="nav.animations">Animations</a>
           <a href="#demo" class="nav-link whitespace-nowrap px-2.5 py-1.5 rounded-xl hover:bg-slate-900/5 dark:hover:bg-white/10 hover:text-slate-950 dark:hover:text-white transition-colors" data-i18n="nav.demo">See it in action</a>
           <a href="#install" class="nav-link whitespace-nowrap px-2.5 py-1.5 rounded-xl hover:bg-slate-900/5 dark:hover:bg-white/10 hover:text-slate-950 dark:hover:text-white transition-colors" data-i18n="nav.install">Install</a>
           <a href="#report-issue" class="nav-link whitespace-nowrap px-2.5 py-1.5 rounded-xl hover:bg-slate-900/5 dark:hover:bg-white/10 hover:text-slate-950 dark:hover:text-white transition-colors" data-i18n="nav.report">Report issue</a>
@@ -328,8 +329,8 @@
           </a>
 
           <!-- Desktop Download CTA -->
-          <a id="nav-download-cta" href="https://github.com/romeroluisjavier/MacFileExplorer/releases/download/v4.0.0/MacFileExplorer-4.0.0.dmg"
-            data-umami-event="download-dmg" data-umami-event-location="nav" data-umami-event-version="v4.0.0"
+          <a id="nav-download-cta" href="https://github.com/romeroluisjavier/MacFileExplorer/releases/download/v4.1.0/MacFileExplorer-4.1.0.dmg"
+            data-umami-event="download-dmg" data-umami-event-location="nav" data-umami-event-version="v4.1.0"
             class="btn-primary hidden sm:inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-[12.5px] font-semibold text-white bg-gradient-to-b from-[#1A90FF] to-[#0071E3] hover:brightness-110 shadow-md shadow-brand-600/25 transition-all whitespace-nowrap">
             <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2.3" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v11m0 0-4-4m4 4 4-4M4 19h16"/>
@@ -355,11 +356,12 @@
         <div class="p-3.5 space-y-2.5">
           <div class="grid grid-cols-2 gap-1.5 text-sm font-semibold">
             <a href="features.html" class="mobile-nav-link px-3 py-2.5 rounded-xl bg-slate-900/[0.05] dark:bg-white/[0.07] text-slate-900 dark:text-slate-100" data-i18n="nav.features">What it does</a>
+            <a href="animations.html" class="mobile-nav-link px-3 py-2.5 rounded-xl bg-indigo-500/12 text-indigo-700 dark:text-indigo-300" data-i18n="nav.animations">Animations</a>
             <a href="#demo" class="mobile-nav-link px-3 py-2.5 rounded-xl bg-slate-900/[0.05] dark:bg-white/[0.07] text-slate-900 dark:text-slate-100" data-i18n="nav.demo">See it in action</a>
             <a href="#install" class="mobile-nav-link px-3 py-2.5 rounded-xl bg-slate-900/[0.05] dark:bg-white/[0.07] text-slate-900 dark:text-slate-100" data-i18n="nav.install">Install</a>
             <a href="#report-issue" class="mobile-nav-link px-3 py-2.5 rounded-xl bg-slate-900/[0.05] dark:bg-white/[0.07] text-slate-900 dark:text-slate-100" data-i18n="nav.report">Report issue</a>
             <a href="#releases" class="mobile-nav-link px-3 py-2.5 rounded-xl bg-slate-900/[0.05] dark:bg-white/[0.07] text-slate-900 dark:text-slate-100" data-i18n="nav.releases">Releases</a>
-            <a href="#support" class="mobile-nav-link px-3 py-2.5 rounded-xl bg-rose-500/10 text-rose-600 dark:text-rose-300" data-i18n="nav.support">Tip (Ko-fi)</a>
+            <a href="#support" class="mobile-nav-link px-3 py-2.5 rounded-xl bg-rose-500/10 text-rose-600 dark:text-rose-300 col-span-2 text-center" data-i18n="nav.support">Tip (Ko-fi)</a>
           </div>
 
           <div class="pt-2 border-t border-slate-900/10 dark:border-white/10">
@@ -372,8 +374,8 @@
             </div>
           </div>
 
-          <a id="mobile-download-cta" href="https://github.com/romeroluisjavier/MacFileExplorer/releases/download/v4.0.0/MacFileExplorer-4.0.0.dmg"
-            data-umami-event="download-dmg" data-umami-event-location="mobile" data-umami-event-version="v4.0.0"
+          <a id="mobile-download-cta" href="https://github.com/romeroluisjavier/MacFileExplorer/releases/download/v4.1.0/MacFileExplorer-4.1.0.dmg"
+            data-umami-event="download-dmg" data-umami-event-location="mobile" data-umami-event-version="v4.1.0"
             class="btn-primary w-full inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl text-sm font-semibold text-white bg-gradient-to-b from-[#1A90FF] to-[#0071E3] shadow-md">
             <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.3" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v11m0 0-4-4m4 4 4-4M4 19h16"/>
@@ -422,7 +424,7 @@
           </span>
           <span id="hero-release-badge" class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold mac-glass text-indigo-700 dark:text-indigo-300">
             <span class="w-1.5 h-1.5 rounded-full bg-indigo-500"></span>
-            <span id="hero-release-badge-text">Latest version: v4.0.0</span>
+            <span id="hero-release-badge-text">Latest version: v4.1.0</span>
           </span>
         </div>
 
@@ -440,13 +442,13 @@
 
         <!-- Primary CTAs (stack cleanly on mobile) -->
         <div class="mt-7 sm:mt-9 flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-3 max-w-md sm:max-w-none mx-auto">
-          <a id="hero-download-cta" href="https://github.com/romeroluisjavier/MacFileExplorer/releases/download/v4.0.0/MacFileExplorer-4.0.0.dmg"
-            data-umami-event="download-dmg" data-umami-event-location="hero" data-umami-event-version="v4.0.0"
+          <a id="hero-download-cta" href="https://github.com/romeroluisjavier/MacFileExplorer/releases/download/v4.1.0/MacFileExplorer-4.1.0.dmg"
+            data-umami-event="download-dmg" data-umami-event-location="hero" data-umami-event-version="v4.1.0"
             class="btn-primary inline-flex items-center justify-center gap-2.5 px-7 py-3.5 rounded-2xl text-[15px] font-semibold text-white bg-gradient-to-b from-[#1A90FF] to-[#0071E3] hover:brightness-110 shadow-xl shadow-brand-600/25 transition-all hover:-translate-y-0.5">
             <svg class="w-5 h-5 shrink-0" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" d="M12 3v12m0 0-4.5-4.5M12 15l4.5-4.5M4 20h16"/>
             </svg>
-            <span id="hero-download-label">Download MacFileExplorer v4.0.0</span>
+            <span id="hero-download-label">Download MacFileExplorer v4.1.0</span>
           </a>
 
           <a href="#install"
@@ -664,14 +666,29 @@
             </button>
             <button type="button" data-demo-filter="screenshots"
               class="demo-filter-btn shrink-0 px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white">
-              <span data-i18n="demo.filterShots">Screenshots (6)</span>
+              <span data-i18n="demo.filterShots">Screenshots (10)</span>
             </button>
             <button type="button" data-demo-filter="all"
               class="demo-filter-btn shrink-0 px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white">
-              <span data-i18n="demo.filterAll">All (42)</span>
+              <span data-i18n="demo.filterAll">All (46)</span>
             </button>
           </div>
         </div>
+
+        <!-- Dedicated Desktop Animations Banner (v4.1.0) -->
+        <a href="animations.html" class="reveal mb-8 mac-card rounded-3xl p-5 sm:p-6 flex flex-col md:flex-row items-start md:items-center justify-between gap-4 hover:border-indigo-500/40 transition-all group">
+          <div class="flex items-start sm:items-center gap-4">
+            <img src="assets/anim-ref-toys.jpg" alt="Desktop Animations Preview" class="w-24 h-16 sm:w-32 sm:h-20 rounded-2xl object-cover shrink-0 shadow-md border border-slate-900/10 dark:border-white/15" loading="lazy" />
+            <div>
+              <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 mb-1.5" data-i18n="animBanner.badge">NEW v4.1.0 · Dedicated Animations Guide</span>
+              <h3 class="text-base sm:text-lg font-extrabold text-slate-950 dark:text-white group-hover:text-indigo-600 dark:group-hover:text-indigo-300 transition-colors" data-i18n="animBanner.title">Desktop Animations: 13 Weather Scenes, Formula 1 Crashes, Cracked-LCD Meteors &amp; 6 Interactive Toys</h3>
+              <p class="mt-0.5 text-xs sm:text-sm text-slate-600 dark:text-slate-300" data-i18n="animBanner.desc">Watch 5 real 30-second screen recordings and reference screenshots explaining every animation and physics effect.</p>
+            </div>
+          </div>
+          <span class="shrink-0 inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold text-white bg-gradient-to-r from-indigo-600 to-brand-600 shadow-md group-hover:translate-x-0.5 transition-transform" data-i18n="animBanner.cta">
+            Explore Animations →
+          </span>
+        </a>
 
         <div id="demo-grid" class="grid grid-cols-1 md:grid-cols-2 gap-5 sm:gap-6">
           <!-- Rendered dynamically -->
@@ -887,6 +904,9 @@
           <a href="features.html" class="inline-flex items-center gap-1.5 font-semibold text-brand-600 dark:text-brand-400 hover:underline">
             <span data-i18n="customize.allFeaturesLink">Explore all features in detail →</span>
           </a>
+          <a href="animations.html" class="inline-flex items-center gap-1.5 font-semibold text-indigo-600 dark:text-indigo-400 hover:underline">
+            <span data-i18n="customize.animationsLink">Watch Desktop Animations showcase (5 videos) →</span>
+          </a>
           <a href="features.html#permissions" class="inline-flex items-center gap-1.5 font-semibold text-emerald-700 dark:text-emerald-400 hover:underline">
             <span data-i18n="customize.permissionsLink">How each macOS permission is used →</span>
           </a>
@@ -923,13 +943,13 @@
                     Click the blue button below. The installer file will land in your <strong>Downloads</strong> folder in just a few seconds.
                   </p>
                 </div>
-                <a id="install-download-cta" href="https://github.com/romeroluisjavier/MacFileExplorer/releases/download/v4.0.0/MacFileExplorer-4.0.0.dmg"
-                  data-umami-event="download-dmg" data-umami-event-location="install" data-umami-event-version="v4.0.0"
+                <a id="install-download-cta" href="https://github.com/romeroluisjavier/MacFileExplorer/releases/download/v4.1.0/MacFileExplorer-4.1.0.dmg"
+                  data-umami-event="download-dmg" data-umami-event-location="install" data-umami-event-version="v4.1.0"
                   class="btn-primary inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl text-sm font-semibold text-white bg-gradient-to-b from-[#1A90FF] to-[#0071E3] hover:brightness-110 shadow-md shadow-brand-600/25 transition-all shrink-0 self-start sm:self-center">
                   <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
                     <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v11m0 0-4-4m4 4 4-4M4 19h16"/>
                   </svg>
-                  <span id="install-download-label">Download v4.0.0 (.dmg)</span>
+                  <span id="install-download-label">Download v4.1.0 (.dmg)</span>
                 </a>
               </div>
             </div>
@@ -1307,8 +1327,8 @@
   <script>
     const REPO_OWNER = 'romeroluisjavier';
     const REPO_NAME = 'MacFileExplorer';
-    let currentVersionTag = 'v4.0.0';
-    let currentDmgUrl = `https://github.com/${REPO_OWNER}/${REPO_NAME}/releases/download/v4.0.0/MacFileExplorer-4.0.0.dmg`;
+    let currentVersionTag = 'v4.1.0';
+    let currentDmgUrl = `https://github.com/${REPO_OWNER}/${REPO_NAME}/releases/download/v4.1.0/MacFileExplorer-4.1.0.dmg`;
     let currentLang = localStorage.getItem('mfe-lang') === 'es' ? 'es' : 'en';
     let currentTheme = ['light', 'dark', 'win98', 'macos98'].includes(localStorage.getItem('mfe-theme-v2'))
       ? localStorage.getItem('mfe-theme-v2')
@@ -1326,6 +1346,7 @@
       en: {
         pageTitle: 'MacFileExplorer — File Explorer, Taskbar & AltTab for your Mac',
         'nav.features': 'What it does',
+        'nav.animations': 'Animations',
         'nav.demo': 'See it in action',
         'nav.install': 'Install',
         'nav.report': 'Report issue',
@@ -1410,6 +1431,7 @@
         'extra9.title': '«Send to Drive» & top Office menu',
         'extra9.desc': 'Upload any file to your chosen Google Drive folder using your connected Gmail account and open it automatically in <strong>Google Sheets, Docs, or Slides</strong> (in-app or Chrome). Configure everything from the top <strong>Office</strong> menu.',
         'customize.allFeaturesLink': 'Explore all features in detail →',
+        'customize.animationsLink': 'Watch Desktop Animations showcase (5 videos) →',
         'customize.permissionsLink': 'How each macOS permission is used →',
         'icons.eyebrow': 'Make it yours',
         'icons.title': 'Choose your favorite icon for macOS',
@@ -1429,8 +1451,12 @@
         'demo.title': 'See it in action',
         'demo.subtitle': 'Explore how every feature looks and feels on your Mac. Tap any card to view it full screen.',
         'demo.filterGifs': 'In motion (36)',
-        'demo.filterShots': 'Screenshots (6)',
-        'demo.filterAll': 'All (42)',
+        'demo.filterShots': 'Screenshots (10)',
+        'demo.filterAll': 'All (46)',
+        'animBanner.badge': 'NEW v4.1.0 · Dedicated Animations Guide',
+        'animBanner.title': 'Desktop Animations: 13 Weather Scenes, Formula 1 Crashes, Cracked-LCD Meteors & 6 Interactive Toys',
+        'animBanner.desc': 'Watch 5 real 30-second screen recordings and reference screenshots explaining every animation and physics effect.',
+        'animBanner.cta': 'Explore Animations →',
         'install.eyebrow': 'Ready in 1 minute',
         'install.title': 'How to install on your Mac',
         'install.subtitle': 'No technical skills or terminal commands required. Just follow these 4 quick steps:',
@@ -1495,6 +1521,7 @@
       es: {
         pageTitle: 'MacFileExplorer — Explorador de archivos, Barra de tareas y AltTab para tu Mac',
         'nav.features': 'Qué hace',
+        'nav.animations': 'Animaciones',
         'nav.demo': 'Mirala en acción',
         'nav.install': 'Cómo instalar',
         'nav.report': 'Reportar error',
@@ -1579,6 +1606,7 @@
         'extra9.title': '«Enviar a Drive» y nuevo menú superior Office',
         'extra9.desc': 'Subí cualquier archivo a la carpeta de Drive que elijas usando tu cuenta de Gmail conectada y abrilo automático en <strong>Google Sheets, Docs o Slides</strong> (en la app o en Chrome). Configurá todo desde el menú superior <strong>Office</strong>.',
         'customize.allFeaturesLink': 'Ver todas las funciones en detalle →',
+        'customize.animationsLink': 'Ver sección de Animaciones (5 videos reales) →',
         'customize.permissionsLink': 'Para qué se usa cada permiso de macOS →',
         'icons.eyebrow': 'Personalizala a tu gusto',
         'icons.title': 'Elegí el ícono que querés ver en tu Mac',
@@ -1598,8 +1626,12 @@
         'demo.title': 'Mirala en acción',
         'demo.subtitle': 'Explorá cómo se ve y cómo se usa cada función en tu Mac. Tocá cualquier tarjeta para verla en grande.',
         'demo.filterGifs': 'En movimiento (36)',
-        'demo.filterShots': 'Imágenes (6)',
-        'demo.filterAll': 'Todo (42)',
+        'demo.filterShots': 'Imágenes (10)',
+        'demo.filterAll': 'Todo (46)',
+        'animBanner.badge': 'NUEVO v4.1.0 · Sección especial de Animaciones',
+        'animBanner.title': 'Animaciones de escritorio: 13 climas, Fórmula 1 con choques, Meteoritos LCD y 6 Adornos interactivos',
+        'animBanner.desc': 'Mirá 5 videos reales de 30 segundos y capturas de referencia explicando cada animación y efecto físico.',
+        'animBanner.cta': 'Ver Animaciones →',
         'install.eyebrow': 'Listo en 1 minuto',
         'install.title': 'Cómo instalarla en tu Mac',
         'install.subtitle': 'No necesitás saber nada técnico ni escribir comandos. Seguí estos 4 pasos simples:',
@@ -2051,6 +2083,42 @@
         }
       },
       {
+        id: 'anim-meteors-shot', type: 'screenshots', src: 'assets/anim-ref-meteors.jpg',
+        badge: { en: 'NEW v4.1.0 · Meteors & LCD Cracks', es: 'NUEVO v4.1.0 · Meteoritos y LCD roto' },
+        title: { en: 'Meteors with 4 Fracture Styles & Broken-Monitor Green Pixel Lines', es: 'Meteoritos con 4 tipos de rotura y línea verde de monitor roto' },
+        desc: {
+          en: 'Shooting stars crack open windows or your display glass with dark LCD ink bleed and neon-green dead-pixel scanlines (100% harmless & clearable in 1 click).',
+          es: 'Estrellas fugaces que astillan ventanas o el vidrio del monitor con mancha de tinta LCD y la clásica línea vertical verde de píxeles rotos (inofensivo y borrable en 1 clic).'
+        }
+      },
+      {
+        id: 'anim-toys-shot', type: 'screenshots', src: 'assets/anim-ref-toys.jpg',
+        badge: { en: 'NEW v4.1.0 · Interactive Desktop Toys', es: 'NUEVO v4.1.0 · Adornos interactivos' },
+        title: { en: '6 Interactive Desktop Toys + Container Ship & Monitor Selector', es: '6 Adornos interactivos + Barco de contenedores y selector de monitor' },
+        desc: {
+          en: 'Pine Tree, Warm Lantern, Sleepy Fox, Container Ship (drag, knock & smash shipping containers!), Snowman, and Cozy Cabin — place them on whichever monitor you choose.',
+          es: 'Pino, Farol, Zorro curioso, Barco de contenedores (arrastrá, empujá o rompé contenedores con el mouse), Muñeco de nieve y Cabaña, eligiendo en qué monitor mostrarlos.'
+        }
+      },
+      {
+        id: 'anim-snow-shot', type: 'screenshots', src: 'assets/anim-ref-snow.jpg',
+        badge: { en: 'NEW v4.1.0 · Snow & String Lights', es: 'NUEVO v4.1.0 · Nieve y Luces' },
+        title: { en: 'Snow Accumulation on Windows & Glowing Window String Lights', es: 'Nieve acumulada sobre ventanas y guirnaldas de luces' },
+        desc: {
+          en: 'Snow settles gradually on window titlebars, spills off when you shake a window side to side or sweep your cursor, and pairs with multicolor or warm-white string lights.',
+          es: 'La nieve se junta de a poco arriba de las ventanas, cae cuando agitás la ventana de lado a lado o pasás el cursor, y se combina con luces navideñas.'
+        }
+      },
+      {
+        id: 'anim-leaves-shot', type: 'screenshots', src: 'assets/anim-ref-leaves.jpg',
+        badge: { en: 'NEW v4.1.0 · Autumn Leaves Physics', es: 'NUEVO v4.1.0 · Hojas de otoño' },
+        title: { en: 'Autumn Leaves Layering & Shake-to-Spill Window Physics', es: 'Hojas de otoño acumuladas con física al mover ventanas' },
+        desc: {
+          en: 'One of 13 live weather scenes (including Sakura Petals, Aurora, Rain, Storm, Fireflies, Confetti, Matrix Rain, and more) — see all 5 real 30s videos on the Animations page.',
+          es: 'Una de las 13 escenas climáticas (incluyendo Sakura, Aurora, Lluvia, Tormenta, Luciérnagas, Confeti, Matrix y más) — mirá los 5 videos reales de 30s en la sección Animaciones.'
+        }
+      },
+      {
         id: 'taskbar-png', type: 'screenshots', src: 'assets/taskbar-overview.png',
         badge: { en: 'Taskbar', es: 'Barra de tareas' },
         title: { en: 'Every open window always in view', es: 'Todas tus ventanas siempre a la vista' },
@@ -2108,8 +2176,30 @@
 
     const STATIC_RELEASES = [
       {
-        tag: 'v4.0.0',
+        tag: 'v4.1.0',
         latest: true,
+        date: { en: 'Dec 15, 2026', es: '15 dic 2026' },
+        title: {
+          en: 'Desktop Animations (13 Weather Scenes, Formula 1 Crashes, Cracked-LCD Meteors & 6 Interactive Toys), Visual PNG/Image Crop & Media Upgrades',
+          es: 'Animaciones de escritorio (13 climas, Fórmula 1 con choques, Meteoritos LCD y 6 Adornos), Recorte visual de PNG/imágenes y mejoras multimedia'
+        },
+        dmgUrl: 'https://github.com/romeroluisjavier/MacFileExplorer/releases/download/v4.1.0/MacFileExplorer-4.1.0.dmg',
+        highlights: {
+          en: [
+            'Brand-new View → Animations suite (all off by default & individually toggleable): 13 simulated-physics weather scenes with gradual window buildup & shake-to-spill physics, window string lights, independent mouse cursor trails, Formula 1 cars leaping & exploding on window crashes, meteors cracking windows or displays (with dark LCD ink bleed & neon-green dead-pixel lines), and 6 interactive Desktop Toys with a monitor selector—including the Container Ship with draggable/breakable cargo.',
+            'Interactive Visual PNG & Image Crop Studio: drag 8 handles right on the image with rule-of-thirds grid, locked aspect ratios, Rectangle / Rounded / Circle shapes keeping PNG transparency, exact X/Y/W/H pixel coordinates, arrow-key nudging, and 1-click «Trim PNG» alpha auto-crop.',
+            'QuickTime-style filmstrip & draggable yellow cut markers in Trim Video, native .ts / .m2ts / .mts → MP4 Quick Action conversion, instant macOS Drive/Volume Properties with storage bar, MacBook lid sleep/wake audio stability fix, and rotating 2 MB diagnostic logs across all 4 apps.'
+          ],
+          es: [
+            'Nueva sección Ver → Animaciones (apagada por defecto y cada módulo independiente): 13 escenas climáticas con acumulación gradual en ventanas y física al agitarlas, luces en ventanas, estelas del cursor independientes, autos de Fórmula 1 que saltan y explotan al chocar contra ventanas, meteoritos que astillan ventanas o el monitor (con tinta LCD y línea verde de píxeles muertos) y 6 Adornos interactivos con selector de monitor —incluyendo el Barco de contenedores arrastrables y rompibles.',
+            'Recorte visual interactivo de PNG e imágenes: arrastrá 8 manijas sobre la imagen con regla de tercios, proporciones fijas, formas Rectángulo / Redondeado / Círculo conservando transparencia PNG, píxeles exactos X/Y/Ancho/Alto, flechas del teclado y «Auto PNG» en 1 clic.',
+            'Barra de fotogramas con marcas amarillas arrastrables en Recortar video (Trim), conversión rápida de videos .ts/.m2ts/.mts a MP4, Propiedades instantáneas de discos con barra de espacio de macOS, estabilidad al cerrar/abrir la tapa del MacBook y log rotativo de 2 MB en las 4 apps.'
+          ]
+        }
+      },
+      {
+        tag: 'v4.0.0',
+        latest: false,
         date: { en: 'Dec 9, 2026', es: '9 dic 2026' },
         title: {
           en: 'Standalone MacDocs, MacSheets & MacSlides Apps, Google Workspace UI, Excel Editor Fidelity & Stable Video Trim',

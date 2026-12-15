@@ -981,6 +981,26 @@ extension HelpGuideView {
 
     private static let highlightedTopics: [HelpTopicCard] = [
         HelpTopicCard(
+            id: "hl-v410-desktop-animations",
+            icon: "sparkles",
+            badgeES: "Nuevo · v4.1",
+            badgeEN: "New · v4.1",
+            titleES: "Animaciones de escritorio: 13 climas con física, Fórmula 1, Meteoritos LCD/vidrio y 6 Adornos interactivos",
+            titleEN: "Desktop Animations: 13 Physics Weather Scenes, Formula 1, LCD/Glass Meteors & 6 Interactive Toys",
+            bodyES: "Activá desde «Ver → Animaciones» 13 escenas climáticas fluidas (nieve, lluvia, tormenta, hojas de otoño, pétalos de sakura, luciérnagas, meteoritos, niebla, nubes, confeti, Matrix, aurora y cielo despejado) que se acumulan de forma gradual sobre tus ventanas y caen al agitarlas o barrerlas con el mouse. Sumá guirnaldas de luces en ventanas, estelas animadas en el cursor (con encendido individual), autos de Fórmula 1 que aceleran, saltan y explotan al chocar contra otras ventanas, meteoritos que astillan ventanas o el monitor (con tinta LCD y la clásica línea verde de píxeles rotos) y 6 Adornos interactivos con selector de monitor —incluyendo el nuevo Barco de contenedores arrastrables y rompibles.",
+            bodyEN: "Enable from «View → Animations» 13 fluid weather scenes (Snow, Rain, Storm, Autumn Leaves, Sakura Petals, Fireflies, Meteors, Mist, Clouds, Confetti, Matrix Rain, Aurora, and Clear Sky) that gradually build up on your windows and fall off when you shake windows or brush them away with your cursor. Add window string lights, independently toggled mouse cursor trails, Formula 1 cars that race, leap, and explode when crashing into other windows, meteors that fracture windows or your display (with dark LCD ink bleed and neon-green dead-pixel lines), and 6 mouse-interactive Desktop Toys with a monitor selector—including the new Container Ship with draggable and breakable containers."
+        ),
+        HelpTopicCard(
+            id: "hl-v410-interactive-image-crop-and-media",
+            icon: "crop",
+            badgeES: "Nuevo · v4.1",
+            badgeEN: "New · v4.1",
+            titleES: "Recorte visual de PNG/imágenes, Trim Video con fotogramas, .ts → MP4 y Propiedades instantáneas de discos",
+            titleEN: "Visual PNG/Image Crop Studio, Trim Video Filmstrip, .ts → MP4 & Instant Disk Properties",
+            bodyES: "Al abrir cualquier PNG o imagen y tocar «Recortar», elegís visualmente el área exacta con 8 manijas, regla de tercios, proporciones fijas (Libre, 1:1, 16:9, 4:3, 3:2, 9:16, 4:5), formas (Rectángulo, Redondeado o Círculo/Óvalo conservando transparencia PNG), coordenadas X/Y/Ancho/Alto y «Auto PNG» para recortar bordes transparentes en 1 clic. Además, «Recortar video…» suma barra de fotogramas con marcas amarillas arrastrables, clic derecho convierte videos .ts/.m2ts/.mts a MP4 y Propiedades (⌘I) sobre cualquier disco muestra capacidad y barra de espacio de macOS al instante.",
+            bodyEN: "Clicking «Crop» on any PNG or image now lets you visually drag 8 handles with a rule-of-thirds grid, choose aspect ratios (Free, 1:1, 16:9, 4:3, 3:2, 9:16, 4:5) and shapes (Rectangle, Rounded, or Circle/Oval keeping PNG alpha transparency), enter exact X/Y/Width/Height pixels, or click «Trim PNG» to auto-trim transparent borders. Plus, «Trim Video…» adds a QuickTime-style filmstrip with draggable yellow cut markers, right-click converts .ts/.m2ts/.mts videos to MP4, and Properties (⌘I) on any drive shows real macOS storage stats instantaneously."
+        ),
+        HelpTopicCard(
             id: "hl-v400-standalone-office-suite",
             icon: "macwindow.on.rectangle",
             badgeES: "Nuevo · v4.0",
@@ -1234,6 +1254,22 @@ extension HelpGuideView {
 
     private static let allFeatureTopics: [HelpTopicCard] = [
         HelpTopicCard(
+            id: "af-v410-desktop-animations-suite",
+            icon: "sparkles",
+            titleES: "Animaciones de escritorio con física: Clima, Luces, Cursor, Fórmula 1, Meteoritos y Adornos",
+            titleEN: "Simulated-Physics Desktop Animations: Weather, Lights, Cursor, Formula 1, Meteors & Toys",
+            bodyES: "Desde Ver → Animaciones podés activar de forma independiente clima sobre ventanas (13 escenas con acumulación gradual que cae al mover la ventana o empujarla con el cursor), guirnaldas de luces en bordes de ventanas, estelas del cursor según el clima, carreras de Fórmula 1 con saltos y choques explosivos entre ventanas, meteoritos que rompen ventanas o el monitor con 4 estilos realistas (vidrio astillado, impactos concéntricos, manchas LCD y línea verde de píxeles), y 6 Adornos interactivos (Pino, Cabaña, Farol, Zorro, Muñeco de nieve y Barco de contenedores arrastrables/rompibles) con selector de monitor.",
+            bodyEN: "Under View → Animations independently toggle simulated-physics desktop weather (13 scenes with gradual window buildup you can shake or brush off), window string lights, weather-matched mouse trails, Formula 1 racing with leaps and crash explosions across windows, meteors that crack windows or your screen in 4 realistic styles (faceted glass, bull's-eye chips, LCD ink bleed, and green dead-pixel lines), and 6 interactive Desktop Toys (Pine Tree, Cabin, Lantern, Fox, Snowman, and Container Ship with draggable/breakable cargo) with a display selector."
+        ),
+        HelpTopicCard(
+            id: "af-v410-image-crop-trim-ts-disk",
+            icon: "crop",
+            titleES: "Recorte visual de PNG/imágenes, Trim Video con tira de fotogramas, .ts → MP4 y Propiedades de discos",
+            titleEN: "Interactive PNG/Image Crop, Trim Video Filmstrip, .ts → MP4 & Instant Drive Properties",
+            bodyES: "El editor de imágenes incorpora recorte visual en vivo (8 manijas, proporciones, formas rectangulares/redondeadas/circulares con alfa PNG, píxeles exactos, flechas del teclado y «Auto PNG»). «Recortar video…» muestra una tira de fotogramas con cabezal y marcas amarillas de inicio y fin. Acciones rápidas convierte archivos de video MPEG-TS (.ts, .m2ts, .mts) a MP4 en segundos. Y Propiedades (⌘I) sobre discos o volúmenes montados muestra espacio usado, disponible, purgable y formato (APFS/ExFAT) de forma instantánea.",
+            bodyEN: "The image editor adds live visual cropping (8 handles, aspect ratios, rectangle/rounded/circle shapes preserving PNG alpha, exact pixel fields, arrow-key nudging, and 1-click «Trim PNG»). «Trim Video…» shows a frame filmstrip with live playhead and draggable yellow cut markers. Quick Actions converts MPEG-TS videos (.ts, .m2ts, .mts) to MP4 fast. And Properties (⌘I) on any mounted drive shows used, available, purgeable space, and filesystem format (APFS/ExFAT) instantaneously."
+        ),
+        HelpTopicCard(
             id: "af-v400-standalone-office-apps",
             icon: "macwindow.on.rectangle",
             titleES: "Suite Office independiente: MacDocs, MacSheets y MacSlides",
@@ -1331,7 +1367,8 @@ extension HelpGuideView {
         HelpShortcutRow(id: "sc-office-context-menu", categoryES: "MacDocs / MacSheets / MacSlides", categoryEN: "MacDocs / MacSheets / MacSlides", keys: "Clic derecho", keysEN: "Right-click", actionES: "Abrir menú contextual estilo Google (cortar, copiar, pegar, insertar/eliminar filas, columnas o diapositivas)", actionEN: "Open Google-style right-click context menu (cut, copy, paste, insert/delete rows, columns, or slides)"),
         HelpShortcutRow(id: "sc-office-pro", categoryES: "Editor Office y CSV", categoryEN: "Office & CSV Editor", keys: "⌘ K  /  ⌘ D  /  ⌃ `", actionES: "Insertar hipervínculo (⌘K), rellenar serie hacia abajo (⌘D) o mostrar fórmulas (⌃`)", actionEN: "Insert hyperlink (⌘K), fill series down (⌘D), or toggle Show Formulas (⌃`)"),
         HelpShortcutRow(id: "sc-taskbar-drag", categoryES: "Barra de tareas", categoryEN: "Taskbar", keys: "Arrastrar + 1 s", keysEN: "Drag + 1 s", actionES: "Mantener un archivo quieto 1 s sobre un botón de la barra para abrir esa app y soltarlo adentro", actionEN: "Hold a dragged file still for 1 s over any Taskbar button to raise that app and drop inside"),
-        HelpShortcutRow(id: "sc-info", categoryES: "Previsualización e Info", categoryEN: "Preview & Info", keys: "⌘ I", actionES: "Abrir ventana de Propiedades y metadatos EXIF / multimedia", actionEN: "Open Properties & EXIF / media metadata"),
+        HelpShortcutRow(id: "sc-image-crop", categoryES: "Editor de Imágenes / PNG", categoryEN: "Image / PNG Editor", keys: "Flechas / Enter / Esc", keysEN: "Arrows / Enter / Esc", actionES: "En modo Recortar: mover selección (⇧+Flechas de a 10 px), aplicar recorte (Enter) o cancelar (Esc)", actionEN: "In Crop mode: nudge selection (⇧+Arrows by 10 px), apply crop (Enter), or cancel (Esc)"),
+        HelpShortcutRow(id: "sc-info", categoryES: "Previsualización e Info", categoryEN: "Preview & Info", keys: "⌘ I", actionES: "Abrir ventana de Propiedades (datos instantáneos de discos y metadatos EXIF / multimedia)", actionEN: "Open Properties (instant drive storage stats & EXIF / media metadata)"),
         HelpShortcutRow(id: "sc-newfolder", categoryES: "Edición y Archivos", categoryEN: "Edit & Files", keys: "⇧ ⌘ N", actionES: "Crear nueva carpeta", actionEN: "Create new folder"),
         HelpShortcutRow(id: "sc-rename", categoryES: "Edición y Archivos", categoryEN: "Edit & Files", keys: "F2  o  Enter", keysEN: "F2  or  Enter", actionES: "Renombrar (1 elemento en línea, varios con Renombrado masivo)", actionEN: "Rename (inline for 1 item, Bulk Rename for multiple)"),
         HelpShortcutRow(id: "sc-clipboard", categoryES: "Edición y Archivos", categoryEN: "Edit & Files", keys: "⌘ X  /  ⌘ C  /  ⌘ V", actionES: "Cortar, Copiar y Pegar archivos o carpetas", actionEN: "Cut, Copy, and Paste files or folders"),
@@ -1348,6 +1385,14 @@ extension HelpGuideView {
     ]
 
     private static let settingsTopics: [HelpTopicCard] = [
+        HelpTopicCard(
+            id: "cfg-v410-desktop-animations",
+            icon: "sparkles",
+            titleES: "Animaciones de escritorio: Clima, Cursor, Luces, Fórmula 1, Meteoritos y Adornos (Menú Ver → Animaciones)",
+            titleEN: "Desktop Animations: Weather, Cursor, Lights, Formula 1, Meteors & Toys (View → Animations Menu)",
+            bodyES: "Arrancan apagadas por defecto y cada módulo se puede activar o desactivar por separado desde «Ver → Animaciones → Configuración de Animaciones…»: elegí entre 13 escenas climáticas, intensidad, velocidad, viento, acumulación en ventanas, interacción con el cursor, guirnaldas de luces en ventanas, estelas del mouse independientes, autos de Fórmula 1 (velocidad, cantidad y choques), impactos de meteoritos con rotura de vidrio/LCD y Adornos de escritorio (eligiendo exactamente qué monitor los muestra). Podés pausar todo o limpiar acumulaciones/grietas en 1 clic.",
+            bodyEN: "Starts off by default and every module toggles independently under «View → Animations → Animations Settings…»: choose among 13 weather scenes, density, speed, wind, window buildup, cursor brushing, window string lights, independent mouse cursor trails, Formula 1 cars (speed, count, and crashes), meteor glass/LCD impact cracks, and Desktop Toys (with a monitor picker choosing which display hosts them). Pause everything or clear buildup/cracks in 1 click."
+        ),
         HelpTopicCard(
             id: "cfg-v400-standalone-office-and-drive",
             icon: "macwindow.on.rectangle",
