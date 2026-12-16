@@ -2202,11 +2202,12 @@ private final class PDFPreviewController: NSObject {
             let ann = PDFAnnotation(bounds: bounds, forType: .square, withProperties: nil)
             ann.color = NSColor.black
             ann.interiorColor = NSColor.black
+            ann.userName = "MFE_REDACTION_BOX"
             border.lineWidth = 1.0
             ann.border = border
             page.addAnnotation(ann)
             recordEdit(.addAnnotations(items: [(page: page, annotation: ann)], labelES: "recuadro de censura", labelEN: "redaction box"))
-            showFeedback(loc.text(es: "Censura aplicada en pág. \(currentPageIndex + 1)", en: "Redaction applied on page \(currentPageIndex + 1)"))
+            showFeedback(loc.text(es: "Censura marcada en pág. \(currentPageIndex + 1). Al guardar o aplicar censura permanente se eliminará el texto oculto.", en: "Redaction box added on page \(currentPageIndex + 1). Saving or applying permanent redaction strips underlying text."))
 
         case .drawRectangle:
             let ann = PDFAnnotation(bounds: bounds, forType: .square, withProperties: nil)
@@ -3243,6 +3244,22 @@ private final class PDFPreviewController: NSObject {
             let customImages = livePage.annotations.compactMap { $0 as? PDFPastedImageAnnotation }
             let customStamps = livePage.annotations.compactMap { $0 as? PDFStampAnnotation }
             let customWatermarks = livePage.annotations.compactMap { $0 as? PDFWatermarkAnnotation }
+            let redactions = livePage.annotations.filter { $0.userName == "MFE_REDACTION_BOX" }
+
+            if !redactions.isEmpty {
+                if let flattened = flattenRedactedPage(
+                    livePage: livePage,
+                    redactions: redactions,
+                    customImages: customImages,
+                    customStamps: customStamps,
+                    customWatermarks: customWatermarks
+                ) {
+                    exportDoc.insert(flattened, at: pageIndex)
+                    exportDoc.removePage(at: pageIndex + 1)
+                }
+                continue
+            }
+
             guard !customImages.isEmpty || !customStamps.isEmpty || !customWatermarks.isEmpty else { continue }
 
             guard let bakedPage = bakeCustomAnnotations(
@@ -3330,12 +3347,104 @@ private final class PDFPreviewController: NSObject {
             if ann.userName == PDFPastedImageAnnotation.customUserName ||
                ann.userName == PDFPastedImageAnnotation.signatureUserName ||
                ann.userName == PDFStampAnnotation.customUserName ||
-               ann.userName == PDFWatermarkAnnotation.customUserName {
+               ann.userName == PDFWatermarkAnnotation.customUserName ||
+               ann.userName == "MFE_REDACTION_BOX" {
                 continue
             }
             bakedPage.addAnnotation(ann)
         }
         return bakedPage
+    }
+
+    /// Aplana permanentemente una página con recuadros de censura (#36) rasterizándola para destruir el texto subyacente.
+    private func flattenRedactedPage(
+        livePage: PDFPage,
+        redactions: [PDFAnnotation],
+        customImages: [PDFPastedImageAnnotation],
+        customStamps: [PDFStampAnnotation],
+        customWatermarks: [PDFWatermarkAnnotation]
+    ) -> PDFPage? {
+        let mediaBox = livePage.bounds(for: .mediaBox)
+        guard mediaBox.width > 0, mediaBox.height > 0 else { return nil }
+        let scale: CGFloat = 2.0
+        let pixelWidth = max(1, Int((mediaBox.width * scale).rounded()))
+        let pixelHeight = max(1, Int((mediaBox.height * scale).rounded()))
+        guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
+              let ctx = CGContext(
+                data: nil,
+                width: pixelWidth,
+                height: pixelHeight,
+                bitsPerComponent: 8,
+                bytesPerRow: 0,
+                space: colorSpace,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+              ) else {
+            return nil
+        }
+
+        ctx.setFillColor(NSColor.white.cgColor)
+        ctx.fill(CGRect(x: 0, y: 0, width: pixelWidth, height: pixelHeight))
+        ctx.saveGState()
+        ctx.scaleBy(x: scale, y: scale)
+        ctx.translateBy(x: -mediaBox.origin.x, y: -mediaBox.origin.y)
+        if let cgPage = livePage.pageRef {
+            ctx.drawPDFPage(cgPage)
+        }
+        for wmAnn in customWatermarks { wmAnn.drawArtwork(in: ctx) }
+        for imgAnn in customImages { imgAnn.drawArtwork(in: ctx) }
+        for stampAnn in customStamps { stampAnn.drawArtwork(in: ctx) }
+
+        ctx.setFillColor(NSColor.black.cgColor)
+        for redaction in redactions {
+            ctx.fill(redaction.bounds)
+        }
+        ctx.restoreGState()
+
+        guard let cgImage = ctx.makeImage() else { return nil }
+        let nsImage = NSImage(cgImage: cgImage, size: mediaBox.size)
+        guard let flatPage = PDFPage(image: nsImage) else { return nil }
+        flatPage.setBounds(mediaBox, for: .mediaBox)
+        flatPage.rotation = livePage.rotation
+        return flatPage
+    }
+
+    public func applyPermanentRedactions() {
+        guard let document else { return }
+        let loc = LocalizationManager.shared
+        var flattenedCount = 0
+        for idx in 0..<document.pageCount {
+            guard let page = document.page(at: idx) else { continue }
+            let redactions = page.annotations.filter { $0.userName == "MFE_REDACTION_BOX" }
+            guard !redactions.isEmpty else { continue }
+            let customImages = page.annotations.compactMap { $0 as? PDFPastedImageAnnotation }
+            let customStamps = page.annotations.compactMap { $0 as? PDFStampAnnotation }
+            let customWatermarks = page.annotations.compactMap { $0 as? PDFWatermarkAnnotation }
+            if let flatPage = flattenRedactedPage(
+                livePage: page,
+                redactions: redactions,
+                customImages: customImages,
+                customStamps: customStamps,
+                customWatermarks: customWatermarks
+            ) {
+                document.insert(flatPage, at: idx)
+                document.removePage(at: idx + 1)
+                flattenedCount += 1
+            }
+        }
+        if flattenedCount > 0 {
+            hasUnsavedEdits = true
+            pdfView?.layoutDocumentView()
+            pdfView?.needsDisplay = true
+            showFeedback(loc.text(
+                es: "Censura permanente aplicada en \(flattenedCount) pág. (texto oculto eliminado)",
+                en: "Permanent redaction applied on \(flattenedCount) page(s) (underlying text stripped)"
+            ))
+        } else {
+            showFeedback(loc.text(
+                es: "Dibujá primero un recuadro de censura negra para aplicarla",
+                en: "Draw a redaction box first before applying permanent redaction"
+            ))
+        }
     }
 
     // MARK: - Vision OCR (Página Actual o PDF Completo)
@@ -4952,6 +5061,12 @@ public struct PDFPreviewView: View {
             }
 
             Section(loc.text(es: "Anotaciones, OCR y Protección", en: "Annotations, OCR & Protection")) {
+                Button {
+                    controller.applyPermanentRedactions()
+                } label: {
+                    Label(loc.text(es: "Aplicar censura permanente (Aplanar)", en: "Apply Permanent Redaction (Flatten)"), systemImage: "eye.slash.fill")
+                }
+
                 Button {
                     isOCRPopoverPresented = true
                     controller.runVisionOCR(fullDocument: false)

@@ -103,11 +103,18 @@ public final class DesktopWindowTracker {
 
     public init() {}
 
+    /// Captura el snapshot crudo de ventanas visibles fuera del hilo principal para evitar bloqueos de WindowServer en clics/menús.
+    public nonisolated static func captureRawWindowSnapshot() -> [[String: Any]]? {
+        let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
+        return CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]]
+    }
+
     /// Consulta las ventanas visibles en `screen`, convierte sus coordenadas a sistema local de AppKit
     /// (origen abajo-izquierda del monitor) y calcula velocidad, desplazamientos e impulsos de sacudida/golpe.
     public func pollWindows(
         for screen: NSScreen,
-        excludingWindowNumbers: Set<Int>
+        excludingWindowNumbers: Set<Int>,
+        preloadedWindowList: [[String: Any]]? = nil
     ) -> (windows: [TrackedDesktopWindow], hasFullScreenApp: Bool) {
         let now = CACurrentMediaTime()
         let screenFrame = screen.frame
@@ -117,8 +124,7 @@ public final class DesktopWindowTracker {
 
         pruneDisconnectedDisplays()
 
-        let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
-        guard let rawList = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else {
+        guard let rawList = preloadedWindowList ?? Self.captureRawWindowSnapshot() else {
             statesByDisplayID[displayID] = ScreenTrackingState()
             return ([], false)
         }

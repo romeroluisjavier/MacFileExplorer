@@ -29,92 +29,99 @@ public struct FileDetailsTableView: View {
     }
 
     public var body: some View {
-        VStack(spacing: 0) {
-            // 1. Barra de Encabezados de Columna Ordenables
-            headerBar
+        GeometryReader { outerGeo in
+            let minNameW = max(DetailsColumnWidths.minNameWidth, 240)
+            let fixedColsW = dateColumnWidth + kindColumnWidth + sizeColumnWidth + 16 + 3
+            let contentWidth = max(outerGeo.size.width, minNameW + fixedColsW)
+            let bodyHeight = max(120, outerGeo.size.height - 29)
 
-            Divider()
+            ScrollView(.horizontal) {
+                VStack(spacing: 0) {
+                    headerBar
+                        .frame(width: contentWidth)
+                    Divider()
+                    tableScrollBody(contentWidth: contentWidth, bodyHeight: bodyHeight)
+                }
+                .frame(width: contentWidth, height: outerGeo.size.height)
+            }
+            .scrollIndicators(.automatic, axes: .horizontal)
+            .onAppear {
+                headerWidth = contentWidth
+            }
+            .onChange(of: contentWidth) { _, newWidth in
+                headerWidth = newWidth
+            }
+        }
+        .explorerFolderDropTarget(
+            enabled: true,
+            destinationURL: viewModel.currentDirectoryURL,
+            viewModel: viewModel,
+            isTargeted: $isContainerDropTargeted
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .strokeBorder(Color.accentColor.opacity(0.65), lineWidth: 2)
+                .padding(3)
+                .opacity(isContainerDropTargeted ? 1 : 0)
+                .allowsHitTesting(false)
+        )
+        .background(Color(nsColor: .controlBackgroundColor))
+    }
 
-            // 2. Cuerpo de la Tabla con Virtualización, Arrastre Nativo y Selección por Arrastre
-            GeometryReader { outerGeo in
-                ScrollViewReader { scrollProxy in
-                    ScrollView(.vertical) {
-                        ZStack(alignment: .topLeading) {
-                            // Fondo clicable para limpiar selección o iniciar arrastre en espacio vacío
-                            Color.clear
-                                .frame(
-                                    maxWidth: .infinity,
-                                    minHeight: max(outerGeo.size.height, CGFloat(viewModel.displayedItems.count) * 30 + 60)
-                                )
-                                .contentShape(Rectangle())
-
-                            LazyVStack(spacing: 1) {
-                                ForEach(viewModel.displayedItems) { item in
-                                    FileDetailsRowView(
-                                        item: item,
-                                        viewModel: viewModel,
-                                        isSelected: viewModel.selectedItemIDs.contains(item.id),
-                                        isRenaming: viewModel.renamingItemID == item.id,
-                                        isCut: viewModel.clipboardManager.isCut(item),
-                                        dateColumnWidth: dateColumnWidth,
-                                        kindColumnWidth: kindColumnWidth,
-                                        sizeColumnWidth: sizeColumnWidth,
-                                        listIconMode: listIconPrefs.mode
-                                    )
-                                    .id(item.id)
-                                    .background(
-                                        GeometryReader { rowGeo in
-                                            Color.clear.preference(
-                                                key: ItemFramePreferenceKey.self,
-                                                value: [item.id: rowGeo.frame(in: .named(coordinateSpaceName))]
-                                            )
-                                        }
-                                    )
-                                }
-                            }
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 6)
-
-                            // Cuadro de selección por arrastre (Rubber-band)
-                            RubberBandSelectionOverlay(rect: currentDragRect)
-                        }
-                        .background(
-                            ZStack {
-                                LiveFileDragCanvas(viewModel: viewModel, frameStore: itemFrameStore)
-                                AlwaysVisibleVerticalScrollerConfigurator()
-                                    .frame(width: 1, height: 1)
-                                    .allowsHitTesting(false)
-                            }
+    @ViewBuilder
+    private func tableScrollBody(contentWidth: CGFloat, bodyHeight: CGFloat) -> some View {
+        ScrollViewReader { scrollProxy in
+            ScrollView(.vertical) {
+                ZStack(alignment: .topLeading) {
+                    Color.clear
+                        .frame(
+                            minWidth: contentWidth,
+                            maxWidth: contentWidth,
+                            minHeight: max(bodyHeight, CGFloat(viewModel.displayedItems.count) * 30 + 60)
                         )
-                        .coordinateSpace(name: coordinateSpaceName)
-                        .onPreferenceChange(ItemFramePreferenceKey.self) { frames in
-                            itemFrameStore.update(frames)
+                        .contentShape(Rectangle())
+
+                    LazyVStack(spacing: 1) {
+                        ForEach(viewModel.displayedItems) { item in
+                            FileDetailsRowSlot(
+                                item: item,
+                                viewModel: viewModel,
+                                dateColumnWidth: dateColumnWidth,
+                                kindColumnWidth: kindColumnWidth,
+                                sizeColumnWidth: sizeColumnWidth,
+                                listIconMode: listIconPrefs.mode,
+                                coordinateSpaceName: coordinateSpaceName
+                            )
+                            .id(item.id)
                         }
-                        .gesture(rubberBandDragGesture)
                     }
-                    .scrollIndicators(.visible, axes: .vertical)
-                    .onChange(of: viewModel.keyboardScrollToken) { _, _ in
-                        if let targetID = viewModel.keyboardScrollTargetID {
-                            scrollProxy.scrollTo(targetID)
-                        }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
+
+                    RubberBandSelectionOverlay(rect: currentDragRect)
+                }
+                .background(
+                    ZStack {
+                        LiveFileDragCanvas(viewModel: viewModel, frameStore: itemFrameStore)
+                        AlwaysVisibleVerticalScrollerConfigurator()
+                            .frame(width: 1, height: 1)
+                            .allowsHitTesting(false)
                     }
+                )
+                .coordinateSpace(name: coordinateSpaceName)
+                .onPreferenceChange(ItemFramePreferenceKey.self) { frames in
+                    itemFrameStore.update(frames)
+                }
+                .gesture(rubberBandDragGesture)
+            }
+            .frame(width: contentWidth, height: bodyHeight)
+            .scrollIndicators(.visible, axes: .vertical)
+            .onChange(of: viewModel.keyboardScrollToken) { _, _ in
+                if let targetID = viewModel.keyboardScrollTargetID {
+                    scrollProxy.scrollTo(targetID)
                 }
             }
-            .explorerFolderDropTarget(
-                enabled: true,
-                destinationURL: viewModel.currentDirectoryURL,
-                viewModel: viewModel,
-                isTargeted: $isContainerDropTargeted
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .strokeBorder(Color.accentColor.opacity(0.65), lineWidth: 2)
-                    .padding(3)
-                    .opacity(isContainerDropTargeted ? 1 : 0)
-                    .allowsHitTesting(false)
-            )
         }
-        .background(Color(nsColor: .controlBackgroundColor))
     }
 
     // MARK: - Encabezado de Columnas
@@ -400,6 +407,39 @@ private struct ListRowThumbnailTaskKey: Equatable {
     let mode: ListIconDisplayMode
 }
 
+/// Contenedor liviano por fila visible para aislar la observación de selección/renombrado y evitar re-evaluar las 6,000+ filas al hacer clic.
+private struct FileDetailsRowSlot: View {
+    let item: FileItem
+    let viewModel: ExplorerViewModel
+    let dateColumnWidth: CGFloat
+    let kindColumnWidth: CGFloat
+    let sizeColumnWidth: CGFloat
+    let listIconMode: ListIconDisplayMode
+    let coordinateSpaceName: String
+
+    var body: some View {
+        FileDetailsRowView(
+            item: item,
+            viewModel: viewModel,
+            isSelected: viewModel.selectedItemIDs.contains(item.id),
+            isRenaming: viewModel.renamingItemID == item.id,
+            isCut: viewModel.clipboardManager.isCut(item),
+            dateColumnWidth: dateColumnWidth,
+            kindColumnWidth: kindColumnWidth,
+            sizeColumnWidth: sizeColumnWidth,
+            listIconMode: listIconMode
+        )
+        .background(
+            GeometryReader { rowGeo in
+                Color.clear.preference(
+                    key: ItemFramePreferenceKey.self,
+                    value: [item.id: rowGeo.frame(in: .named(coordinateSpaceName))]
+                )
+            }
+        )
+    }
+}
+
 private struct FileDetailsRowView: View {
     let item: FileItem
     let viewModel: ExplorerViewModel
@@ -551,6 +591,9 @@ private struct FileDetailsRowView: View {
         )
         .onHover { hovering in
             isHovered = hovering
+            if hovering {
+                ExplorerItemContextMenu.prewarmOpenWithCache(for: item.url, isFolder: item.isNavigableFolder)
+            }
         }
         .contextMenu {
             ExplorerItemContextMenu(item: item, viewModel: viewModel)

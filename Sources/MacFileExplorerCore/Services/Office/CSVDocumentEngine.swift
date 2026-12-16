@@ -838,6 +838,53 @@ public struct SpreadsheetConditionalOverlay: Sendable, Equatable {
     }
 }
 
+/// Imagen embebida dentro de una hoja Excel (`xl/drawings/drawing*.xml`, `oneCellAnchor` o `twoCellAnchor`).
+public struct SpreadsheetEmbeddedImage: Identifiable, Sendable, Equatable {
+    public let id: String
+    public let imageData: Data
+    public let fromCol: Int
+    public let fromRow: Int
+    /// Desplazamiento desde el borde izquierdo/superior de la celda origen en píxeles lógicos (96 dpi = EMU / 9525).
+    public let fromColOffsetPx: Double
+    public let fromRowOffsetPx: Double
+    /// Para `twoCellAnchor`: celda y desplazamiento de esquina inferior derecha.
+    public let toCol: Int?
+    public let toRow: Int?
+    public let toColOffsetPx: Double?
+    public let toRowOffsetPx: Double?
+    /// Para `oneCellAnchor`: dimensiones explícitas en píxeles lógicos (`cx / 9525`, `cy / 9525`).
+    public let extentWidthPx: Double?
+    public let extentHeightPx: Double?
+
+    public init(
+        id: String = UUID().uuidString,
+        imageData: Data,
+        fromCol: Int,
+        fromRow: Int,
+        fromColOffsetPx: Double = 0,
+        fromRowOffsetPx: Double = 0,
+        toCol: Int? = nil,
+        toRow: Int? = nil,
+        toColOffsetPx: Double? = nil,
+        toRowOffsetPx: Double? = nil,
+        extentWidthPx: Double? = nil,
+        extentHeightPx: Double? = nil
+    ) {
+        self.id = id
+        self.imageData = imageData
+        self.fromCol = fromCol
+        self.fromRow = fromRow
+        self.fromColOffsetPx = fromColOffsetPx
+        self.fromRowOffsetPx = fromRowOffsetPx
+        self.toCol = toCol
+        self.toRow = toRow
+        self.toColOffsetPx = toColOffsetPx
+        self.toRowOffsetPx = toRowOffsetPx
+        self.extentWidthPx = extentWidthPx
+        self.extentHeightPx = extentHeightPx
+    }
+}
+
 /// Representación tabular en memoria compartida por CSV y cada hoja de un libro Excel.
 public struct SpreadsheetTableData: Sendable, Equatable {
     public var sheetName: String
@@ -879,6 +926,10 @@ public struct SpreadsheetTableData: Sendable, Equatable {
     public var tabColorHex: String?
     /// Visibilidad de líneas de grilla de la hoja (`<sheetView showGridLines="0"/>` en `.xlsx`).
     public var showGridlines: Bool
+    /// Altura por defecto de filas en píxeles lógicos (`<sheetFormatPr defaultRowHeight="..."/>` en `.xlsx`).
+    public var defaultRowHeight: Double?
+    /// Imágenes embebidas ancladas a celdas de la hoja (ej. fotos de productos, logos, firmas en `.xlsx`).
+    public var embeddedImages: [SpreadsheetEmbeddedImage]
 
     public init(
         sheetName: String = "Sheet1",
@@ -899,7 +950,9 @@ public struct SpreadsheetTableData: Sendable, Equatable {
         isProtected: Bool = false,
         conditionalRules: [SpreadsheetConditionalRule] = [],
         tabColorHex: String? = nil,
-        showGridlines: Bool = true
+        showGridlines: Bool = true,
+        defaultRowHeight: Double? = nil,
+        embeddedImages: [SpreadsheetEmbeddedImage] = []
     ) {
         self.sheetName = sheetName
         let maxCols = max(1, rows.map(\.count).max() ?? 1)
@@ -927,6 +980,8 @@ public struct SpreadsheetTableData: Sendable, Equatable {
         self.conditionalRules = conditionalRules
         self.tabColorHex = tabColorHex
         self.showGridlines = showGridlines
+        self.defaultRowHeight = defaultRowHeight
+        self.embeddedImages = embeddedImages
     }
 
     public mutating func normalizeDimensions() {

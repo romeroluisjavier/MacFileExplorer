@@ -110,6 +110,7 @@ struct MacFileExplorerApp: App {
     @Bindable private var bookmarksManager = BookmarksManager.shared
     @Bindable private var quickAccessPrefs = QuickAccessPreferences.shared
     @Bindable private var toolbarPrefs = ToolbarPreferences.shared
+    @Bindable private var contextMenuPrefs = ContextMenuStylePreferences.shared
     @Bindable private var listIconPrefs = ListIconPreferences.shared
     @Bindable private var slackPrefs = SlackPreferences.shared
     @Bindable private var mousePrefs = MousePreferences.shared
@@ -213,6 +214,20 @@ struct MacFileExplorerApp: App {
                     languageSelectionPicker
                 } label: {
                     Label(loc.text(es: "Idioma", en: "Language"), systemImage: "globe")
+                }
+
+                Divider()
+
+                Button {
+                    ProfileBackupService.exportProfileWithPanel()
+                } label: {
+                    Label(loc.text(es: "Exportar perfil (.mfeprofile)…", en: "Export Profile (.mfeprofile)…"), systemImage: "square.and.arrow.up.on.square")
+                }
+
+                Button {
+                    ProfileBackupService.importProfileWithPanel()
+                } label: {
+                    Label(loc.text(es: "Importar perfil (.mfeprofile)…", en: "Import Profile (.mfeprofile)…"), systemImage: "square.and.arrow.down.on.square")
                 }
             }
 
@@ -402,6 +417,37 @@ struct MacFileExplorerApp: App {
                     )
                 }
                 .optionalKeyboardShortcut(appShortcutPrefs.swiftUIShortcut(for: .openHiddenCache))
+                .disabled((focusedExplorerViewModel ?? activeExplorerViewModel) == nil)
+
+                Button {
+                    let vm = focusedExplorerViewModel ?? activeExplorerViewModel
+                    vm?.openDiskAnalyzer(at: vm?.currentDirectoryURL, tabRaw: "sunburst")
+                } label: {
+                    Label(
+                        loc.text(es: "Analizador de disco y salud (DaisyDisk)…", en: "Disk Analyzer & Health (DaisyDisk)…"),
+                        systemImage: "chart.pie.fill"
+                    )
+                }
+                .disabled((focusedExplorerViewModel ?? activeExplorerViewModel) == nil)
+
+                Button {
+                    (focusedExplorerViewModel ?? activeExplorerViewModel)?.openFolderDiffSync()
+                } label: {
+                    Label(
+                        loc.text(es: "Comparar y sincronizar carpetas…", en: "Compare & Sync Folders…"),
+                        systemImage: "arrow.left.arrow.right.square"
+                    )
+                }
+                .disabled((focusedExplorerViewModel ?? activeExplorerViewModel) == nil)
+
+                Button {
+                    (focusedExplorerViewModel ?? activeExplorerViewModel)?.openDocumentDiff()
+                } label: {
+                    Label(
+                        loc.text(es: "Comparador visual de documentos (Diff)…", en: "Visual Document Diff…"),
+                        systemImage: "doc.on.doc.fill"
+                    )
+                }
                 .disabled((focusedExplorerViewModel ?? activeExplorerViewModel) == nil)
 
                 Divider()
@@ -603,6 +649,21 @@ struct MacFileExplorerApp: App {
                 }
             }
 
+            CommandGroup(before: .toolbar) {
+                Picker(
+                    loc.text(es: "Menú contextual", en: "Context Menu"),
+                    selection: $contextMenuPrefs.mode
+                ) {
+                    ForEach(ContextMenuStyleMode.allCases) { mode in
+                        Text(mode.localizedTitle(using: loc))
+                            .tag(mode)
+                    }
+                }
+                .pickerStyle(.inline)
+
+                Divider()
+            }
+
             CommandGroup(after: .toolbar) {
                 Divider()
                 Toggle(isOn: $bookmarksManager.isBookmarksBarVisible) {
@@ -612,6 +673,78 @@ struct MacFileExplorerApp: App {
 
                 Toggle(isOn: $toolbarPrefs.isNewButtonVisible) {
                     Label(loc.text(es: "Mostrar botón Nuevo", en: "Show New Button"), systemImage: "plus.circle")
+                }
+
+                Button {
+                    (focusedExplorerViewModel ?? activeExplorerViewModel)?.isDualPaneEnabled.toggle()
+                } label: {
+                    let active = (focusedExplorerViewModel ?? activeExplorerViewModel)?.isDualPaneEnabled ?? false
+                    Label(
+                        active
+                            ? loc.text(es: "Desactivar doble panel (Split View)", en: "Disable Dual-Pane Split View")
+                            : loc.text(es: "Activar doble panel (Split View)", en: "Enable Dual-Pane Split View"),
+                        systemImage: "rectangle.split.2x1"
+                    )
+                }
+                .disabled((focusedExplorerViewModel ?? activeExplorerViewModel) == nil)
+
+                Button {
+                    (focusedExplorerViewModel ?? activeExplorerViewModel)?.isInlinePreviewPaneVisible.toggle()
+                } label: {
+                    let active = (focusedExplorerViewModel ?? activeExplorerViewModel)?.isInlinePreviewPaneVisible ?? false
+                    Label(
+                        active
+                            ? loc.text(es: "Ocultar panel de vista previa lateral", en: "Hide Right Preview Pane")
+                            : loc.text(es: "Mostrar panel de vista previa lateral", en: "Show Right Preview Pane"),
+                        systemImage: "sidebar.right"
+                    )
+                }
+                .disabled((focusedExplorerViewModel ?? activeExplorerViewModel) == nil)
+
+                Menu {
+                    ForEach(AppVisualThemePreset.allCases) { theme in
+                        Button {
+                            AppThemePreferences.shared.preset = theme
+                        } label: {
+                            Label(
+                                theme.localizedTitle(using: loc),
+                                systemImage: AppThemePreferences.shared.preset == theme ? "checkmark.circle.fill" : "paintpalette"
+                            )
+                        }
+                    }
+                } label: {
+                    Label(loc.text(es: "Tema visual de la app", en: "App Visual Theme"), systemImage: "paintpalette")
+                }
+
+                Button {
+                    PrivacyPresentationManager.shared.toggle()
+                } label: {
+                    let isPrivate = PrivacyPresentationManager.shared.isPrivacyModeActive
+                    Label(
+                        isPrivate
+                            ? loc.text(es: "Desactivar Modo Privacidad / Presentación", en: "Disable Privacy / Presentation Mode")
+                            : loc.text(es: "Activar Modo Privacidad / Presentación (1 clic)", en: "Enable Privacy / Presentation Mode (1-Click)"),
+                        systemImage: isPrivate ? "eye.slash.fill" : "eye.slash"
+                    )
+                }
+
+                Toggle(isOn: Binding(
+                    get: { MenuBarPreferences.shared.isOrganizerEnabled },
+                    set: { MenuBarPreferences.shared.isOrganizerEnabled = $0 }
+                )) {
+                    Label(
+                        loc.text(es: "Organizador de íconos en barra superior", en: "Menu Bar Icon Organizer"),
+                        systemImage: "chevron.left.2"
+                    )
+                }
+
+                Button {
+                    MenuBarSettingsWindowController.shared.show()
+                } label: {
+                    Label(
+                        loc.text(es: "Barra de Menús, Temas y Privacidad…", en: "Menu Bar Organizer, Styling & Themes…"),
+                        systemImage: "menubar.rectangle"
+                    )
                 }
 
                 Menu {

@@ -100,8 +100,36 @@ public final class ExplorerViewModel {
     private var advancedSearchTask: Task<Void, Never>?
     private var searchDebounceTask: Task<Void, Never>?
     private var rebuildDisplayedTask: Task<Void, Never>?
+    public struct FolderDiffRequest: Identifiable {
+        public let id = UUID()
+        public let left: URL
+        public let right: URL?
+        public init(left: URL, right: URL? = nil) {
+            self.left = left
+            self.right = right
+        }
+    }
+
+    public struct DocumentDiffRequest: Identifiable {
+        public let id = UUID()
+        public let left: URL
+        public let right: URL?
+        public init(left: URL, right: URL? = nil) {
+            self.left = left
+            self.right = right
+        }
+    }
+
     public var isDuplicateFinderPresented: Bool = false
     public var isHiddenCacheManagerPresented: Bool = false
+    public var isInlinePreviewPaneVisible: Bool = false
+    public var isDualPaneEnabled: Bool = false
+    public var isDualPaneSecondaryActive: Bool = false
+    public var folderDiffRequest: FolderDiffRequest? = nil
+    public var documentDiffRequest: DocumentDiffRequest? = nil
+    public var isDiskAnalyzerPresented: Bool = false
+    public var diskAnalyzerInitialURL: URL? = nil
+    public var diskAnalyzerInitialTabRaw: String? = nil
 
     /// Ejecuta la búsqueda avanzada (local instantánea o profunda en segundo plano para subcarpetas y contenido).
     public func runAdvancedSearch() {
@@ -321,6 +349,7 @@ public final class ExplorerViewModel {
     public var quickActionImageConvertURLs: [URL]? = nil
     public var quickActionVideoConvertURLs: [URL]? = nil
     public var quickActionVideoTrimURL: URL? = nil
+    public var mediaProActionMode: MediaProActionMode? = nil
 
     /// Indica si está activa la carpeta virtual "Modificados hoy (24h)" sobre el árbol actual.
     public var isShowingRecent24Hours: Bool = false
@@ -1564,17 +1593,60 @@ public final class ExplorerViewModel {
 
     /// Crea un nuevo archivo de texto vacío en el directorio actual, lo selecciona y activa el renombrado en línea.
     public func createNewTextFile() {
+        createNewTemplate(.textDocument)
+    }
+
+    /// Crea una plantilla rápida en la carpeta actual (`.txt`, `.md`, `.docx`, `.xlsx`, `.pptx` o carpeta de proyecto) (#7).
+    public func createNewTemplate(_ kind: NewItemTemplateKind) {
         let targetDir = currentDirectoryURL
-        let baseName = LocalizationManager.shared.text(es: "Nuevo documento de texto", en: "New Text Document")
         Task {
             do {
-                let createdURL = try await fileSystemService.createFile(in: targetDir, baseName: baseName)
-                recordUndo(.createdItems(urls: [createdURL], trashedURLs: [], actionType: .newFile))
+                let createdURL = try NewItemTemplateService.createTemplate(kind, in: targetDir)
+                recordUndo(.createdItems(urls: [createdURL], trashedURLs: [], actionType: kind == .projectStructure ? .newFolder : .newFile))
                 await reloadDirectoryAndSelect([createdURL], startRenameOn: createdURL)
+                if kind == .projectStructure {
+                    sidebarViewModel.refreshSubdirectoriesIfNeeded(at: targetDir, includeHidden: showHiddenFiles)
+                }
             } catch {
                 errorMessage = error.localizedDescription
             }
         }
+    }
+
+    /// Abre el Comparador y Sincronizador de Carpetas (#3).
+    public func openFolderDiffSync() {
+        let folders = selectedItems.filter(\.isNavigableFolder).map(\.url)
+        if folders.count >= 2 {
+            folderDiffRequest = FolderDiffRequest(left: folders[0], right: folders[1])
+        } else if folders.count == 1 {
+            folderDiffRequest = FolderDiffRequest(left: currentDirectoryURL, right: folders[0])
+        } else {
+            folderDiffRequest = FolderDiffRequest(left: currentDirectoryURL, right: nil)
+        }
+    }
+
+    /// Abre el Comparador Visual de Documentos (#37).
+    public func openDocumentDiff() {
+        let files = selectedItems.filter { !$0.isNavigableFolder }.map(\.url)
+        if files.count >= 2 {
+            DocumentDiffWindowController.shared.show(leftURL: files[0], rightURL: files[1])
+        } else if let first = files.first {
+            DocumentDiffWindowController.shared.show(leftURL: first, rightURL: nil)
+        }
+    }
+
+    /// Abre el Analizador de Disco tipo DaisyDisk (#11–#15).
+    public func openDiskAnalyzer(at url: URL? = nil, tabRaw: String? = nil) {
+        let targetURL = url ?? currentDirectoryURL
+        let tab = tabRaw.flatMap(DiskAnalyzerTab.init(rawValue:)) ?? .sunburst
+        DiskAnalyzerWindowController.shared.show(viewModel: self, initialURL: targetURL, initialTab: tab)
+    }
+
+    public func loadSyntheticItemsForTesting(_ items: [FileItem]) {
+        allItems = items
+        displayedItems = items
+        cachedAllItemsByID = nil
+        cachedDisplayedItemsByID = nil
     }
 
     /// Corta los elementos seleccionados (`Cmd+X`), atenuándolos visualmente hasta que se peguen con `Cmd+V`.

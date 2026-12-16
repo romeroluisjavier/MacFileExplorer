@@ -304,6 +304,7 @@ public struct ExplorerItemContextMenu: View {
     @Bindable var viewModel: ExplorerViewModel
 
     @Bindable private var slackPrefs: SlackPreferences = .shared
+    @Bindable private var contextMenuPrefs: ContextMenuStylePreferences = .shared
 
     private var loc: LocalizationManager { LocalizationManager.shared }
 
@@ -348,21 +349,23 @@ public struct ExplorerItemContextMenu: View {
                 )
             }
 
-            Button {
-                ensureSelected()
-                viewModel.isQuickLookPresented = true
-            } label: {
-                Label(loc.text(es: "Vista Rápida (Espacio)", en: "Quick Look (Space)"), systemImage: "eye")
-            }
-
-            if !item.isNavigableFolder {
+            if !contextMenuPrefs.isSimplified {
                 Button {
-                    viewModel.openInNativePreviewApp(item)
+                    ensureSelected()
+                    viewModel.isQuickLookPresented = true
                 } label: {
-                    Label(
-                        loc.text(es: "Abrir en Vista Previa", en: "Open in Preview"),
-                        systemImage: "arrow.up.forward.app.fill"
-                    )
+                    Label(loc.text(es: "Vista Rápida (Espacio)", en: "Quick Look (Space)"), systemImage: "eye")
+                }
+
+                if !item.isNavigableFolder {
+                    Button {
+                        viewModel.openInNativePreviewApp(item)
+                    } label: {
+                        Label(
+                            loc.text(es: "Abrir en Vista Previa", en: "Open in Preview"),
+                            systemImage: "arrow.up.forward.app.fill"
+                        )
+                    }
                 }
             }
 
@@ -372,7 +375,7 @@ public struct ExplorerItemContextMenu: View {
                 Label(loc.text(es: "Mostrar en Finder", en: "Show in Finder"), systemImage: "macwindow")
             }
 
-            if item.isNavigableFolder {
+            if !contextMenuPrefs.isSimplified, item.isNavigableFolder {
                 Button {
                     viewModel.openTerminal(at: item.url)
                 } label: {
@@ -382,44 +385,46 @@ public struct ExplorerItemContextMenu: View {
 
             Divider()
 
-            Button {
-                ensureSelected()
-                viewModel.cutSelectedItems()
-            } label: {
-                Label(loc.text(es: "Cortar", en: "Cut"), systemImage: "scissors")
-            }
-
-            Button {
-                ensureSelected()
-                viewModel.copySelectedItems()
-            } label: {
-                Label(loc.text(es: "Copiar", en: "Copy"), systemImage: "doc.on.doc")
-            }
-
-            if viewModel.canPaste {
+            if !contextMenuPrefs.isSimplified {
                 Button {
-                    viewModel.pasteItems()
+                    ensureSelected()
+                    viewModel.cutSelectedItems()
                 } label: {
-                    Label(loc.text(es: "Pegar en carpeta actual", en: "Paste into current folder"), systemImage: "doc.on.clipboard")
+                    Label(loc.text(es: "Cortar", en: "Cut"), systemImage: "scissors")
                 }
-            }
 
-            Button {
-                let pasteboard = NSPasteboard.general
-                pasteboard.clearContents()
-                pasteboard.setString(item.url.path(percentEncoded: false), forType: .string)
-            } label: {
-                Label(loc.text(es: "Copiar como ruta", en: "Copy as path"), systemImage: "link")
-            }
+                Button {
+                    ensureSelected()
+                    viewModel.copySelectedItems()
+                } label: {
+                    Label(loc.text(es: "Copiar", en: "Copy"), systemImage: "doc.on.doc")
+                }
 
-            Divider()
+                if viewModel.canPaste {
+                    Button {
+                        viewModel.pasteItems()
+                    } label: {
+                        Label(loc.text(es: "Pegar en carpeta actual", en: "Paste into current folder"), systemImage: "doc.on.clipboard")
+                    }
+                }
 
-            Button {
-                viewModel.selectedItemIDs = [item.id]
-                viewModel.selectionAnchorID = item.id
-                viewModel.beginRenamingSelectedItem()
-            } label: {
-                Label(loc.text(es: "Renombrar (F2)", en: "Rename (F2)"), systemImage: "character.cursor.ibeam")
+                Button {
+                    let pasteboard = NSPasteboard.general
+                    pasteboard.clearContents()
+                    pasteboard.setString(item.url.path(percentEncoded: false), forType: .string)
+                } label: {
+                    Label(loc.text(es: "Copiar como ruta", en: "Copy as path"), systemImage: "link")
+                }
+
+                Divider()
+
+                Button {
+                    viewModel.selectedItemIDs = [item.id]
+                    viewModel.selectionAnchorID = item.id
+                    viewModel.beginRenamingSelectedItem()
+                } label: {
+                    Label(loc.text(es: "Renombrar (F2)", en: "Rename (F2)"), systemImage: "character.cursor.ibeam")
+                }
             }
 
             Button(role: .destructive) {
@@ -429,14 +434,16 @@ public struct ExplorerItemContextMenu: View {
                 Label(loc.text(es: "Mover a la Papelera", en: "Move to Trash"), systemImage: "trash")
             }
 
-            Button(role: .destructive) {
-                ensureSelected()
-                viewModel.requestPermanentDeleteSelectedItems()
-            } label: {
-                Label(
-                    loc.text(es: "Eliminar permanentemente (⇧⌫)", en: "Delete permanently (⇧⌫)"),
-                    systemImage: "trash.slash"
-                )
+            if !contextMenuPrefs.isSimplified {
+                Button(role: .destructive) {
+                    ensureSelected()
+                    viewModel.requestPermanentDeleteSelectedItems()
+                } label: {
+                    Label(
+                        loc.text(es: "Eliminar permanentemente (⇧⌫)", en: "Delete permanently (⇧⌫)"),
+                        systemImage: "trash.slash"
+                    )
+                }
             }
 
             Divider()
@@ -504,9 +511,11 @@ public struct ExplorerItemContextMenu: View {
 
             let imageURLs = targetURLs.filter { QuickActionsService.isImageURL($0) }
             let videoURLs = targetURLs.filter { QuickActionsService.isVideoURL($0) }
+            let pdfURLs = targetURLs.filter { $0.pathExtension.lowercased() == "pdf" }
+            let audioURLs = targetURLs.filter { ["mp3", "m4a", "wav", "aac", "flac", "ogg", "aiff", "caf"].contains($0.pathExtension.lowercased()) }
             let privacyURLs = targetURLs.filter { QuickActionsService.supportsPrivacyStripper($0) }
 
-            if !imageURLs.isEmpty || !videoURLs.isEmpty || !privacyURLs.isEmpty {
+            if !imageURLs.isEmpty || !videoURLs.isEmpty || !pdfURLs.isEmpty || !audioURLs.isEmpty || !privacyURLs.isEmpty {
                 Divider()
 
                 Menu {
@@ -621,6 +630,42 @@ public struct ExplorerItemContextMenu: View {
                         }
                     }
 
+                    if let firstCompressTarget = (pdfURLs + imageURLs + videoURLs).first {
+                        Divider()
+
+                        Button {
+                            ensureSelected()
+                            viewModel.mediaProActionMode = .compressToTarget(firstCompressTarget)
+                        } label: {
+                            Label(
+                                loc.text(es: "Comprimir a tamaño objetivo (MB)…", en: "Compress to Target Size (MB)…"),
+                                systemImage: "arrow.down.right.and.arrow.up.left"
+                            )
+                        }
+                    }
+
+                    if let firstMedia = (videoURLs + audioURLs).first {
+                        Button {
+                            ensureSelected()
+                            viewModel.mediaProActionMode = .extractAudio(firstMedia)
+                        } label: {
+                            Label(
+                                loc.text(es: "Extraer / Convertir audio (M4A / WAV)…", en: "Extract / Convert Audio (M4A / WAV)…"),
+                                systemImage: "waveform"
+                            )
+                        }
+
+                        Button {
+                            ensureSelected()
+                            viewModel.mediaProActionMode = .transcribe(firstMedia)
+                        } label: {
+                            Label(
+                                loc.text(es: "Transcribir a texto / subtítulos (.txt / .srt)…", en: "Transcribe to Text / Subtitles (.txt / .srt)…"),
+                                systemImage: "captions.bubble"
+                            )
+                        }
+                    }
+
                     if !privacyURLs.isEmpty {
                         if !imageURLs.isEmpty || !videoURLs.isEmpty {
                             Divider()
@@ -646,6 +691,33 @@ public struct ExplorerItemContextMenu: View {
                         loc.text(es: "Acciones rápidas", en: "Quick Actions"),
                         systemImage: "wand.and.stars"
                     )
+                }
+            }
+
+            if !contextMenuPrefs.isSimplified {
+                if item.isNavigableFolder {
+                    Divider()
+
+                    Button {
+                        ensureSelected()
+                        viewModel.openDiskAnalyzer(at: item.url, tabRaw: "sunburst")
+                    } label: {
+                        Label(loc.text(es: "Analizar espacio en disco…", en: "Analyze Disk Space…"), systemImage: "chart.pie.fill")
+                    }
+
+                    Button {
+                        ensureSelected()
+                        viewModel.openFolderDiffSync()
+                    } label: {
+                        Label(loc.text(es: "Comparar y sincronizar carpetas…", en: "Compare & Sync Folders…"), systemImage: "arrow.left.arrow.right.square")
+                    }
+                } else {
+                    Button {
+                        ensureSelected()
+                        viewModel.openDocumentDiff()
+                    } label: {
+                        Label(loc.text(es: "Comparar documento (Diff)…", en: "Compare Document (Diff)…"), systemImage: "doc.on.doc")
+                    }
                 }
             }
 
@@ -734,7 +806,50 @@ public struct ExplorerItemContextMenu: View {
         static var appNames: [URL: String] = [:]
         static var appIcons: [URL: NSImage] = [:]
         static var compatibleAppsByKey: [String: CompatibleAppsEntry] = [:]
-        static let ttl: TimeInterval = 30
+        static var inFlightKeys: Set<String> = []
+        static let ttl: TimeInterval = 600
+    }
+
+    /// Precalienta en segundo plano la lista de apps de "Abrir con..." para que el clic derecho abra sin bloqueo de LaunchServices.
+    @MainActor
+    public static func prewarmOpenWithCache(for url: URL, isFolder: Bool) {
+        let key: String? = isFolder ? "__folder__" : {
+            let ext = url.pathExtension.lowercased()
+            return ext.isEmpty ? nil : "ext:\(ext)"
+        }()
+        guard let key else { return }
+        let now = Date()
+        if let cached = OpenWithCache.compatibleAppsByKey[key],
+           now.timeIntervalSince(cached.fetchedAt) < OpenWithCache.ttl {
+            return
+        }
+        guard !OpenWithCache.inFlightKeys.contains(key) else { return }
+        OpenWithCache.inFlightKeys.insert(key)
+
+        Task.detached(priority: .utility) {
+            let defaultApp = NSWorkspace.shared.urlForApplication(toOpen: url)?.standardizedFileURL
+            let rawApps = NSWorkspace.shared.urlsForApplications(toOpen: url)
+            var seen: Set<URL> = []
+            if let defaultApp { seen.insert(defaultApp) }
+            var uniqueApps: [URL] = []
+            uniqueApps.reserveCapacity(min(rawApps.count, 12))
+            for appURL in rawApps {
+                let std = appURL.standardizedFileURL
+                guard !seen.contains(std) else { continue }
+                seen.insert(std)
+                uniqueApps.append(std)
+                if uniqueApps.count >= 12 { break }
+            }
+            let fetchedAt = Date()
+            await MainActor.run {
+                OpenWithCache.inFlightKeys.remove(key)
+                OpenWithCache.compatibleAppsByKey[key] = OpenWithCache.CompatibleAppsEntry(
+                    fetchedAt: fetchedAt,
+                    defaultApp: defaultApp,
+                    otherApps: uniqueApps
+                )
+            }
+        }
     }
 
     private func cacheKeyForOpenWith() -> String? {
@@ -759,12 +874,13 @@ public struct ExplorerItemContextMenu: View {
         }
 
         var uniqueApps: [URL] = []
-        uniqueApps.reserveCapacity(min(rawApps.count, 16))
+        uniqueApps.reserveCapacity(min(rawApps.count, 12))
         for url in rawApps {
             let std = url.standardizedFileURL
             guard !seen.contains(std) else { continue }
             seen.insert(std)
             uniqueApps.append(std)
+            if uniqueApps.count >= 12 { break }
         }
 
         uniqueApps.sort {
@@ -904,6 +1020,7 @@ public struct AddToSlackMenuButton: View {
 
     private var loc: LocalizationManager { LocalizationManager.shared }
     @Bindable private var slackPrefs: SlackPreferences = .shared
+    @Bindable private var contextMenuPrefs: ContextMenuStylePreferences = .shared
 
     public init(viewModel: ExplorerViewModel, urls: @escaping () -> [URL]) {
         self.viewModel = viewModel

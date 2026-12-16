@@ -117,6 +117,32 @@ public final class StatusBarManager: NSObject, NSMenuDelegate {
 
         statusMenu.addItem(.separator())
 
+        let isPrivacyActive = PrivacyPresentationManager.shared.isPrivacyModeActive
+        let privacyItem = NSMenuItem(
+            title: isPrivacyActive
+                ? loc.text(es: "Modo Privacidad / Presentación (Activo)", en: "Privacy / Presentation Mode (Active)")
+                : loc.text(es: "Modo Privacidad / Presentación (1 Clic)", en: "Privacy / Presentation Mode (1-Click)"),
+            action: #selector(handleTogglePrivacyMode(_:)),
+            keyEquivalent: ""
+        )
+        privacyItem.target = self
+        privacyItem.state = isPrivacyActive ? .on : .off
+        privacyItem.image = LocalizationManager.symbolImage(named: isPrivacyActive ? "eye.slash.fill" : "eye.slash")
+        statusMenu.addItem(privacyItem)
+
+        let isOrganizerActive = MenuBarPreferences.shared.isOrganizerEnabled
+        let organizerItem = NSMenuItem(
+            title: loc.text(es: "Organizador de barra superior (Divisor)", en: "Menu Bar Icon Organizer (Divider)"),
+            action: #selector(handleToggleMenuBarOrganizer(_:)),
+            keyEquivalent: ""
+        )
+        organizerItem.target = self
+        organizerItem.state = isOrganizerActive ? .on : .off
+        organizerItem.image = LocalizationManager.symbolImage(named: "chevron.left.2")
+        statusMenu.addItem(organizerItem)
+
+        statusMenu.addItem(.separator())
+
         // 4. Submenú: Abrir carpeta rápida (Acceso rápido)
         let quickFoldersItem = NSMenuItem(
             title: loc.text(es: "Abrir carpeta", en: "Open Folder"),
@@ -638,6 +664,16 @@ public final class StatusBarManager: NSObject, NSMenuDelegate {
 
     @objc public func handleNewStandaloneWindow(_ sender: Any?) {
         GoogleAccountsManager.shared.openStandaloneFileExplorerWindow()
+    }
+
+    @objc private func handleTogglePrivacyMode(_ sender: Any?) {
+        PrivacyPresentationManager.shared.toggle()
+        rebuildMenu()
+    }
+
+    @objc private func handleToggleMenuBarOrganizer(_ sender: Any?) {
+        MenuBarPreferences.shared.isOrganizerEnabled.toggle()
+        rebuildMenu()
     }
 
     @objc private func handleOpenFolderInActiveWindow(_ sender: NSMenuItem) {

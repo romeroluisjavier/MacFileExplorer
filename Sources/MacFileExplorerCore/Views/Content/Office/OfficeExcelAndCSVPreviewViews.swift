@@ -643,7 +643,9 @@ public struct OfficeExcelPreviewView: View {
 
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 4) {
+                        let hasVisibleSheets = workbook.sheets.contains { !$0.isHidden }
                         ForEach(Array(workbook.sheets.enumerated()), id: \.element.id) { idx, sheet in
+                            if !hasVisibleSheets || !sheet.isHidden {
                             let isSelected = (idx == activeIndex)
                             let customTabAccent: Color = {
                                 if let hex = sheet.table.tabColorHex, let ns = OfficeColorCodec.nsColor(fromHex: hex) {
@@ -721,6 +723,7 @@ public struct OfficeExcelPreviewView: View {
                                     sheetContextMenuItems(for: idx, totalCount: workbook.sheets.count, currentName: sheet.name)
                                 }
                             }
+                            }
                         }
                     }
                     .padding(.vertical, 4)
@@ -728,9 +731,19 @@ public struct OfficeExcelPreviewView: View {
 
                 Spacer(minLength: 4)
 
+                let visibleSheets = workbook.sheets.filter { !$0.isHidden }
+                let displaySheetCount = visibleSheets.isEmpty ? workbook.sheets.count : visibleSheets.count
+                let displayActiveNumber: Int = {
+                    if visibleSheets.isEmpty { return activeIndex + 1 }
+                    let currentID = workbook.sheets[activeIndex].id
+                    if let pos = visibleSheets.firstIndex(where: { $0.id == currentID }) {
+                        return pos + 1
+                    }
+                    return 1
+                }()
                 Text(loc.text(
-                    es: "Hoja \(activeIndex + 1) de \(workbook.sheets.count)",
-                    en: "Sheet \(activeIndex + 1) of \(workbook.sheets.count)"
+                    es: "Hoja \(displayActiveNumber) de \(displaySheetCount)",
+                    en: "Sheet \(displayActiveNumber) of \(displaySheetCount)"
                 ))
                 .font(.system(size: 10.5, weight: .medium).monospacedDigit())
                 .foregroundStyle(tabSecondaryInk)
@@ -967,7 +980,7 @@ public struct OfficeExcelPreviewView: View {
         switch result {
         case .success(let wb):
             workbook = wb
-            activeSheetIndex = 0
+            activeSheetIndex = wb.sheets.firstIndex(where: { !$0.isHidden }) ?? 0
             hasUnsavedChanges = false
         case .failure(let err):
             InternalErrorLogger.shared.logNonFatalError(

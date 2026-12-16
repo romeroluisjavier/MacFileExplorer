@@ -95,6 +95,96 @@ public enum ReleaseNotesCatalog {
 
     public static let sections: [ReleaseNoteSection] = [
         ReleaseNoteSection(
+            id: "v5.1.0-productivity-disk-menubar-office-media-suite",
+            semanticVersion: "5.1.0",
+            versionLabelES: "Versión 5.1.0 — Doble panel, Analizador de disco, Barra de menús, Office con fórmulas, Multimedia Pro y más",
+            versionLabelEN: "Version 5.1.0 — Dual-Pane, Disk Analyzer, Menu Bar Organizer, Live Formulas, Media Pro & More",
+            dateLabelES: "16 de diciembre de 2026",
+            dateLabelEN: "December 16, 2026",
+            items: [
+                ReleaseNoteItem(
+                    id: "v5.1.0-performance-click-menus-loops",
+                    icon: "bolt.fill",
+                    titleES: "Mayor fluidez al hacer clic en archivos, menús y con animaciones activas",
+                    titleEN: "Faster Clicks, Instant Menus & Smooth Animation Loops",
+                    summaryES: "Se optimizó el hilo principal moviendo la detección de ventanas de las animaciones a segundo plano, precalentando el menú «Abrir con…», aislando el redibujado de filas en carpetas con miles de archivos y evitando bloqueos al consultar el estado del disco.",
+                    summaryEN: "Optimized main-thread responsiveness by moving animation window tracking off the main thread, pre-warming the «Open with…» menu in the background, isolating row updates in 6,000+ item folders, and eliminating synchronous diskutil stalls."
+                ),
+                ReleaseNoteItem(
+                    id: "v5.1.0-desktop-toys-right-drag",
+                    icon: "hand.draw",
+                    titleES: "Mover los Desktop Toys libremente con clic derecho",
+                    titleEN: "Reposition Desktop Toys with Right-Click Drag",
+                    summaryES: "Mantené presionado el botón derecho del mouse sobre cualquier Desktop Toy (pino, farol, cabaña, zorro, barco o muñeco de nieve) y arrastralo de izquierda a derecha para ubicarlo donde no moleste.",
+                    summaryEN: "Hold right-click on any Desktop Toy (pine tree, lantern, cabin, fox, cargo ship, or snowman) and drag it left or right to position it anywhere along the screen."
+                ),
+                ReleaseNoteItem(
+                    id: "v5.1.0-simplified-advanced-context-menu",
+                    icon: "contextualmenu.and.cursorarrow",
+                    titleES: "Menú contextual Simplificado o Avanzado desde el menú View",
+                    titleEN: "Simplified / Advanced Context Menu Toggle in View Menu",
+                    summaryES: "En la parte superior del menú View podés elegir entre «Simplified Context Menu» (deja solo las acciones esenciales al hacer clic derecho y oculta las que ya tienen atajo de teclado) o «Advanced Context Menu» (todas las opciones disponibles).",
+                    summaryEN: "At the top of the View menu, switch between «Simplified Context Menu» (keeps only essential right-click actions and hides shortcut-covered items) and «Advanced Context Menu» (shows every option)."
+                ),
+                ReleaseNoteItem(
+                    id: "v5.1.0-dual-pane-preview-templates",
+                    icon: "rectangle.split.2x1",
+                    titleES: "Doble panel, Vista previa lateral y Plantillas en «+ Nuevo»",
+                    titleEN: "Dual-Pane Split View, Right Preview Pane & «+ New» Templates",
+                    summaryES: "Trabajá con dos carpetas lado a lado, activá el panel fijo de vista previa a la derecha y creá documentos Word, Excel, PowerPoint, Markdown, texto o carpetas de proyecto con un clic desde «+ Nuevo».",
+                    summaryEN: "Work with two folders side by side, toggle the fixed right-side preview pane, and create Word, Excel, PowerPoint, Markdown, text files, or project folders in one click from «+ New»."
+                ),
+                ReleaseNoteItem(
+                    id: "v5.1.0-folder-and-document-diff",
+                    icon: "arrow.left.arrow.right.square",
+                    titleES: "Comparador de carpetas y Comparador Visual KDiff de documentos",
+                    titleEN: "Folder Diff & Sync + KDiff Side-by-Side Document Diff",
+                    summaryES: "Compará dos carpetas para sincronizar cambios y compará dos documentos lado a lado estilo KDiff en una ventana redimensionable, con resaltado de diferencias, flechas para copiar líneas entre archivos (A ↔ B), navegación entre cambios y guardado directo o Guardar como… en ambos archivos.",
+                    summaryEN: "Compare two folders to sync changes, and compare two documents side by side (KDiff style) in a resizable window with inline highlights, line merge arrows (A ↔ B), next/prev diff navigation, and Save / Save As… for either file."
+                ),
+                ReleaseNoteItem(
+                    id: "v5.1.0-disk-analyzer-health-cleaner",
+                    icon: "chart.pie.fill",
+                    titleES: "Analizador visual de disco, Limpiador seguro y Salud del sistema",
+                    titleEN: "Interactive Disk Analyzer, Safe Cleaner & System Health Monitor",
+                    summaryES: "Explorá qué ocupa tu espacio con un gráfico circular interactivo estilo DaisyDisk, revisá los 100 archivos más grandes u olvidados, limpiá cachés seguras, vaciá la Papelera de archivos antiguos (+30 días) y monitoreá disco, memoria, CPU y temperatura.",
+                    summaryEN: "Explore what uses your storage with an interactive sunburst chart, find your top 100 largest or forgotten files, safely clean caches, purge Trash items older than 30 days, and monitor disk, RAM, CPU, and thermal status."
+                ),
+                ReleaseNoteItem(
+                    id: "v5.1.0-menubar-themes-privacy",
+                    icon: "menubar.rectangle",
+                    titleES: "Organizador y estilo de Barra de Menús, Temas visuales y Modo Privacidad",
+                    titleEN: "Menu Bar Organizer & Styling, App Themes & 1-Click Privacy Mode",
+                    summaryES: "Ocultá o mostrá íconos de la barra superior con perfiles automáticos (pantalla integrada o videollamadas), aplicá cápsulas flotantes o espaciado cómodo, elegí temas completos (Mica, Liquid Glass, OLED negro o Pastel) y ocultá nombres sensibles en un clic.",
+                    summaryEN: "Collapse and organize menu bar icons with automatic profiles (built-in display or video calls), customize bar style and icon spacing, pick full app themes (Mica, Liquid Glass, Pure OLED Black, Soft Pastel), and toggle Privacy Mode in one click."
+                ),
+                ReleaseNoteItem(
+                    id: "v5.1.0-office-formulas-pdf-redaction",
+                    icon: "function",
+                    titleES: "Fórmulas en vivo en planillas, Exportación PDF avanzada y Censura real en PDF",
+                    titleEN: "Live Spreadsheet Formulas, High-Fidelity PDF Export & True PDF Redaction",
+                    summaryES: "Las hojas de cálculo recalculan fórmulas en vivo (SUMA, PROMEDIO, SI, BUSCARV y más), podés exportar a PDF con ajuste de página automático y censurar información sensible en PDF eliminando el texto oculto de forma permanente.",
+                    summaryEN: "Spreadsheets recalculate formulas live (SUM, AVERAGE, IF, VLOOKUP, and more), export to properly paginated PDFs, and permanently redact sensitive PDF areas so hidden text can never be copied."
+                ),
+                ReleaseNoteItem(
+                    id: "v5.1.0-media-pro-tools",
+                    icon: "wand.and.stars",
+                    titleES: "Compresor por tamaño objetivo, Extractor de audio y Transcripción local",
+                    titleEN: "Target-Size Compressor, Audio Extractor & Local Transcription",
+                    summaryES: "Desde Acciones rápidas podés comprimir PDFs, imágenes o videos por debajo de un límite exacto en MB, extraer audio a M4A/WAV y transcribir grabaciones o videos localmente a texto (.txt) o subtítulos (.srt).",
+                    summaryEN: "From Quick Actions, compress PDFs, images, or videos under an exact MB limit, extract audio to M4A/WAV, and transcribe audio or video locally into text (.txt) or subtitles (.srt)."
+                ),
+                ReleaseNoteItem(
+                    id: "v5.1.0-notch-animations-profile-backup",
+                    icon: "sparkles",
+                    titleES: "Pomodoro y Espejo de cámara en el Notch, 4 escenas nuevas y Respaldo de perfil",
+                    titleEN: "Notch Pomodoro & Webcam Mirror, 4 New Animations & Profile Backup",
+                    summaryES: "Sumamos temporizador Pomodoro y espejo rápido de cámara al Notch, 4 nuevas animaciones de escritorio (Acuario, Gato en ventanas, Fuegos artificiales y Reactivo a la música) y exportación/importación completa de tu configuración en un archivo .mfeprofile.",
+                    summaryEN: "Added a Pomodoro focus timer and quick webcam mirror to the Notch, 4 new desktop animation scenes (Aquarium, Window Cat, Fireworks, and Music-Reactive), plus full settings export/import in a single .mfeprofile file."
+                )
+            ]
+        ),
+        ReleaseNoteSection(
             id: "v5.0.0-desktop-animations-suite-visual-crop-and-showcase",
             semanticVersion: "5.0.0",
             versionLabelES: "Versión 5.0.0 — Suite completa de Animaciones de escritorio, Recorte visual PNG/imágenes y mejoras multimedia",

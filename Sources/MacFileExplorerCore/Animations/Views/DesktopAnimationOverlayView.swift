@@ -71,6 +71,10 @@ public final class DesktopAnimationOverlayView: NSView {
                 drawAmbientStars(ctx: ctx, bounds: bounds, stars: engine.ambientStars, time: engine.elapsedTime, baseAlpha: 0.85)
             } else if scene == .clearSky && isNighttime(clockHour: engine.clockHour) {
                 drawAmbientStars(ctx: ctx, bounds: bounds, stars: engine.ambientStars, time: engine.elapsedTime, baseAlpha: 0.42)
+            } else if scene == .aquarium {
+                drawAquariumCaustics(ctx: ctx, bounds: bounds, time: engine.elapsedTime)
+            } else if scene == .musicReactive {
+                drawMusicReactiveEqualizer(ctx: ctx, bounds: bounds, time: engine.elapsedTime, bottomOffset: engine.bottomOffset)
             }
 
             if engine.lightningFlashAlpha > 0.005 {
@@ -2171,8 +2175,289 @@ public final class DesktopAnimationOverlayView: NSView {
 
             case .cursorParticle:
                 drawCursorParticle(ctx: ctx, p: p, alpha: alpha)
+
+            case .fish:
+                drawAquariumFish(ctx: ctx, p: p, alpha: alpha)
+
+            case .bubble:
+                drawWaterBubble(ctx: ctx, p: p, alpha: alpha)
+
+            case .windowCat:
+                drawWindowCat(ctx: ctx, p: p, alpha: alpha)
+
+            case .fireworkRocket:
+                drawFireworkRocket(ctx: ctx, p: p, alpha: alpha)
+
+            case .fireworkSpark:
+                drawFireworkSpark(ctx: ctx, p: p, alpha: alpha)
+
+            case .musicNote:
+                drawMusicNote(ctx: ctx, p: p, alpha: alpha)
             }
         }
+    }
+
+    // MARK: - Aquarium, Window Cat, Fireworks & Music-Reactive Vector Renderers
+
+    private func drawAquariumCaustics(ctx: CGContext, bounds: CGRect, time: CGFloat) {
+        ctx.saveGState()
+        for i in 0..<5 {
+            let frac = CGFloat(i) / 4.5 + 0.08
+            let sway = sin(time * 0.45 + CGFloat(i) * 1.3) * 38.0
+            let topX = bounds.width * frac + sway
+            let beamWidth: CGFloat = 58.0 + CGFloat(i % 2) * 26.0
+            let beamPath = CGMutablePath()
+            beamPath.move(to: CGPoint(x: topX - beamWidth * 0.35, y: bounds.height))
+            beamPath.addLine(to: CGPoint(x: topX + beamWidth * 0.35, y: bounds.height))
+            beamPath.addLine(to: CGPoint(x: topX + beamWidth * 1.15 + 40, y: bounds.height * 0.25))
+            beamPath.addLine(to: CGPoint(x: topX - beamWidth * 0.75 + 40, y: bounds.height * 0.25))
+            beamPath.closeSubpath()
+            ctx.addPath(beamPath)
+            ctx.setFillColor(red: 0.12, green: 0.78, blue: 0.96, alpha: 0.045 + 0.02 * sin(time * 0.9 + CGFloat(i)))
+            ctx.fillPath()
+        }
+        ctx.restoreGState()
+    }
+
+    private func drawMusicReactiveEqualizer(ctx: CGContext, bounds: CGRect, time: CGFloat, bottomOffset: CGFloat) {
+        ctx.saveGState()
+        let barCount = 36
+        let totalW = bounds.width * 0.72
+        let startX = (bounds.width - totalW) * 0.5
+        let gap: CGFloat = 5.0
+        let barW = max(4.0, (totalW - gap * CGFloat(barCount - 1)) / CGFloat(barCount))
+        let baseY = bottomOffset + 4.0
+
+        for i in 0..<barCount {
+            let fi = CGFloat(i)
+            let wave1 = abs(sin(time * 4.8 + fi * 0.42))
+            let wave2 = abs(cos(time * 7.2 - fi * 0.27))
+            let centerEnvelope = 1.0 - abs((fi / CGFloat(barCount - 1)) * 2.0 - 1.0) * 0.45
+            let barH = (12.0 + (wave1 * 0.6 + wave2 * 0.4) * 52.0) * centerEnvelope
+            let x = startX + fi * (barW + gap)
+            let t = fi / CGFloat(max(1, barCount - 1))
+            let r = 0.25 + 0.70 * t
+            let g = 0.85 - 0.45 * abs(t - 0.5) * 2.0
+            let b = 1.00 - 0.35 * t
+
+            let rect = CGRect(x: x, y: baseY, width: barW, height: barH)
+            let path = CGPath(roundedRect: rect, cornerWidth: barW * 0.45, cornerHeight: barW * 0.45, transform: nil)
+            ctx.addPath(path)
+            ctx.setFillColor(red: r, green: g, blue: b, alpha: 0.34)
+            ctx.fillPath()
+
+            // Bright peak cap
+            let capRect = CGRect(x: x, y: baseY + barH + 2.5, width: barW, height: 3.0)
+            ctx.setFillColor(red: min(1.0, r + 0.25), green: min(1.0, g + 0.25), blue: 1.0, alpha: 0.72)
+            ctx.fill(capRect)
+        }
+        ctx.restoreGState()
+    }
+
+    private func drawAquariumFish(ctx: CGContext, p: DesktopParticle, alpha: CGFloat) {
+        let s = p.size
+        let facingRight: CGFloat = p.vx >= 0 ? 1.0 : -1.0
+        let tailWag = sin(p.phase) * s * 0.22
+
+        ctx.saveGState()
+        ctx.translateBy(x: p.x, y: p.y)
+        ctx.scaleBy(x: facingRight, y: 1.0)
+
+        // Tail fin
+        let tail = CGMutablePath()
+        tail.move(to: CGPoint(x: -s * 0.58, y: 0))
+        tail.addLine(to: CGPoint(x: -s * 1.15, y: s * 0.46 + tailWag))
+        tail.addLine(to: CGPoint(x: -s * 0.96, y: tailWag * 0.4))
+        tail.addLine(to: CGPoint(x: -s * 1.15, y: -s * 0.46 + tailWag))
+        tail.closeSubpath()
+        ctx.addPath(tail)
+        ctx.setFillColor(red: min(1.0, p.r * 1.15), green: min(1.0, p.g * 0.92), blue: p.b, alpha: alpha * 0.88)
+        ctx.fillPath()
+
+        // Dorsal fin
+        let dorsal = CGMutablePath()
+        dorsal.move(to: CGPoint(x: -s * 0.32, y: s * 0.34))
+        dorsal.addQuadCurve(to: CGPoint(x: s * 0.24, y: s * 0.36), control: CGPoint(x: -s * 0.04, y: s * 0.78))
+        dorsal.closeSubpath()
+        ctx.addPath(dorsal)
+        ctx.setFillColor(red: p.r * 0.82, green: p.g * 0.82, blue: min(1.0, p.b * 1.1), alpha: alpha * 0.85)
+        ctx.fillPath()
+
+        // Main oval body
+        let bodyRect = CGRect(x: -s * 0.68, y: -s * 0.44, width: s * 1.42, height: s * 0.88)
+        ctx.setFillColor(red: p.r, green: p.g, blue: p.b, alpha: alpha)
+        ctx.fillEllipse(in: bodyRect)
+
+        // Clownfish / tropical accent stripes
+        if p.secondaryHint == 0 || p.secondaryHint == 2 {
+            ctx.saveGState()
+            ctx.addEllipse(in: bodyRect)
+            ctx.clip()
+            ctx.setFillColor(red: 1.0, green: 1.0, blue: 1.0, alpha: alpha * 0.86)
+            ctx.fill(CGRect(x: -s * 0.08, y: -s * 0.5, width: s * 0.18, height: s * 1.0))
+            ctx.fill(CGRect(x: -s * 0.42, y: -s * 0.5, width: s * 0.12, height: s * 1.0))
+            ctx.restoreGState()
+        }
+
+        // Specular gloss highlight
+        ctx.setFillColor(red: 1.0, green: 1.0, blue: 1.0, alpha: alpha * 0.26)
+        ctx.fillEllipse(in: CGRect(x: -s * 0.34, y: s * 0.08, width: s * 0.72, height: s * 0.22))
+
+        // Eye
+        let eyeX = s * 0.38
+        let eyeY = s * 0.10
+        ctx.setFillColor(red: 1.0, green: 1.0, blue: 1.0, alpha: alpha)
+        ctx.fillEllipse(in: CGRect(x: eyeX - s * 0.12, y: eyeY - s * 0.12, width: s * 0.24, height: s * 0.24))
+        ctx.setFillColor(red: 0.06, green: 0.08, blue: 0.12, alpha: alpha)
+        ctx.fillEllipse(in: CGRect(x: eyeX - s * 0.05, y: eyeY - s * 0.06, width: s * 0.13, height: s * 0.13))
+
+        ctx.restoreGState()
+    }
+
+    private func drawWaterBubble(ctx: CGContext, p: DesktopParticle, alpha: CGFloat) {
+        let r = p.size
+        ctx.saveGState()
+        ctx.translateBy(x: p.x, y: p.y)
+        ctx.setFillColor(red: 0.65, green: 0.94, blue: 1.0, alpha: alpha * 0.22)
+        ctx.fillEllipse(in: CGRect(x: -r, y: -r, width: r * 2, height: r * 2))
+        ctx.setStrokeColor(red: 0.80, green: 0.98, blue: 1.0, alpha: alpha * 0.85)
+        ctx.setLineWidth(1.0)
+        ctx.strokeEllipse(in: CGRect(x: -r, y: -r, width: r * 2, height: r * 2))
+        // Gloss dot
+        ctx.setFillColor(red: 1.0, green: 1.0, blue: 1.0, alpha: alpha * 0.92)
+        ctx.fillEllipse(in: CGRect(x: -r * 0.45, y: r * 0.15, width: r * 0.36, height: r * 0.36))
+        ctx.restoreGState()
+    }
+
+    private func drawWindowCat(ctx: CGContext, p: DesktopParticle, alpha: CGFloat) {
+        let s = p.size
+        let facingRight: CGFloat = p.vx >= 0 ? 1.0 : -1.0
+        let walkBounce = abs(sin(p.phase)) * 2.2
+        let tailSway = sin(p.phase * 0.7) * s * 0.26
+        let pawSwing = sin(p.phase) * s * 0.16
+
+        ctx.saveGState()
+        ctx.translateBy(x: p.x, y: p.y + walkBounce)
+        ctx.scaleBy(x: facingRight, y: 1.0)
+
+        // Swishing curved tail
+        ctx.setStrokeColor(red: p.r, green: p.g, blue: p.b, alpha: alpha)
+        ctx.setLineWidth(max(2.6, s * 0.16))
+        ctx.setLineCap(.round)
+        ctx.move(to: CGPoint(x: -s * 0.55, y: s * 0.46))
+        ctx.addQuadCurve(
+            to: CGPoint(x: -s * 0.92 + tailSway, y: s * 1.12),
+            control: CGPoint(x: -s * 0.96, y: s * 0.58)
+        )
+        ctx.strokePath()
+
+        // Walking paws
+        ctx.setFillColor(red: p.r * 0.86, green: p.g * 0.86, blue: p.b * 0.86, alpha: alpha)
+        ctx.fillEllipse(in: CGRect(x: -s * 0.46 - pawSwing, y: 0, width: s * 0.24, height: s * 0.30))
+        ctx.fillEllipse(in: CGRect(x: s * 0.18 + pawSwing, y: 0, width: s * 0.24, height: s * 0.30))
+
+        // Body
+        ctx.setFillColor(red: p.r, green: p.g, blue: p.b, alpha: alpha)
+        ctx.fillEllipse(in: CGRect(x: -s * 0.62, y: s * 0.16, width: s * 1.12, height: s * 0.64))
+
+        // Head
+        let headCX = s * 0.42
+        let headCY = s * 0.74
+        let headR = s * 0.36
+        ctx.fillEllipse(in: CGRect(x: headCX - headR, y: headCY - headR, width: headR * 2, height: headR * 2))
+
+        // Pointy cat ears
+        let leftEar = CGMutablePath()
+        leftEar.move(to: CGPoint(x: headCX - headR * 0.72, y: headCY + headR * 0.45))
+        leftEar.addLine(to: CGPoint(x: headCX - headR * 0.42, y: headCY + headR * 1.38))
+        leftEar.addLine(to: CGPoint(x: headCX - headR * 0.04, y: headCY + headR * 0.78))
+        leftEar.closeSubpath()
+        ctx.addPath(leftEar)
+        ctx.fillPath()
+
+        let rightEar = CGMutablePath()
+        rightEar.move(to: CGPoint(x: headCX + headR * 0.06, y: headCY + headR * 0.78))
+        rightEar.addLine(to: CGPoint(x: headCX + headR * 0.46, y: headCY + headR * 1.38))
+        rightEar.addLine(to: CGPoint(x: headCX + headR * 0.76, y: headCY + headR * 0.42))
+        rightEar.closeSubpath()
+        ctx.addPath(rightEar)
+        ctx.fillPath()
+
+        // Cute eyes & pink nose
+        ctx.setFillColor(red: 0.98, green: 0.94, blue: 0.35, alpha: alpha)
+        ctx.fillEllipse(in: CGRect(x: headCX + headR * 0.14, y: headCY + headR * 0.02, width: s * 0.13, height: s * 0.13))
+        ctx.setFillColor(red: 0.08, green: 0.08, blue: 0.10, alpha: alpha)
+        ctx.fillEllipse(in: CGRect(x: headCX + headR * 0.22, y: headCY + headR * 0.05, width: s * 0.06, height: s * 0.09))
+        ctx.setFillColor(red: 1.0, green: 0.62, blue: 0.68, alpha: alpha)
+        ctx.fillEllipse(in: CGRect(x: headCX + headR * 0.72, y: headCY - headR * 0.16, width: s * 0.10, height: s * 0.08))
+
+        ctx.restoreGState()
+    }
+
+    private func drawFireworkRocket(ctx: CGContext, p: DesktopParticle, alpha: CGFloat) {
+        ctx.saveGState()
+        let tailX = p.x - p.vx * 0.065
+        let tailY = p.y - p.vy * 0.065
+        ctx.setStrokeColor(red: 1.0, green: 0.88, blue: 0.55, alpha: alpha * 0.85)
+        ctx.setLineWidth(max(1.8, p.size * 0.65))
+        ctx.setLineCap(.round)
+        ctx.move(to: CGPoint(x: tailX, y: tailY))
+        ctx.addLine(to: CGPoint(x: p.x, y: p.y))
+        ctx.strokePath()
+        drawRadialGlow(ctx: ctx, center: CGPoint(x: p.x, y: p.y), radius: p.size * 3.0, r: p.r, g: p.g, b: p.b, centerAlpha: alpha * 0.9)
+        ctx.restoreGState()
+    }
+
+    private func drawFireworkSpark(ctx: CGContext, p: DesktopParticle, alpha: CGFloat) {
+        ctx.saveGState()
+        let twinkle = 0.68 + 0.32 * sin(p.phase)
+        let a = alpha * twinkle
+        let tailX = p.x - p.vx * 0.085
+        let tailY = p.y - p.vy * 0.085
+        ctx.setStrokeColor(red: p.r, green: p.g, blue: p.b, alpha: a * 0.88)
+        ctx.setLineWidth(max(1.4, p.size * 0.55))
+        ctx.setLineCap(.round)
+        ctx.move(to: CGPoint(x: tailX, y: tailY))
+        ctx.addLine(to: CGPoint(x: p.x, y: p.y))
+        ctx.strokePath()
+
+        ctx.setFillColor(red: 1.0, green: 1.0, blue: 1.0, alpha: a)
+        let dotR = p.size * 0.45
+        ctx.fillEllipse(in: CGRect(x: p.x - dotR, y: p.y - dotR, width: dotR * 2, height: dotR * 2))
+        ctx.restoreGState()
+    }
+
+    private func drawMusicNote(ctx: CGContext, p: DesktopParticle, alpha: CGFloat) {
+        let s = p.size
+        let pulse = 0.88 + 0.18 * sin(p.phase * 1.4)
+        let r = s * pulse
+
+        ctx.saveGState()
+        ctx.translateBy(x: p.x, y: p.y)
+        drawRadialGlow(ctx: ctx, center: .zero, radius: r * 1.4, r: p.r, g: p.g, b: p.b, centerAlpha: alpha * 0.38)
+
+        ctx.setFillColor(red: p.r, green: p.g, blue: p.b, alpha: alpha)
+        ctx.setStrokeColor(red: p.r, green: p.g, blue: p.b, alpha: alpha)
+        ctx.setLineWidth(max(1.8, r * 0.14))
+        ctx.setLineCap(.round)
+
+        // First notehead + stem
+        ctx.fillEllipse(in: CGRect(x: -r * 0.42, y: -r * 0.35, width: r * 0.46, height: r * 0.34))
+        ctx.move(to: CGPoint(x: -r * 0.02, y: -r * 0.18))
+        ctx.addLine(to: CGPoint(x: -r * 0.02, y: r * 0.68))
+
+        if p.secondaryHint == 0 {
+            // Single eighth note flag
+            ctx.addQuadCurve(to: CGPoint(x: r * 0.44, y: r * 0.25), control: CGPoint(x: r * 0.40, y: r * 0.56))
+            ctx.strokePath()
+        } else {
+            // Beamed double eighth note (♫)
+            ctx.addLine(to: CGPoint(x: r * 0.56, y: r * 0.82))
+            ctx.addLine(to: CGPoint(x: r * 0.56, y: -r * 0.02))
+            ctx.strokePath()
+            ctx.fillEllipse(in: CGRect(x: r * 0.16, y: -r * 0.20, width: r * 0.46, height: r * 0.34))
+        }
+        ctx.restoreGState()
     }
 
     private func drawSnowCrystal(

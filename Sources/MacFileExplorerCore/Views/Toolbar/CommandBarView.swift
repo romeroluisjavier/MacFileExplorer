@@ -48,11 +48,12 @@ public struct CommandBarView: View {
 
             commandDivider
 
-            // 3. Menús Ordenar y Ver + Conmutador rápido de iconos sin desbordamiento
+            // 3. Menús Ordenar y Ver + Conmutador rápido de iconos + Doble Panel + Vista previa lateral
             HStack(spacing: 6) {
                 sortMenu
                 viewOptionsMenu
                 compactViewModeToggle
+                paneLayoutButtons
             }
 
             Spacer(minLength: 8)
@@ -157,10 +158,12 @@ public struct CommandBarView: View {
 
             Divider()
 
-            Button {
-                viewModel.createNewTextFile()
-            } label: {
-                Label(loc.text(es: "Documento de texto (.txt)", en: "Text Document (.txt)"), systemImage: "doc.badge.plus")
+            ForEach(NewItemTemplateKind.allCases) { tpl in
+                Button {
+                    viewModel.createNewTemplate(tpl)
+                } label: {
+                    Label(tpl.localizedTitle(using: loc), systemImage: tpl.systemImage)
+                }
             }
         } label: {
             HStack(spacing: 6) {
@@ -443,6 +446,51 @@ public struct CommandBarView: View {
                 .buttonStyle(.plain)
                 .help(loc.viewModeTitle(mode))
             }
+        }
+        .padding(2)
+        .background(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(Color.primary.opacity(0.04))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+        )
+    }
+
+    private var paneLayoutButtons: some View {
+        HStack(spacing: 2) {
+            Button {
+                viewModel.isDualPaneEnabled.toggle()
+            } label: {
+                Image(systemName: "rectangle.split.2x1")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(viewModel.isDualPaneEnabled ? Color.accentColor : Color.primary)
+                    .frame(width: 26, height: 22)
+                    .background(
+                        RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                            .fill(viewModel.isDualPaneEnabled ? Color.accentColor.opacity(0.16) : Color.clear)
+                    )
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(loc.text(es: "Vista de Doble Panel (Dividir carpeta)", en: "Dual-Pane Split View"))
+
+            Button {
+                viewModel.isInlinePreviewPaneVisible.toggle()
+            } label: {
+                Image(systemName: "sidebar.right")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(viewModel.isInlinePreviewPaneVisible ? Color.accentColor : Color.primary)
+                    .frame(width: 26, height: 22)
+                    .background(
+                        RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                            .fill(viewModel.isInlinePreviewPaneVisible ? Color.accentColor.opacity(0.16) : Color.clear)
+                    )
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(loc.text(es: "Panel de Vista Previa lateral", en: "Preview Pane"))
         }
         .padding(2)
         .background(

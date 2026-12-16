@@ -889,12 +889,19 @@ public final class LocalizationManager: NSObject, NSMenuDelegate {
 
     // MARK: - Iconos Representativos en la Barra de Menús (`NSMenuItem`)
 
+    private static var symbolImageCache: [String: NSImage] = [:]
+    private static let defaultMenuSymbolConfig = NSImage.SymbolConfiguration(pointSize: 13, weight: .regular)
+
     public static func symbolImage(named symbolName: String) -> NSImage? {
-        let config = NSImage.SymbolConfiguration(pointSize: 13, weight: .regular)
+        if let cached = symbolImageCache[symbolName] {
+            return cached
+        }
         guard let image = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil) else {
             return nil
         }
-        return image.withSymbolConfiguration(config)
+        let configured = image.withSymbolConfiguration(defaultMenuSymbolConfig) ?? image
+        symbolImageCache[symbolName] = configured
+        return configured
     }
 
     public static func applyIconToMenuItem(_ item: NSMenuItem, parentMenuTitle: String = "") {

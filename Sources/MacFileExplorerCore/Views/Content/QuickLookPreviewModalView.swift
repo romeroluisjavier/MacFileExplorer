@@ -1156,9 +1156,9 @@ public struct QuickLookPreviewModalView: View {
 
                     mediaToolbarButton(
                         icon: "speaker.slash",
-                        title: loc.text(es: "Silenciar", en: "Mute"),
+                        title: loc.text(es: "Sacar sonido (Mute)", en: "Remove Audio (Mute)"),
                         help: loc.text(
-                            es: "Eliminar pista de audio y guardar copia silenciosa",
+                            es: "Eliminar pista de audio y guardar copia sin sonido",
                             en: "Remove audio track and save a muted copy"
                         ),
                         disabled: isRunningQuickAction
@@ -1170,6 +1170,25 @@ public struct QuickLookPreviewModalView: View {
                         ) {
                             let muted = try await QuickActionsService.removeAudioFromVideos([targetURL])
                             await viewModel.reloadDirectoryAndSelect(muted, startRenameOn: nil)
+                        }
+                    }
+
+                    mediaToolbarButton(
+                        icon: "waveform",
+                        title: loc.text(es: "Extraer audio (M4A)", en: "Extract Audio (M4A)"),
+                        help: loc.text(
+                            es: "Extraer la pista de audio del video a un archivo .m4a",
+                            en: "Extract the video's audio track to an .m4a file"
+                        ),
+                        disabled: isRunningQuickAction
+                    ) {
+                        let targetURL = item.url
+                        runMediaQuickAction(
+                            statusText: loc.text(es: "Extrayendo audio…", en: "Extracting audio…"),
+                            successText: loc.text(es: "Audio M4A guardado", en: "M4A audio saved")
+                        ) {
+                            let audioURL = try await MediaProToolsService.extractOrConvertAudio(sourceURL: targetURL, format: .m4a)
+                            await viewModel.reloadDirectoryAndSelect([audioURL], startRenameOn: nil)
                         }
                     }
 

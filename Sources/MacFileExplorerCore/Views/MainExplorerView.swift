@@ -3,10 +3,13 @@ import SwiftUI
 /// Vista raíz del Explorador de Archivos (layout Windows 11 Explorer + estética nativa macOS).
 public struct MainExplorerView: View {
     @ViewState private var viewModel: ExplorerViewModel
+    @ViewState private var secondaryViewModel: ExplorerViewModel = ExplorerViewModel()
     @Bindable private var slackPrefs: SlackPreferences = .shared
     @Bindable private var monthlySupportManager: MonthlySupportCheckManager = .shared
     @Bindable private var appShortcutPrefs: AppShortcutPreferences = .shared
     @Bindable private var onboardingManager: AppOnboardingManager = .shared
+    @Bindable private var themePrefs: AppThemePreferences = .shared
+    @Bindable private var privacyManager: PrivacyPresentationManager = .shared
     @Environment(\.colorScheme) private var colorScheme
 
     private var loc: LocalizationManager { LocalizationManager.shared }
@@ -21,6 +24,27 @@ public struct MainExplorerView: View {
                 // 1. Barra Superior Nivel 1: Command Bar (Nuevo, Cortar, Copiar, Pegar, Renombrar, Eliminar, Ordenar, Vista)
                 CommandBarView(viewModel: viewModel)
                     .tourTarget(InteractiveTourTargetID.commandBar)
+
+                if privacyManager.isPrivacyModeActive {
+                    HStack(spacing: 8) {
+                        Image(systemName: "eye.slash.fill")
+                            .foregroundStyle(.orange)
+                        Text(loc.text(
+                            es: "Modo Privacidad / Presentación activo — Animaciones pausadas e íconos ocultos",
+                            en: "Privacy / Presentation Mode active — Animations paused & secondary icons hidden"
+                        ))
+                        .font(.system(size: 11.5, weight: .semibold))
+                        Spacer()
+                        Button(loc.text(es: "Restaurar", en: "Restore")) {
+                            privacyManager.deactivate()
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 5)
+                    .background(Color.orange.opacity(0.12))
+                }
 
                 Divider()
 
@@ -99,6 +123,9 @@ public struct MainExplorerView: View {
             }
         }
         .animation(.spring(response: 0.30, dampingFraction: 0.86), value: onboardingManager.isTourActive)
+        .background(themePrefs.backgroundTint(for: colorScheme))
+        .tint(themePrefs.resolvedAccentColor)
+        .preferredColorScheme(themePrefs.preset.preferredColorScheme)
         .navigationTitle(viewModel.currentFolderTitle)
         .explorerKeyboardShortcuts(viewModel: viewModel)
         .background {
@@ -116,6 +143,7 @@ public struct MainExplorerView: View {
         .onAppear {
             MouseNavigationManager.shared.installIfNeeded()
             ClipboardHistoryManager.shared.installIfNeeded()
+            MenuBarOrganizerManager.shared.startIfNeeded()
             ExplorerWindowRegistry.shared.lastActiveViewModel = viewModel
             monthlySupportManager.scheduleStartupEvaluationIfNeeded()
         }
@@ -146,12 +174,35 @@ public struct MainExplorerView: View {
                 QuickActionVideoConvertModalView(viewModel: viewModel, targetURLs: urls)
             case .videoTrim(let url):
                 QuickActionVideoTrimModalView(viewModel: viewModel, targetURL: url)
+            case .mediaPro(let mode):
+                MediaProActionModalView(
+                    mode: mode,
+                    onCompleted: { createdURLs in
+                        viewModel.mediaProActionMode = nil
+                        Task { @MainActor in
+                            await viewModel.reloadDirectoryAndSelect(createdURLs, startRenameOn: nil)
+                        }
+                    },
+                    onClose: {
+                        viewModel.mediaProActionMode = nil
+                    }
+                )
             case .duplicateFinder:
                 DuplicateFinderModalView(viewModel: viewModel)
             case .hiddenCacheManager:
                 HiddenCacheManagerModalView(viewModel: viewModel)
             case .permanentDelete(let req):
                 PermanentDeleteConfirmModalView(viewModel: viewModel, request: req)
+            case .folderDiff(let req):
+                FolderDiffSyncModalView(viewModel: viewModel, initialLeft: req.left, initialRight: req.right)
+            case .documentDiff(let req):
+                DocumentDiffModalView(leftURL: req.left, rightURL: req.right)
+            case .diskAnalyzer(let url, let tabRaw):
+                DiskAnalyzerModalView(
+                    viewModel: viewModel,
+                    initialURL: url,
+                    initialTab: tabRaw.flatMap(DiskAnalyzerTab.init(rawValue:)) ?? .sunburst
+                )
             }
         }
         .focusedSceneValue(\.explorerViewModel, viewModel)
@@ -164,9 +215,13 @@ public struct MainExplorerView: View {
         case imageConvert([URL])
         case videoConvert([URL])
         case videoTrim(URL)
+        case mediaPro(MediaProActionMode)
         case duplicateFinder
         case hiddenCacheManager
         case permanentDelete(ExplorerViewModel.PendingPermanentDeleteRequest)
+        case folderDiff(ExplorerViewModel.FolderDiffRequest)
+        case documentDiff(ExplorerViewModel.DocumentDiffRequest)
+        case diskAnalyzer(URL, String?)
 
         var id: String {
             switch self {
@@ -176,9 +231,13 @@ public struct MainExplorerView: View {
             case .imageConvert(let urls): return "imageConvert-\(urls.count)"
             case .videoConvert(let urls): return "videoConvert-\(urls.count)"
             case .videoTrim(let url): return "videoTrim-\(url.absoluteString)"
+            case .mediaPro(let mode): return "mediaPro-\(mode.id)"
             case .duplicateFinder: return "duplicateFinder"
             case .hiddenCacheManager: return "hiddenCacheManager"
             case .permanentDelete(let req): return "permanentDelete-\(req.urls.count)"
+            case .folderDiff(let req): return "folderDiff-\(req.id.uuidString)"
+            case .documentDiff(let req): return "documentDiff-\(req.id.uuidString)"
+            case .diskAnalyzer(let url, let tab): return "diskAnalyzer-\(url.absoluteString)-\(tab ?? "")"
             }
         }
     }
@@ -192,9 +251,15 @@ public struct MainExplorerView: View {
                 if let urls = viewModel.quickActionImageConvertURLs { return .imageConvert(urls) }
                 if let urls = viewModel.quickActionVideoConvertURLs { return .videoConvert(urls) }
                 if let url = viewModel.quickActionVideoTrimURL { return .videoTrim(url) }
+                if let mode = viewModel.mediaProActionMode { return .mediaPro(mode) }
                 if viewModel.isDuplicateFinderPresented { return .duplicateFinder }
                 if viewModel.isHiddenCacheManagerPresented { return .hiddenCacheManager }
                 if let req = viewModel.pendingPermanentDelete { return .permanentDelete(req) }
+                if let req = viewModel.folderDiffRequest { return .folderDiff(req) }
+                if let req = viewModel.documentDiffRequest { return .documentDiff(req) }
+                if viewModel.isDiskAnalyzerPresented {
+                    return .diskAnalyzer(viewModel.diskAnalyzerInitialURL ?? viewModel.currentDirectoryURL, viewModel.diskAnalyzerInitialTabRaw)
+                }
                 return nil
             },
             set: { newValue in
@@ -205,9 +270,13 @@ public struct MainExplorerView: View {
                     viewModel.quickActionImageConvertURLs = nil
                     viewModel.quickActionVideoConvertURLs = nil
                     viewModel.quickActionVideoTrimURL = nil
+                    viewModel.mediaProActionMode = nil
                     viewModel.isDuplicateFinderPresented = false
                     viewModel.isHiddenCacheManagerPresented = false
                     viewModel.pendingPermanentDelete = nil
+                    viewModel.folderDiffRequest = nil
+                    viewModel.documentDiffRequest = nil
+                    viewModel.isDiskAnalyzerPresented = false
                 }
             }
         )
@@ -219,8 +288,109 @@ public struct MainExplorerView: View {
     private var mainContentArea: some View {
         if viewModel.isShowingClipboardHistory {
             ClipboardHistoryMainView(viewModel: viewModel)
+        } else if viewModel.isDualPaneEnabled || viewModel.isInlinePreviewPaneVisible {
+            HSplitView {
+                folderExplorerContentArea
+                    .frame(minWidth: 320, maxWidth: .infinity, maxHeight: .infinity)
+
+                if viewModel.isDualPaneEnabled {
+                    dualPaneSecondaryColumn
+                        .frame(minWidth: 300, maxWidth: .infinity, maxHeight: .infinity)
+                }
+
+                if viewModel.isInlinePreviewPaneVisible {
+                    InlinePreviewPaneView(viewModel: viewModel)
+                        .frame(minWidth: 280, idealWidth: 360, maxWidth: 620, maxHeight: .infinity)
+                }
+            }
         } else {
             folderExplorerContentArea
+        }
+    }
+
+    private var dualPaneSecondaryColumn: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 6) {
+                Button {
+                    secondaryViewModel.goBack()
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 11, weight: .semibold))
+                }
+                .buttonStyle(.borderless)
+                .disabled(!secondaryViewModel.canGoBack)
+
+                Button {
+                    secondaryViewModel.goUp()
+                } label: {
+                    Image(systemName: "arrow.up")
+                        .font(.system(size: 11, weight: .semibold))
+                }
+                .buttonStyle(.borderless)
+
+                Text(secondaryViewModel.currentDirectoryURL.path(percentEncoded: false))
+                    .font(.system(size: 11.5, weight: .medium))
+                    .lineLimit(1)
+                    .truncationMode(.head)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                Button {
+                    copySelectedBetweenPanes(from: viewModel, to: secondaryViewModel)
+                } label: {
+                    Image(systemName: "arrow.right.doc.on.clipboard")
+                        .font(.system(size: 11.5))
+                }
+                .buttonStyle(.borderless)
+                .disabled(viewModel.selectedItems.isEmpty)
+                .help(loc.text(es: "Copiar seleccionados al panel derecho", en: "Copy selected items to right pane"))
+
+                Button {
+                    viewModel.folderDiffRequest = ExplorerViewModel.FolderDiffRequest(
+                        left: viewModel.currentDirectoryURL,
+                        right: secondaryViewModel.currentDirectoryURL
+                    )
+                } label: {
+                    Image(systemName: "arrow.triangle.2.circlepath")
+                        .font(.system(size: 11.5))
+                }
+                .buttonStyle(.borderless)
+                .help(loc.text(es: "Comparar y sincronizar ambos paneles", en: "Compare & sync both panes"))
+
+                Button {
+                    viewModel.isDualPaneEnabled = false
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.borderless)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(.bar)
+
+            Divider()
+
+            FileDetailsTableView(viewModel: secondaryViewModel)
+        }
+        .onAppear {
+            if secondaryViewModel.displayedItems.isEmpty && !secondaryViewModel.isLoading {
+                secondaryViewModel.navigate(to: viewModel.currentDirectoryURL)
+            }
+        }
+    }
+
+    private func copySelectedBetweenPanes(from source: ExplorerViewModel, to dest: ExplorerViewModel) {
+        let urls = source.selectedItems.map(\.url)
+        guard !urls.isEmpty else { return }
+        let targetDir = dest.currentDirectoryURL
+        Task {
+            let fm = FileManager.default
+            for url in urls {
+                let target = targetDir.appendingPathComponent(url.lastPathComponent)
+                try? fm.copyItem(at: url, to: target)
+            }
+            dest.refresh(preservingSelection: true)
         }
     }
 
@@ -253,39 +423,43 @@ public struct MainExplorerView: View {
                 Label(loc.text(es: "Nuevo documento de texto", en: "New Text Document"), systemImage: "doc.badge.plus")
             }
 
-            Divider()
+            if !ContextMenuStylePreferences.shared.isSimplified {
+                Divider()
 
-            Button {
-                viewModel.pasteItems()
-            } label: {
-                Label(loc.text(es: "Pegar", en: "Paste"), systemImage: "doc.on.clipboard")
-            }
-            .disabled(!viewModel.canPaste)
+                Button {
+                    viewModel.pasteItems()
+                } label: {
+                    Label(loc.text(es: "Pegar", en: "Paste"), systemImage: "doc.on.clipboard")
+                }
+                .disabled(!viewModel.canPaste)
 
-            Button {
-                viewModel.selectAll()
-            } label: {
-                Label(loc.text(es: "Seleccionar todo", en: "Select all"), systemImage: "checkmark.rectangle.stack")
-            }
+                Button {
+                    viewModel.selectAll()
+                } label: {
+                    Label(loc.text(es: "Seleccionar todo", en: "Select all"), systemImage: "checkmark.rectangle.stack")
+                }
 
-            Button {
-                viewModel.refresh(preservingSelection: true)
-            } label: {
-                Label(loc.text(es: "Actualizar", en: "Refresh"), systemImage: "arrow.clockwise")
-            }
+                Button {
+                    viewModel.refresh(preservingSelection: true)
+                } label: {
+                    Label(loc.text(es: "Actualizar", en: "Refresh"), systemImage: "arrow.clockwise")
+                }
 
-            Divider()
+                Divider()
 
-            Toggle(isOn: $viewModel.showHiddenFiles) {
-                Label(loc.text(es: "Mostrar archivos ocultos", en: "Show hidden files"), systemImage: "eye")
-            }
+                Toggle(isOn: $viewModel.showHiddenFiles) {
+                    Label(loc.text(es: "Mostrar archivos ocultos", en: "Show hidden files"), systemImage: "eye")
+                }
 
-            Divider()
+                Divider()
 
-            Button {
-                viewModel.openTerminal(at: viewModel.currentDirectoryURL)
-            } label: {
-                Label(loc.text(es: "Abrir Terminal aquí...", en: "Open Terminal here..."), systemImage: "terminal")
+                Button {
+                    viewModel.openTerminal(at: viewModel.currentDirectoryURL)
+                } label: {
+                    Label(loc.text(es: "Abrir Terminal aquí...", en: "Open Terminal here..."), systemImage: "terminal")
+                }
+            } else {
+                Divider()
             }
 
             Button {

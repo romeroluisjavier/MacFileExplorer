@@ -19,6 +19,12 @@ public enum DesktopParticleKind: Int, Sendable, Equatable {
     case smoke
     case sparkle
     case cursorParticle
+    case fish
+    case bubble
+    case windowCat
+    case fireworkRocket
+    case fireworkSpark
+    case musicNote
 }
 
 public struct DesktopParticle: Sendable {
@@ -881,6 +887,8 @@ public final class DesktopAnimationPhysicsEngine {
     public private(set) var cursorFireflies: [OrbitingFirefly] = []
     public private(set) var snowplough: SnowploughState?
     public private(set) var toyStates: [DesktopAnimationToyKind: DesktopToyRuntimeState] = [:]
+    private var draggedToyKind: DesktopAnimationToyKind? = nil
+    private var toyDragOffsetX: CGFloat = 0
     public private(set) var foxPawprints: [FoxPawprint] = []
     public private(set) var cargoContainers: [CargoContainerState] = []
     public private(set) var cargoShards: [CargoContainerShard] = []
@@ -1188,7 +1196,8 @@ public final class DesktopAnimationPhysicsEngine {
         prefs: DesktopAnimationsPreferences,
         clockHour: Double,
         allowDesktopToys: Bool = true,
-        allowGlobalEffects: Bool = true
+        allowGlobalEffects: Bool = true,
+        isRightMouseDown: Bool = false
     ) {
         let dt = min(max(rawDt, 1.0 / 240.0), 1.0 / 20.0)
         guard newBounds.width > 10 && newBounds.height > 10 else { return }
@@ -1280,7 +1289,8 @@ public final class DesktopAnimationPhysicsEngine {
             mouseLocation: mouseLocation,
             mouseVelocity: mouseVelocity,
             prefs: prefs,
-            allowDesktopToys: allowDesktopToys
+            allowDesktopToys: allowDesktopToys,
+            isRightMouseDown: isRightMouseDown
         )
 
         // 10. Spawn continuous weather particles (only when weather is enabled)
@@ -1368,6 +1378,14 @@ public final class DesktopAnimationPhysicsEngine {
             seedCount = min(28, targetMax / 4)
         case .fireflies:
             seedCount = min(36, targetMax / 3)
+        case .aquarium:
+            seedCount = min(22, targetMax / 4)
+        case .windowCat:
+            seedCount = 5
+        case .fireworks:
+            seedCount = 3
+        case .musicReactive:
+            seedCount = min(18, targetMax / 4)
         default:
             seedCount = min(85, Int(Double(targetMax) * 0.36))
         }
@@ -1971,6 +1989,10 @@ public final class DesktopAnimationPhysicsEngine {
             case .digitalRain: return .digitalRain
             case .aurora: return .aurora
             case .clearSky: return .starlight
+            case .aquarium: return .rain
+            case .windowCat: return .petals
+            case .fireworks: return .confetti
+            case .musicReactive: return .aurora
             }
         }
         if prefs.isFormula1Enabled {
@@ -3053,7 +3075,8 @@ public final class DesktopAnimationPhysicsEngine {
         mouseLocation: CGPoint?,
         mouseVelocity: CGVector,
         prefs: DesktopAnimationsPreferences,
-        allowDesktopToys: Bool
+        allowDesktopToys: Bool,
+        isRightMouseDown: Bool
     ) {
         guard allowDesktopToys, prefs.desktopToysEnabled, !prefs.enabledToys.isEmpty else {
             if !toyStates.isEmpty {
@@ -3095,6 +3118,49 @@ public final class DesktopAnimationPhysicsEngine {
 
         let mouseSpeed = hypot(mouseVelocity.dx, mouseVelocity.dy)
 
+        // Right-click & drag any Desktop Toy left/right to reposition it on screen
+        if isRightMouseDown, let mouse = mouseLocation {
+            if draggedToyKind == nil {
+                var bestKind: DesktopAnimationToyKind? = nil
+                var bestDist: CGFloat = 76
+                for kind in enabled {
+                    guard let st = toyStates[kind] else { continue }
+                    let hitRadius: CGFloat = (kind == .cargoShip) ? 92 : 62
+                    let dx = abs(mouse.x - st.x)
+                    if dx < hitRadius && mouse.y >= st.y - 24 && mouse.y <= st.y + 108 && dx < bestDist {
+                        bestDist = dx
+                        bestKind = kind
+                    }
+                }
+                if let hitKind = bestKind, let hitState = toyStates[hitKind] {
+                    draggedToyKind = hitKind
+                    toyDragOffsetX = hitState.x - mouse.x
+                }
+            }
+
+            if let activeKind = draggedToyKind, var activeState = toyStates[activeKind] {
+                let prevX = activeState.x
+                let clampedX = max(36, min(bounds.width - 36, mouse.x + toyDragOffsetX))
+                activeState.x = clampedX
+                activeState.interactionEnergy = 0.85
+                if activeKind == .fox {
+                    if abs(clampedX - prevX) > 0.5 {
+                        activeState.facingRight = (clampedX >= prevX)
+                    }
+                    activeState.vx = 0
+                } else if activeKind == .cargoShip {
+                    let deltaX = clampedX - prevX
+                    for i in cargoContainers.indices {
+                        cargoContainers[i].x += deltaX
+                    }
+                }
+                toyStates[activeKind] = activeState
+                prefs.setNormalizedXPosition(clampedX / max(1, bounds.width), for: activeKind)
+            }
+        } else {
+            draggedToyKind = nil
+        }
+
         for kind in enabled {
             guard var state = toyStates[kind] else { continue }
             state.animPhase += dt * 3.0
@@ -3103,7 +3169,8 @@ public final class DesktopAnimationPhysicsEngine {
 
             switch kind {
             case .pineTree:
-                state.x = bounds.width * 0.12
+                let normX = prefs.normalizedXPosition(for: .pineTree) ?? 0.12
+                state.x = max(36, min(bounds.width - 36, bounds.width * normX))
                 state.y = bottomOffset + min(10, bottomDrift.height(atX: state.x) * 0.35)
 
                 // Mouse brush sways the pine tree & shakes off snow + golden sparkles
@@ -3148,7 +3215,8 @@ public final class DesktopAnimationPhysicsEngine {
                 state.wobbleAngle = max(-0.34, min(0.34, state.wobbleAngle + state.wobbleVelocity * dt))
 
             case .lantern:
-                state.x = bounds.width * 0.24
+                let normX = prefs.normalizedXPosition(for: .lantern) ?? 0.24
+                state.x = max(36, min(bounds.width - 36, bounds.width * normX))
                 state.y = bottomOffset + min(10, bottomDrift.height(atX: state.x) * 0.35)
 
                 // Hanging lantern swings like a real pendulum and releases golden sparks when brushed!
@@ -3194,7 +3262,8 @@ public final class DesktopAnimationPhysicsEngine {
                 state.wobbleAngle = max(-0.58, min(0.58, state.wobbleAngle + state.wobbleVelocity * dt))
 
             case .cabin:
-                state.x = bounds.width * 0.88
+                let normX = prefs.normalizedXPosition(for: .cabin) ?? 0.88
+                state.x = max(36, min(bounds.width - 36, bounds.width * normX))
                 state.y = bottomOffset + min(10, bottomDrift.height(atX: state.x) * 0.35)
 
                 // Hovering or brushing the cabin warms up its glowing windows, gently bounces & puffs extra chimney smoke!
@@ -3289,7 +3358,8 @@ public final class DesktopAnimationPhysicsEngine {
                 }
 
             case .snowman:
-                state.x = bounds.width * 0.75
+                let normX = prefs.normalizedXPosition(for: .snowman) ?? 0.75
+                state.x = max(36, min(bounds.width - 36, bounds.width * normX))
                 state.y = bottomOffset + min(10, bottomDrift.height(atX: state.x) * 0.35)
 
                 // React with playful damped harmonic wobble & snowflake burst when mouse brushes near
@@ -3412,9 +3482,10 @@ public final class DesktopAnimationPhysicsEngine {
                 state.y = bottomOffset + min(14, bottomDrift.height(atX: state.x) * 0.45)
 
             case .cargoShip:
-                let homeX = bounds.width * 0.54
+                let normX = prefs.normalizedXPosition(for: .cargoShip) ?? 0.54
+                let homeX = max(36, min(bounds.width - 36, bounds.width * normX))
                 // Gentle ocean tide sway & vertical heave
-                state.x = homeX + sin(elapsedTime * 0.55) * 14.0
+                state.x = (draggedToyKind == .cargoShip) ? homeX : (homeX + sin(elapsedTime * 0.55) * 14.0)
                 state.y = bottomOffset + 2.0 + sin(elapsedTime * 2.1) * 1.8
 
                 // Hull rocking when mouse brushes near the ship
@@ -3499,6 +3570,9 @@ public final class DesktopAnimationPhysicsEngine {
     }
 
     private func defaultXPosition(for kind: DesktopAnimationToyKind, width: CGFloat) -> CGFloat {
+        if let customNorm = DesktopAnimationsPreferences.shared.normalizedXPosition(for: kind) {
+            return max(36, min(width - 36, width * customNorm))
+        }
         switch kind {
         case .pineTree: return width * 0.12
         case .lantern: return width * 0.24
@@ -3923,6 +3997,10 @@ public final class DesktopAnimationPhysicsEngine {
         case .digitalRain: baseRate = 28.0
         case .aurora:      baseRate = 7.5
         case .clearSky:    baseRate = 2.0
+        case .aquarium:    baseRate = 4.2
+        case .windowCat:   baseRate = 0.45
+        case .fireworks:   baseRate = 1.45
+        case .musicReactive: baseRate = 7.5
         }
 
         let rate = baseRate * CGFloat(prefs.intensity.spawnRateMultiplier) * CGFloat(prefs.densityScale)
@@ -4255,6 +4333,142 @@ public final class DesktopAnimationPhysicsEngine {
                 kind: .sparkle,
                 secondaryHint: 0
             )
+
+        case .aquarium:
+            let existingFish = particles.filter { $0.kind == .fish }.count
+            let spawnFish = existingFish < 11 && (initialSpread ? Int.random(in: 0...2) == 0 : Int.random(in: 0...4) == 0)
+            if spawnFish {
+                let goingRight = Bool.random()
+                let fishPalettes: [(CGFloat, CGFloat, CGFloat)] = [
+                    (1.00, 0.44, 0.14), // Clownfish orange
+                    (0.14, 0.66, 0.98), // Blue tang
+                    (0.98, 0.82, 0.14), // Yellow tang
+                    (0.96, 0.34, 0.68), // Coral pink betta
+                    (0.18, 0.90, 0.72)  // Tropical turquoise
+                ]
+                let variant = Int.random(in: 0..<fishPalettes.count)
+                let col = fishPalettes[variant]
+                let startX = initialSpread ? CGFloat.random(in: 40...(w - 40)) : (goingRight ? -38 : w + 38)
+                return DesktopParticle(
+                    x: startX,
+                    y: CGFloat.random(in: (bottomOffset + 64)...max(bottomOffset + 120, h - 75)),
+                    vx: (goingRight ? 1 : -1) * CGFloat.random(in: 32...74) * speedScale,
+                    vy: CGFloat.random(in: -5...5),
+                    depth: depth,
+                    size: (13 + 11 * depth) * sizeScale,
+                    phase: CGFloat.random(in: 0...(2 * .pi)),
+                    life: 0,
+                    maxLife: 34.0,
+                    r: col.0, g: col.1, b: col.2, alpha: 0.94,
+                    kind: .fish,
+                    secondaryHint: variant
+                )
+            } else {
+                return DesktopParticle(
+                    x: CGFloat.random(in: 24...(w - 24)),
+                    y: initialSpread ? CGFloat.random(in: (bottomOffset + 16)...(h - 40)) : (bottomOffset + 10),
+                    vx: CGFloat.random(in: -6...6),
+                    vy: CGFloat.random(in: 38...88) * speedScale,
+                    depth: depth,
+                    size: (3.2 + 5.2 * depth) * sizeScale,
+                    phase: CGFloat.random(in: 0...(2 * .pi)),
+                    life: 0,
+                    maxLife: CGFloat.random(in: 5.5...11.0),
+                    r: 0.68, g: 0.95, b: 1.0, alpha: 0.78,
+                    kind: .bubble,
+                    secondaryHint: 0
+                )
+            }
+
+        case .windowCat:
+            let existingCats = particles.filter { $0.kind == .windowCat }.count
+            guard existingCats < 6 else { return nil }
+            let goingRight = Bool.random()
+            let catColors: [(CGFloat, CGFloat, CGFloat)] = [
+                (0.95, 0.58, 0.22), // Ginger tabby
+                (0.22, 0.23, 0.27), // Tuxedo black
+                (0.92, 0.86, 0.76), // Cream Siamese
+                (0.56, 0.60, 0.66)  // British shorthair gray
+            ]
+            let variant = Int.random(in: 0..<catColors.count)
+            let col = catColors[variant]
+            // Prefer perching on top of a visible tracked window if one exists
+            var spawnX = initialSpread ? CGFloat.random(in: 80...(w - 80)) : (goingRight ? 28 : w - 28)
+            var spawnY = bottomOffset + 2
+            var hostWinID: CGWindowID = 0
+            if let win = trackedWindows.filter({ $0.frameInScreenLocal.width > 180 && $0.topY < h - 50 }).randomElement() {
+                let f = win.frameInScreenLocal
+                spawnX = CGFloat.random(in: (f.minX + 36)...max(f.minX + 40, f.maxX - 36))
+                spawnY = win.topY
+                hostWinID = win.id
+            }
+            return DesktopParticle(
+                x: spawnX,
+                y: spawnY,
+                vx: (goingRight ? 1 : -1) * CGFloat.random(in: 26...46) * speedScale,
+                vy: 0,
+                depth: 0.85,
+                size: (16 + 5 * depth) * sizeScale,
+                phase: CGFloat.random(in: 0...(2 * .pi)),
+                life: 0,
+                maxLife: CGFloat.random(in: 22.0...38.0),
+                r: col.0, g: col.1, b: col.2, alpha: 0.98,
+                kind: .windowCat,
+                secondaryHint: variant,
+                ignoreWindowID: hostWinID
+            )
+
+        case .fireworks:
+            let fwPalettes: [(CGFloat, CGFloat, CGFloat)] = [
+                (1.00, 0.26, 0.52), // Ruby pink
+                (0.22, 0.88, 1.00), // Electric cyan
+                (1.00, 0.82, 0.20), // Championship gold
+                (0.68, 0.36, 1.00), // Neon violet
+                (0.26, 0.98, 0.58)  // Emerald spark
+            ]
+            let col = fwPalettes.randomElement() ?? (1.0, 0.82, 0.20)
+            let startX = CGFloat.random(in: (w * 0.14)...(w * 0.86))
+            let targetHeight = CGFloat.random(in: (h * 0.48)...(h * 0.86))
+            let startY = initialSpread ? CGFloat.random(in: (bottomOffset + 40)...(targetHeight * 0.75)) : (bottomOffset + 10)
+            let launchSpeed = CGFloat.random(in: 360...520) * speedScale
+            let fuseTime = max(0.45, min(1.35, (targetHeight - startY) / max(180, launchSpeed)))
+            return DesktopParticle(
+                x: startX,
+                y: startY,
+                vx: CGFloat.random(in: -38...38),
+                vy: launchSpeed,
+                depth: 0.9,
+                size: (3.2 + 1.8 * depth) * sizeScale,
+                phase: CGFloat.random(in: 0...(2 * .pi)),
+                life: 0,
+                maxLife: fuseTime,
+                r: col.0, g: col.1, b: col.2, alpha: 0.98,
+                kind: .fireworkRocket,
+                secondaryHint: Int.random(in: 0...2)
+            )
+
+        case .musicReactive:
+            let noteColors: [(CGFloat, CGFloat, CGFloat)] = [
+                (0.64, 0.36, 1.00), // Electric purple
+                (0.14, 0.86, 1.00), // Cyan wave
+                (1.00, 0.30, 0.66), // Hot magenta
+                (0.24, 0.96, 0.68)  // Neon mint
+            ]
+            let col = noteColors.randomElement() ?? (0.64, 0.36, 1.00)
+            return DesktopParticle(
+                x: CGFloat.random(in: 32...(w - 32)),
+                y: initialSpread ? CGFloat.random(in: (bottomOffset + 20)...(h * 0.75)) : (bottomOffset + 24),
+                vx: CGFloat.random(in: -22...22),
+                vy: CGFloat.random(in: 48...108) * speedScale,
+                depth: depth,
+                size: (11 + 7 * depth) * sizeScale,
+                phase: CGFloat.random(in: 0...(2 * .pi)),
+                life: 0,
+                maxLife: CGFloat.random(in: 3.4...6.2),
+                r: col.0, g: col.1, b: col.2, alpha: 0.92,
+                kind: .musicNote,
+                secondaryHint: Int.random(in: 0...1)
+            )
         }
     }
 
@@ -4511,6 +4725,93 @@ public final class DesktopAnimationPhysicsEngine {
                 }
                 p.vx *= (1.0 - 2.2 * dt)
                 p.vy *= (1.0 - 2.0 * dt)
+
+            case .fish:
+                p.phase += dt * 7.2
+                p.vy = sin(p.phase * 0.45) * 18.0
+                // Gently dart away if mouse moves fast nearby
+                if let mouse = lastMouseLocation {
+                    let dx = p.x - mouse.x
+                    let dy = p.y - mouse.y
+                    let dist = hypot(dx, dy)
+                    if dist < 95 && dist > 1 {
+                        p.vx += (dx / dist) * 180 * dt
+                        p.vy += (dy / dist) * 90 * dt
+                    }
+                }
+                let maxSwim: CGFloat = 115 * speedScale
+                p.vx = max(-maxSwim, min(maxSwim, p.vx))
+                if abs(p.vx) < 22 { p.vx = (p.vx >= 0 ? 1 : -1) * 26 }
+
+            case .bubble:
+                p.phase += dt * 4.4
+                p.vx = sin(p.phase) * 20.0
+
+            case .windowCat:
+                p.phase += dt * 5.8
+                // Keep perched on host window top edge if still visible, else walk on screen bottom
+                if p.ignoreWindowID != 0,
+                   let host = windows.first(where: { $0.id == p.ignoreWindowID }) {
+                    let f = host.frameInScreenLocal
+                    p.y = host.topY
+                    if p.x < f.minX + 22 {
+                        p.x = f.minX + 22
+                        p.vx = abs(p.vx)
+                    } else if p.x > f.maxX - 22 {
+                        p.x = f.maxX - 22
+                        p.vx = -abs(p.vx)
+                    }
+                } else {
+                    p.ignoreWindowID = 0
+                    p.y = bottomOffset + 2
+                    if p.x < 28 {
+                        p.x = 28
+                        p.vx = abs(p.vx)
+                    } else if p.x > bounds.width - 28 {
+                        p.x = bounds.width - 28
+                        p.vx = -abs(p.vx)
+                    }
+                }
+
+            case .fireworkRocket:
+                p.phase += dt * 12.0
+                p.vy -= 130.0 * dt
+                // Explode into a radial burst of colorful sparks near apex!
+                if p.life >= p.maxLife - dt * 1.5 || p.vy <= 25 {
+                    let burstCount = 26
+                    let ringStyle = p.secondaryHint
+                    for b in 0..<burstCount {
+                        let angle = (CGFloat(b) / CGFloat(burstCount)) * (2.0 * .pi) + CGFloat.random(in: -0.09...0.09)
+                        let spd = (ringStyle == 1 ? CGFloat.random(in: 120...145) : CGFloat.random(in: 55...185)) * speedScale
+                        let sr = min(1.0, p.r + CGFloat.random(in: -0.10...0.22))
+                        let sg = min(1.0, p.g + CGFloat.random(in: -0.10...0.22))
+                        let sb = min(1.0, p.b + CGFloat.random(in: -0.10...0.22))
+                        particles.append(DesktopParticle(
+                            x: p.x,
+                            y: p.y,
+                            vx: cos(angle) * spd,
+                            vy: sin(angle) * spd,
+                            depth: 0.95,
+                            size: CGFloat.random(in: 2.2...3.8) * CGFloat(prefs.particleSizeScale),
+                            phase: CGFloat.random(in: 0...(2 * .pi)),
+                            life: 0,
+                            maxLife: CGFloat.random(in: 1.0...2.0),
+                            r: sr, g: sg, b: sb, alpha: 1.0,
+                            kind: .fireworkSpark,
+                            secondaryHint: 0
+                        ))
+                    }
+                    p.life = p.maxLife + 1
+                }
+
+            case .fireworkSpark:
+                p.phase += dt * 9.0
+                p.vx *= (1.0 - 1.35 * dt)
+                p.vy = p.vy * (1.0 - 1.15 * dt) - 125.0 * dt
+
+            case .musicNote:
+                p.phase += dt * 5.2
+                p.vx = sin(p.phase) * 28.0
             }
 
             p.x += p.vx * dt
@@ -4600,7 +4901,7 @@ public final class DesktopAnimationPhysicsEngine {
             if !consumed {
                 let offBottom = p.y < -60 && p.kind != .mistPuff && p.kind != .cloudPuff
                 let offTop = p.y > bounds.height + 120 && p.vy > 0
-                let offSides = (p.kind == .mistPuff || p.kind == .cloudPuff || p.kind == .meteor)
+                let offSides = (p.kind == .mistPuff || p.kind == .cloudPuff || p.kind == .meteor || p.kind == .fish)
                     && (p.x < -p.size - 140 || p.x > bounds.width + p.size + 140)
                 if offBottom || offTop || offSides {
                     consumed = true

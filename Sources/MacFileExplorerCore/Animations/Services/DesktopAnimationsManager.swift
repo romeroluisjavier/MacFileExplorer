@@ -125,6 +125,8 @@ public final class DesktopAnimationsManager {
     private var cachedClockHour: Double = 12.0
     private var lastClockUpdateFrame: Int = -1000
     private var activeMotionPollFrames: Int = 0
+    private var isPollingWindowsAsync: Bool = false
+    private static let windowPollQueue = DispatchQueue(label: "com.macfileexplorer.animations.windowPoll", qos: .userInitiated)
 
     private var observersInstalled: Bool = false
     private var isSystemAsleep: Bool = false
@@ -439,15 +441,13 @@ public final class DesktopAnimationsManager {
         lastTickTimestamp = CACurrentMediaTime()
         refreshClockHour()
 
-        // `.common` + `.eventTracking` keeps animations silky smooth while dragging windows or opening menus
         let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.handleAnimationTick()
             }
         }
-        timer.tolerance = 0.002
+        timer.tolerance = 0.003
         RunLoop.main.add(timer, forMode: .common)
-        RunLoop.main.add(timer, forMode: .eventTracking)
         animationTimer = timer
     }
 
@@ -484,6 +484,12 @@ public final class DesktopAnimationsManager {
 
         frameIndex &+= 1
 
+        // Never stall AppKit menus or scrollbars during `.eventTracking`: skip window polling and throttle redraw to 20 FPS
+        let isMenuOrEventTracking = (RunLoop.current.currentMode == .eventTracking)
+        if isMenuOrEventTracking && (frameIndex % 3 != 0) {
+            return
+        }
+
         // Refresh time-of-day clock once per ~1 second
         if frameIndex - lastClockUpdateFrame >= 60 {
             refreshClockHour()
@@ -504,39 +510,16 @@ public final class DesktopAnimationsManager {
         }
         lastGlobalMouseLocation = globalMouse
 
-        // Adaptive window polling: 60 Hz while dragging/moving windows (or primary mouse button held) for crisp shake physics,
-        // relaxing back to ~20 Hz (every 3 frames) when windows are stationary to minimize CPU.
-        let isDraggingWithMouse = (NSEvent.pressedMouseButtons & 1) != 0
-        let shouldPollWindows = isDraggingWithMouse || (activeMotionPollFrames > 0) || (frameIndex % 3 == 1) || (frameIndex == 1)
-        let excludedWindows = shouldPollWindows ? ownedWindowNumbers : []
-        let screensByID: [CGDirectDisplayID: NSScreen]
+        // Offload CGWindowListCopyWindowInfo to a background serial queue (10 Hz idle, 20 Hz active motion),
+        // sharing ONE snapshot across all monitors so the Main Thread never blocks on WindowServer IPC!
+        let shouldPollWindows = !isMenuOrEventTracking
+            && !isPollingWindowsAsync
+            && ((activeMotionPollFrames > 0 && frameIndex % 3 == 1) || (frameIndex % 6 == 1) || (frameIndex == 1))
         if shouldPollWindows {
-            var map: [CGDirectDisplayID: NSScreen] = [:]
-            for screen in NSScreen.screens {
-                map[displayID(for: screen)] = screen
-            }
-            screensByID = map
-        } else {
-            screensByID = [:]
+            scheduleAsyncWindowPoll()
         }
 
-        var detectedWindowMotion = false
-
-        for (id, context) in contextsByDisplayID {
-            if shouldPollWindows, let screen = screensByID[id] {
-                let result = windowTracker.pollWindows(for: screen, excludingWindowNumbers: excludedWindows)
-                context.cachedWindows = result.windows
-                context.hasFullScreenApp = result.hasFullScreenApp
-                if !detectedWindowMotion {
-                    for win in result.windows {
-                        if abs(win.deltaX) > 0.4 || abs(win.deltaY) > 0.4 || win.shakeImpulse > 0.04 || win.joltImpulse > 0.04 {
-                            detectedWindowMotion = true
-                            break
-                        }
-                    }
-                }
-            }
-
+        for (_, context) in contextsByDisplayID {
             // Respect auto-pause in fullscreen apps per monitor
             if preferences.pauseInFullScreen && context.hasFullScreenApp {
                 if context.panel.isVisible {
@@ -555,6 +538,7 @@ public final class DesktopAnimationsManager {
                 : nil
 
             let localBounds = CGRect(origin: .zero, size: frame.size)
+            let isRightMouseDown = (NSEvent.pressedMouseButtons & (1 << 1)) != 0
             context.engine.step(
                 dt: dt,
                 bounds: localBounds,
@@ -564,16 +548,61 @@ public final class DesktopAnimationsManager {
                 prefs: preferences,
                 clockHour: cachedClockHour,
                 allowDesktopToys: context.allowDesktopToys,
-                allowGlobalEffects: context.allowGlobalEffects
+                allowGlobalEffects: context.allowGlobalEffects,
+                isRightMouseDown: isRightMouseDown
             )
 
             context.overlayView.setNeedsDisplay(context.overlayView.bounds)
         }
 
-        if detectedWindowMotion {
-            activeMotionPollFrames = 24
-        } else if activeMotionPollFrames > 0 {
+        if activeMotionPollFrames > 0 {
             activeMotionPollFrames -= 1
         }
+    }
+
+    private func scheduleAsyncWindowPoll() {
+        isPollingWindowsAsync = true
+        Self.windowPollQueue.async { [weak self] in
+            let rawList = DesktopWindowTracker.captureRawWindowSnapshot()
+            let box = SendableWindowListBox(rawList: rawList)
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.isPollingWindowsAsync = false
+                let excludedWindows = self.ownedWindowNumbers
+                var screensByID: [CGDirectDisplayID: NSScreen] = [:]
+                for screen in NSScreen.screens {
+                    screensByID[self.displayID(for: screen)] = screen
+                }
+                var detectedWindowMotion = false
+                for (id, context) in self.contextsByDisplayID {
+                    guard let screen = screensByID[id] else { continue }
+                    let result = self.windowTracker.pollWindows(
+                        for: screen,
+                        excludingWindowNumbers: excludedWindows,
+                        preloadedWindowList: box.rawList
+                    )
+                    context.cachedWindows = result.windows
+                    context.hasFullScreenApp = result.hasFullScreenApp
+                    if !detectedWindowMotion {
+                        for win in result.windows {
+                            if abs(win.deltaX) > 0.4 || abs(win.deltaY) > 0.4 || win.shakeImpulse > 0.04 || win.joltImpulse > 0.04 {
+                                detectedWindowMotion = true
+                                break
+                            }
+                        }
+                    }
+                }
+                if detectedWindowMotion {
+                    self.activeMotionPollFrames = 24
+                }
+            }
+        }
+    }
+}
+
+private final class SendableWindowListBox: @unchecked Sendable {
+    let rawList: [[String: Any]]?
+    init(rawList: [[String: Any]]?) {
+        self.rawList = rawList
     }
 }

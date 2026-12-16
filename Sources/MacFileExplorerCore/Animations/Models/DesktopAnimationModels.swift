@@ -21,6 +21,10 @@ public enum DesktopWeatherScene: String, CaseIterable, Identifiable, Codable, Se
     case digitalRain
     case aurora
     case clearSky
+    case aquarium
+    case windowCat
+    case fireworks
+    case musicReactive
 
     public var id: String { rawValue }
 
@@ -39,6 +43,10 @@ public enum DesktopWeatherScene: String, CaseIterable, Identifiable, Codable, Se
         case .digitalRain: return "chevron.left.forwardslash.chevron.right"
         case .aurora: return "rainbow"
         case .clearSky: return "sun.max.fill"
+        case .aquarium: return "fish.fill"
+        case .windowCat: return "cat.fill"
+        case .fireworks: return "fireworks"
+        case .musicReactive: return "waveform.path.ecg"
         }
     }
 
@@ -57,6 +65,10 @@ public enum DesktopWeatherScene: String, CaseIterable, Identifiable, Codable, Se
         case .digitalRain: return "#22C55E"
         case .aurora: return "#2DD4BF"
         case .clearSky: return "#FACC15"
+        case .aquarium: return "#06B6D4"
+        case .windowCat: return "#F59E0B"
+        case .fireworks: return "#EC4899"
+        case .musicReactive: return "#8B5CF6"
         }
     }
 
@@ -64,7 +76,7 @@ public enum DesktopWeatherScene: String, CaseIterable, Identifiable, Codable, Se
         switch self {
         case .snow, .leaves, .petals, .confetti:
             return true
-        case .rain, .storm, .fireflies, .meteors, .mist, .clouds, .digitalRain, .aurora, .clearSky:
+        case .rain, .storm, .fireflies, .meteors, .mist, .clouds, .digitalRain, .aurora, .clearSky, .aquarium, .windowCat, .fireworks, .musicReactive:
             return false
         }
     }
@@ -86,7 +98,7 @@ public enum DesktopWeatherScene: String, CaseIterable, Identifiable, Codable, Se
         switch self {
         case .rain, .storm, .digitalRain:
             return true
-        case .snow, .leaves, .petals, .fireflies, .meteors, .mist, .clouds, .confetti, .aurora, .clearSky:
+        case .snow, .leaves, .petals, .fireflies, .meteors, .mist, .clouds, .confetti, .aurora, .clearSky, .aquarium, .windowCat, .fireworks, .musicReactive:
             return false
         }
     }
@@ -120,6 +132,14 @@ public enum DesktopWeatherScene: String, CaseIterable, Identifiable, Codable, Se
             return loc.text(es: "Aurora boreal", en: "Aurora")
         case .clearSky:
             return loc.text(es: "Cielo despejado", en: "Clear Sky")
+        case .aquarium:
+            return loc.text(es: "Acuario", en: "Aquarium")
+        case .windowCat:
+            return loc.text(es: "Gato en ventanas", en: "Window Cat")
+        case .fireworks:
+            return loc.text(es: "Fuegos artificiales", en: "Fireworks")
+        case .musicReactive:
+            return loc.text(es: "Reactivo a la música", en: "Music-Reactive")
         }
     }
 
@@ -191,6 +211,26 @@ public enum DesktopWeatherScene: String, CaseIterable, Identifiable, Codable, Se
                 es: "Destellos sutiles de sol y motas cálidas de luz flotando en el aire.",
                 en: "Subtle sunlit glints and warm floating dust motes in clear air."
             )
+        case .aquarium:
+            return loc.text(
+                es: "Peces tropicales nadando por tu escritorio con burbujas ascendentes.",
+                en: "Tropical fish swimming across your desktop with rising air bubbles."
+            )
+        case .windowCat:
+            return loc.text(
+                es: "Gatitos curiosos paseando sobre tus ventanas y dejando huellitas.",
+                en: "Playful cats strolling along your windows and leaving soft pawprints."
+            )
+        case .fireworks:
+            return loc.text(
+                es: "Estallidos luminosos de fuegos artificiales en colores vibrantes.",
+                en: "Vibrant bursts of fireworks sparkling across your screen."
+            )
+        case .musicReactive:
+            return loc.text(
+                es: "Notas musicales y destellos que pulsan al ritmo de tu música.",
+                en: "Musical notes and neon pulses dancing to the beat."
+            )
         }
     }
 
@@ -261,6 +301,26 @@ public enum DesktopWeatherScene: String, CaseIterable, Identifiable, Codable, Se
             return loc.text(
                 es: "El cursor deja un brillo solar dorado y sutiles destellos cálidos.",
                 en: "Your cursor leaves a warm golden sunbeam glint and soft sparkles."
+            )
+        case .aquarium:
+            return loc.text(
+                es: "El puntero suelta burbujas de aire que suben suavemente.",
+                en: "Your cursor releases rising underwater air bubbles."
+            )
+        case .windowCat:
+            return loc.text(
+                es: "El puntero deja pequeñas huellitas y chispas que atraen a los gatos.",
+                en: "Your cursor leaves tiny pawprints and sparkles for the cats to chase."
+            )
+        case .fireworks:
+            return loc.text(
+                es: "Al mover el mouse lanzás chispas brillantes de bengala.",
+                en: "Moving the mouse trails bright sparkler embers."
+            )
+        case .musicReactive:
+            return loc.text(
+                es: "El cursor irradia pulsos neón sincronizados.",
+                en: "Your cursor radiates glowing neon beat pulses."
             )
         }
     }
@@ -842,6 +902,18 @@ public final class DesktopAnimationsPreferences {
             defaults.set(encoded, forKey: Keys.enabledToys)
             notifyDidChange()
         }
+    }
+
+    /// Posición horizontal normalizada (0.03...0.97) personalizada por el usuario al arrastrar cada Toy con botón derecho.
+    public func normalizedXPosition(for kind: DesktopAnimationToyKind) -> CGFloat? {
+        let key = "com.macfileexplorer.desktopAnimations.toyPos.\(kind.rawValue)"
+        guard defaults.object(forKey: key) != nil else { return nil }
+        return CGFloat(max(0.03, min(0.97, defaults.double(forKey: key))))
+    }
+
+    public func setNormalizedXPosition(_ normX: CGFloat, for kind: DesktopAnimationToyKind) {
+        let key = "com.macfileexplorer.desktopAnimations.toyPos.\(kind.rawValue)"
+        defaults.set(Double(max(0.03, min(0.97, normX))), forKey: key)
     }
 
     /// `0` = todos los monitores activos; cualquier `CGDirectDisplayID` (> 0) = solo ese monitor.

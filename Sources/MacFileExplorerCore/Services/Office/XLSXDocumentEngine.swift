@@ -118,19 +118,23 @@ public struct XLSXSheetModel: Identifiable, Sendable, Equatable {
     public var archivePath: String
     public var table: SpreadsheetTableData
     public var isModified: Bool
+    /// Indica si la hoja está marcada como oculta (`state="hidden"` o `state="veryHidden"`) en `xl/workbook.xml`.
+    public var isHidden: Bool
 
     public init(
         id: String = UUID().uuidString,
         name: String,
         archivePath: String,
         table: SpreadsheetTableData,
-        isModified: Bool = false
+        isModified: Bool = false,
+        isHidden: Bool = false
     ) {
         self.id = id
         self.name = name
         self.archivePath = archivePath
         self.table = table
         self.isModified = isModified
+        self.isHidden = isHidden
     }
 }
 
@@ -188,7 +192,8 @@ public enum XLSXDocumentEngine {
                 name: spec.name,
                 archivePath: spec.archivePath,
                 table: table,
-                isModified: false
+                isModified: false,
+                isHidden: spec.isHidden
             ))
         }
 
@@ -595,6 +600,7 @@ public enum XLSXDocumentEngine {
     private struct SheetSpec {
         let name: String
         let archivePath: String
+        let isHidden: Bool
     }
 
     private static func parseSheetDirectory(in rootDir: URL) -> [SheetSpec] {
@@ -624,7 +630,9 @@ public enum XLSXDocumentEngine {
                 let name = OOXMLArchiveUtility.attributeValue(of: el, localName: "name") ?? "Sheet\(idx + 1)"
                 let relID = OOXMLArchiveUtility.relationshipID(of: el)
                 let path = relID.flatMap { targetByRelID[$0] } ?? "xl/worksheets/sheet\(idx + 1).xml"
-                specs.append(SheetSpec(name: name, archivePath: path))
+                let state = (OOXMLArchiveUtility.attributeValue(of: el, localName: "state") ?? "").lowercased()
+                let isHidden = (state == "hidden" || state == "veryhidden")
+                specs.append(SheetSpec(name: name, archivePath: path, isHidden: isHidden))
             }
         }
 
@@ -1126,6 +1134,150 @@ public enum XLSXDocumentEngine {
         return notes
     }
 
+    /// Lee imágenes embebidas de `xl/drawings/drawing*.xml` (`oneCellAnchor` y `twoCellAnchor`) enlazadas por `<drawing r:id="..."/>`.
+    private static func parseWorksheetDrawings(
+        sheetRoot: XMLElement,
+        rels: [String: (type: String, target: String)],
+        archivePath: String,
+        in rootDir: URL
+    ) -> [SpreadsheetEmbeddedImage] {
+        var drawingTargets: [String] = []
+        for drawingEl in OOXMLArchiveUtility.childElements(of: sheetRoot, localName: "drawing") {
+            if let rid = OOXMLArchiveUtility.relationshipID(of: drawingEl),
+               let target = rels[rid]?.target, !target.isEmpty {
+                drawingTargets.append(target)
+            }
+        }
+        if drawingTargets.isEmpty {
+            for (_, rel) in rels where rel.type.hasSuffix("/drawing") {
+                drawingTargets.append(rel.target)
+            }
+        }
+        guard !drawingTargets.isEmpty else { return [] }
+
+        let sheetDir = rootDir.appendingPathComponent(archivePath).deletingLastPathComponent()
+        var results: [SpreadsheetEmbeddedImage] = []
+        let emuPerPx = 9525.0 // 914400 EMU/inch ÷ 96 px/inch
+
+        func resolveRelative(_ target: String, baseDir: URL) -> URL {
+            if target.hasPrefix("/") {
+                return rootDir.appendingPathComponent(String(target.dropFirst())).standardizedFileURL
+            }
+            return baseDir.appendingPathComponent(target).standardizedFileURL
+        }
+
+        func intChild(_ parent: XMLElement, _ name: String) -> Int? {
+            guard let raw = OOXMLArchiveUtility.firstChild(of: parent, localName: name)?
+                .stringValue?
+                .trimmingCharacters(in: .whitespacesAndNewlines) else { return nil }
+            return Int(raw)
+        }
+
+        func doubleChild(_ parent: XMLElement, _ name: String) -> Double {
+            guard let raw = OOXMLArchiveUtility.firstChild(of: parent, localName: name)?
+                .stringValue?
+                .trimmingCharacters(in: .whitespacesAndNewlines) else { return 0.0 }
+            return Double(raw) ?? 0.0
+        }
+
+        func findBlipEmbedID(in element: XMLElement) -> String? {
+            if (element.localName ?? element.name ?? "") == "blip" {
+                for attr in element.attributes ?? [] {
+                    let attrName = attr.localName ?? attr.name ?? ""
+                    if attrName == "embed" || attr.name == "r:embed" {
+                        return attr.stringValue
+                    }
+                }
+            }
+            for child in element.children ?? [] {
+                if let el = child as? XMLElement, let found = findBlipEmbedID(in: el) {
+                    return found
+                }
+            }
+            return nil
+        }
+
+        for target in drawingTargets {
+            let drawingURL = resolveRelative(target, baseDir: sheetDir)
+            guard let drawingDoc = try? XMLDocument(contentsOf: drawingURL, options: []),
+                  let drawingRoot = drawingDoc.rootElement() else { continue }
+
+            // Cargar relaciones del drawing (`xl/drawings/_rels/drawingN.xml.rels`)
+            let drawingDir = drawingURL.deletingLastPathComponent()
+            let drawingRelsURL = drawingDir
+                .appendingPathComponent("_rels")
+                .appendingPathComponent("\(drawingURL.lastPathComponent).rels")
+            var mediaByRelID: [String: URL] = [:]
+            if let rDoc = try? XMLDocument(contentsOf: drawingRelsURL, options: []),
+               let rRoot = rDoc.rootElement() {
+                for rel in OOXMLArchiveUtility.childElements(of: rRoot, localName: "Relationship") {
+                    if let id = OOXMLArchiveUtility.attributeValue(of: rel, localName: "Id"),
+                       let mTarget = OOXMLArchiveUtility.attributeValue(of: rel, localName: "Target") {
+                        mediaByRelID[id] = resolveRelative(mTarget, baseDir: drawingDir)
+                    }
+                }
+            }
+
+            let anchors = OOXMLArchiveUtility.childElements(of: drawingRoot, localName: "oneCellAnchor")
+                + OOXMLArchiveUtility.childElements(of: drawingRoot, localName: "twoCellAnchor")
+
+            for (idx, anchor) in anchors.enumerated() {
+                guard let fromEl = OOXMLArchiveUtility.firstChild(of: anchor, localName: "from"),
+                      let fromCol = intChild(fromEl, "col"),
+                      let fromRow = intChild(fromEl, "row"),
+                      let embedID = findBlipEmbedID(in: anchor),
+                      let mediaURL = mediaByRelID[embedID],
+                      let imgData = try? Data(contentsOf: mediaURL),
+                      !imgData.isEmpty else { continue }
+
+                let fromColOffPx = doubleChild(fromEl, "colOff") / emuPerPx
+                let fromRowOffPx = doubleChild(fromEl, "rowOff") / emuPerPx
+
+                var toCol: Int? = nil
+                var toRow: Int? = nil
+                var toColOffPx: Double? = nil
+                var toRowOffPx: Double? = nil
+                var extWPx: Double? = nil
+                var extHPx: Double? = nil
+
+                if let toEl = OOXMLArchiveUtility.firstChild(of: anchor, localName: "to"),
+                   let tc = intChild(toEl, "col"),
+                   let tr = intChild(toEl, "row") {
+                    toCol = tc
+                    toRow = tr
+                    toColOffPx = doubleChild(toEl, "colOff") / emuPerPx
+                    toRowOffPx = doubleChild(toEl, "rowOff") / emuPerPx
+                } else if let extEl = OOXMLArchiveUtility.firstChild(of: anchor, localName: "ext") {
+                    if let cxStr = OOXMLArchiveUtility.attributeValue(of: extEl, localName: "cx"),
+                       let cx = Double(cxStr), cx > 0 {
+                        extWPx = cx / emuPerPx
+                    }
+                    if let cyStr = OOXMLArchiveUtility.attributeValue(of: extEl, localName: "cy"),
+                       let cy = Double(cyStr), cy > 0 {
+                        extHPx = cy / emuPerPx
+                    }
+                }
+
+                results.append(SpreadsheetEmbeddedImage(
+                    id: "\(drawingURL.lastPathComponent)_\(idx)_\(embedID)",
+                    imageData: imgData,
+                    fromCol: max(0, fromCol),
+                    fromRow: max(0, fromRow),
+                    fromColOffsetPx: max(0, fromColOffPx),
+                    fromRowOffsetPx: max(0, fromRowOffPx),
+                    toCol: toCol.map { max(0, $0) },
+                    toRow: toRow.map { max(0, $0) },
+                    toColOffsetPx: toColOffPx.map { max(0, $0) },
+                    toRowOffsetPx: toRowOffPx.map { max(0, $0) },
+                    extentWidthPx: extWPx,
+                    extentHeightPx: extHPx
+                ))
+            }
+        }
+
+        return results
+    }
+
     private static func writeWorksheetHyperlinkRels(
         hyperlinks: [SpreadsheetCellCoord: String],
         archivePath: String,
@@ -1437,6 +1589,26 @@ public enum XLSXDocumentEngine {
             }
         }
         let notes = parseWorksheetComments(rels: wsRels, archivePath: archivePath, in: rootDir)
+        let embeddedImages = parseWorksheetDrawings(
+            sheetRoot: root,
+            rels: wsRels,
+            archivePath: archivePath,
+            in: rootDir
+        )
+
+        // 0b. Dimensiones por defecto de hoja (`<sheetFormatPr defaultColWidth="..." defaultRowHeight="..."/>`)
+        var defaultColWidthPx: Double? = nil
+        var defaultRowHeightPx: Double? = nil
+        if let formatPr = OOXMLArchiveUtility.firstChild(of: root, localName: "sheetFormatPr") {
+            if let dcwStr = OOXMLArchiveUtility.attributeValue(of: formatPr, localName: "defaultColWidth"),
+               let dcw = Double(dcwStr), dcw > 0 {
+                defaultColWidthPx = max(14.0, min(600.0, dcw * 7.0 + 5.0))
+            }
+            if let drhStr = OOXMLArchiveUtility.attributeValue(of: formatPr, localName: "defaultRowHeight"),
+               let drh = Double(drhStr), drh > 0 {
+                defaultRowHeightPx = max(12.0, min(200.0, drh * (4.0 / 3.0)))
+            }
+        }
 
         // 1. Anchos de columna originales (`<cols><col min="..." max="..." width="..."/>`)
         var columnWidths: [Int: Double] = [:]
@@ -1450,7 +1622,9 @@ public enum XLSXDocumentEngine {
                 let clampedMin = max(1, minCol)
                 let clampedMax = min(256, maxCol)
                 guard clampedMin <= clampedMax else { continue }
-                let pts = max(16.0, min(1100.0, excelWidth * 7.2 + 8.0))
+                let isHiddenCol = OOXMLArchiveUtility.attributeValue(of: colEl, localName: "hidden") == "1"
+                // Fórmula estándar OOXML (ECMA-376 / Excel 96dpi): chars * 7 + 5 px, permitiendo columnas angostas reales
+                let pts = isHiddenCol ? 0.0 : max(12.0, min(1100.0, excelWidth * 7.0 + 5.0))
                 for c in clampedMin...clampedMax {
                     columnWidths[c - 1] = pts
                 }
@@ -1476,10 +1650,10 @@ public enum XLSXDocumentEngine {
             let rowIdx = max(0, (explicitRowNum ?? (seqRowIdx + 1)) - 1)
             if rowIdx >= maxParsedRows { continue }
 
-            // Altura de fila original (`<row ht="..."/>`)
+            // Altura de fila original (`<row ht="..."/>`) en píxeles a 96 dpi (1 pt = 4/3 px), sin recortar filas altas de imágenes ni inflar filas compactas
             if let htStr = OOXMLArchiveUtility.attributeValue(of: rowEl, localName: "ht"),
                let htVal = Double(htStr), htVal > 0 {
-                rowHeights[rowIdx] = max(18.0, min(240.0, htVal * 1.35))
+                rowHeights[rowIdx] = max(10.0, min(1200.0, htVal * (4.0 / 3.0)))
             }
 
             let cellEls = OOXMLArchiveUtility.childElements(of: rowEl, localName: "c")
@@ -1561,8 +1735,18 @@ public enum XLSXDocumentEngine {
             }
         }
 
+        for img in embeddedImages {
+            maxRow = max(maxRow, img.fromRow, img.toRow ?? img.fromRow)
+            maxCol = max(maxCol, img.fromCol, img.toCol ?? img.fromCol)
+        }
+
         let rowCount = max(1, maxRow + 1)
         let colCount = max(1, maxCol + 1)
+        if let defaultColW = defaultColWidthPx {
+            for c in 0..<colCount where columnWidths[c] == nil {
+                columnWidths[c] = defaultColW
+            }
+        }
         var matrix = Array(repeating: Array(repeating: "", count: colCount), count: rowCount)
         for (coord, val) in cellsByCoord where coord.row < rowCount && coord.col < colCount {
             matrix[coord.row][coord.col] = val
@@ -1596,7 +1780,9 @@ public enum XLSXDocumentEngine {
             notes: notes,
             isProtected: isProtected,
             tabColorHex: tabColorHex,
-            showGridlines: showGridlines
+            showGridlines: showGridlines,
+            defaultRowHeight: defaultRowHeightPx,
+            embeddedImages: embeddedImages
         )
     }
 

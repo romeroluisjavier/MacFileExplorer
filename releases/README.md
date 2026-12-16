@@ -2,9 +2,24 @@
 
 > ☕ **MacFileExplorer es 100% gratis y sin anuncios.** Si te resulta útil y querés colaborar con una **propina opcional** para apoyar el desarrollo, podés invitar un café en [**ko-fi.com/luisjavierromero**](https://ko-fi.com/luisjavierromero) *(o escanear el código QR desde *Acerca de MacFileExplorer* o *Ayuda → Historial de releases* dentro de la app)*.
 
-## Versión 5.0.0 (Versión Actual)
+## Versión 5.1.0 (Versión Actual)
 
-- **Instalador (GitHub Releases):** [`MacFileExplorer-5.0.0.dmg`](https://github.com/romeroluisjavier/MacFileExplorer/releases/download/v5.0.0/MacFileExplorer-5.0.0.dmg) *(copia local: [`./MacFileExplorer-5.0.0.dmg`](./MacFileExplorer-5.0.0.dmg))*
+- **Instalador (GitHub Releases):** [`MacFileExplorer-5.1.0.dmg`](https://github.com/romeroluisjavier/MacFileExplorer/releases/download/v5.1.0/MacFileExplorer-5.1.0.dmg) *(copia local: [`./MacFileExplorer-5.1.0.dmg`](./MacFileExplorer-5.1.0.dmg))*
+- **Requisitos:** macOS 14 (Sonoma) o superior. Universal (Apple Silicon + Intel).
+
+### Novedades principales en la v5.1.0:
+- **Doble panel (Split View), Vista previa lateral y Plantillas en «+ Nuevo»** (`.txt`, `.md`, `.docx`, `.xlsx`, `.pptx`, carpeta de proyecto).
+- **Comparador de carpetas y Comparador Visual KDiff** lado a lado en ventana redimensionable con merge (`A ↔ B`) y guardado.
+- **Analizador visual de disco 360° (DaisyDisk), Limpiador seguro, Papelera inteligente y Salud del Mac.**
+- **Organizador de Barra de Menús por pantalla, Espaciado de íconos, Temas Visuales y Modo Privacidad (1 Clic).**
+- **Fórmulas en vivo en MacSheets, Exportación PDF paginada, Censura permanente en PDF, Compresor por MB, Extractor de audio y Transcripción local.**
+- **Pomodoro y Espejo de cámara en el Notch, 4 escenas nuevas (Aquarium, Window Cat, Fireworks, Music-Reactive), Desktop Toys arrastrables y Simplified / Advanced Context Menu.**
+
+---
+
+## Versión 5.0.0
+
+- **Instalador (GitHub Releases v5.0.0):** [`MacFileExplorer-5.0.0.dmg`](https://github.com/romeroluisjavier/MacFileExplorer/releases/download/v5.0.0/MacFileExplorer-5.0.0.dmg) *(copia local: [`./MacFileExplorer-5.0.0.dmg`](./MacFileExplorer-5.0.0.dmg))*
 - **Tamaño:** ~94 MB *(incluye MacFileExplorer + MacDocs + MacSheets + MacSlides)*
 - **Arquitectura:** Binario Universal (`arm64` Apple Silicon + `x86_64` Intel)
 - **Requisitos del sistema:** macOS 14.0 (Sonoma) o posterior

@@ -562,6 +562,50 @@ public final class ToolbarPreferences {
     }
 }
 
+/// Modo de densidad de los menús contextuales (clic derecho): Simplificado o Avanzado.
+public enum ContextMenuStyleMode: String, CaseIterable, Identifiable, Sendable {
+    case simplified
+    case advanced
+
+    public var id: String { rawValue }
+
+    @MainActor
+    public func localizedTitle(using loc: LocalizationManager = .shared) -> String {
+        switch self {
+        case .simplified:
+            return loc.text(es: "Simplified Context Menu", en: "Simplified Context Menu")
+        case .advanced:
+            return loc.text(es: "Advanced Context Menu", en: "Advanced Context Menu")
+        }
+    }
+}
+
+/// Preferencias reactivas y persistentes para alternar entre menú contextual simplificado y avanzado.
+@MainActor
+@Observable
+public final class ContextMenuStylePreferences {
+    public static let shared = ContextMenuStylePreferences()
+    private static let storageKey = "com.macfileexplorer.view.contextMenuStyle"
+
+    public var mode: ContextMenuStyleMode {
+        didSet {
+            guard mode != oldValue else { return }
+            UserDefaults.standard.set(mode.rawValue, forKey: Self.storageKey)
+        }
+    }
+
+    public var isSimplified: Bool { mode == .simplified }
+
+    private init() {
+        if let raw = UserDefaults.standard.string(forKey: Self.storageKey),
+           let parsed = ContextMenuStyleMode(rawValue: raw) {
+            self.mode = parsed
+        } else {
+            self.mode = .advanced
+        }
+    }
+}
+
 /// Preferencias reactivas y persistentes del estilo de iconos en la vista Lista (`Basic`, `App Icon`, `Thumbnail`).
 @MainActor
 @Observable

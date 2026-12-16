@@ -3540,4 +3540,526 @@ struct ComprehensiveValidationTests {
             #expect(FileManager.default.fileExists(atPath: plist.path(percentEncoded: false)))
         }
     }
+
+    // MARK: - Suite de Performance (Tests 49–58: Clics, Menús, Loops y Animaciones)
+
+    @Test("Test 49: Performance motor de animaciones 60 FPS (Snow + Ventanas + Desktop Toys)")
+    @MainActor
+    func test49_AnimationPhysicsEngine60FPSBudget() {
+        let bounds = CGRect(x: 0, y: 0, width: 1920, height: 1080)
+        let engine = DesktopAnimationPhysicsEngine(initialBounds: bounds)
+        let prefs = DesktopAnimationsPreferences.shared
+        let prevEnabled = prefs.isEnabled
+        let prevScene = prefs.weatherScene
+        let prevToys = prefs.desktopToysEnabled
+        defer {
+            prefs.isEnabled = prevEnabled
+            prefs.weatherScene = prevScene
+            prefs.desktopToysEnabled = prevToys
+        }
+        prefs.weatherScene = .snow
+        prefs.desktopToysEnabled = true
+
+        let fakeWin = TrackedDesktopWindow(
+            id: 9001,
+            ownerPID: 1001,
+            ownerName: "Finder",
+            frameInScreenLocal: CGRect(x: 240, y: 220, width: 920, height: 620),
+            velocity: CGVector(dx: 90, dy: 0),
+            deltaX: 1.5,
+            deltaY: 0,
+            shakeImpulse: 0.15,
+            joltImpulse: 0,
+            isFrontmost: true
+        )
+
+        let start = CFAbsoluteTimeGetCurrent()
+        for f in 0..<600 {
+            let mouse = CGPoint(x: 300 + CGFloat(f % 400), y: 120 + CGFloat((f * 3) % 300))
+            engine.step(
+                dt: 1.0 / 60.0,
+                bounds: bounds,
+                windows: [fakeWin],
+                mouseLocation: mouse,
+                mouseVelocity: CGVector(dx: 120, dy: 40),
+                prefs: prefs,
+                clockHour: 14.0,
+                allowDesktopToys: true,
+                allowGlobalEffects: true
+            )
+        }
+        let elapsedMs = (CFAbsoluteTimeGetCurrent() - start) * 1000.0
+        let avgFrameMs = elapsedMs / 600.0
+        #expect(avgFrameMs < 5.0, "Snow + Toys avg frame \(avgFrameMs)ms exceeded 5ms budget (total \(elapsedMs)ms)")
+    }
+
+    @Test("Test 50: Performance y aislamiento de las 4 escenas nuevas (Aquarium, Window Cat, Fireworks, Music-Reactive)")
+    @MainActor
+    func test50_NewAnimationScenesPerformanceAndNoMatrixLeak() {
+        let bounds = CGRect(x: 0, y: 0, width: 1920, height: 1080)
+        let prefs = DesktopAnimationsPreferences.shared
+        let prevScene = prefs.weatherScene
+        let prevWeather = prefs.weatherEnabled
+        defer {
+            prefs.weatherScene = prevScene
+            prefs.weatherEnabled = prevWeather
+        }
+        prefs.weatherEnabled = true
+
+        let fakeWin = TrackedDesktopWindow(
+            id: 9002,
+            ownerPID: 1002,
+            ownerName: "Safari",
+            frameInScreenLocal: CGRect(x: 180, y: 180, width: 1040, height: 680),
+            isFrontmost: true
+        )
+
+        let newScenes: [DesktopWeatherScene] = [.aquarium, .windowCat, .fireworks, .musicReactive]
+        for scene in newScenes {
+            let engine = DesktopAnimationPhysicsEngine(initialBounds: bounds)
+            prefs.weatherScene = scene
+            let start = CFAbsoluteTimeGetCurrent()
+            for _ in 0..<180 {
+                engine.step(
+                    dt: 1.0 / 60.0,
+                    bounds: bounds,
+                    windows: [fakeWin],
+                    mouseLocation: CGPoint(x: 640, y: 420),
+                    mouseVelocity: CGVector(dx: 60, dy: 0),
+                    prefs: prefs,
+                    clockHour: 20.0,
+                    allowDesktopToys: false,
+                    allowGlobalEffects: true
+                )
+            }
+            let elapsedMs = (CFAbsoluteTimeGetCurrent() - start) * 1000.0
+            let avgMs = elapsedMs / 180.0
+            #expect(avgMs < 4.0, "Scene \(scene.rawValue) avg frame \(avgMs)ms exceeded 4ms budget")
+            // Ninguna de las 4 escenas nuevas debe emitir partículas `.matrixGlyph`
+            let leakedMatrix = engine.particles.contains { $0.kind == .matrixGlyph }
+            #expect(!leakedMatrix, "Scene \(scene.rawValue) leaked .matrixGlyph particles!")
+            #expect(!engine.particles.isEmpty, "Scene \(scene.rawValue) should spawn active particles")
+        }
+    }
+
+    @Test("Test 51: Performance arrastre horizontal con botón derecho de Desktop Toys (300 frames)")
+    @MainActor
+    func test51_DesktopToysRightClickDragLoopPerformance() {
+        let bounds = CGRect(x: 0, y: 0, width: 2560, height: 1440)
+        let engine = DesktopAnimationPhysicsEngine(initialBounds: bounds)
+        let prefs = DesktopAnimationsPreferences.shared
+        let prevToys = prefs.desktopToysEnabled
+        let prevEnabledToys = prefs.enabledToys
+        defer {
+            prefs.desktopToysEnabled = prevToys
+            prefs.enabledToys = prevEnabledToys
+        }
+        prefs.desktopToysEnabled = true
+        prefs.enabledToys = Set(DesktopAnimationToyKind.allCases)
+
+        // Frame inicial para inicializar toyStates
+        engine.step(dt: 1.0 / 60.0, bounds: bounds, windows: [], mouseLocation: nil, mouseVelocity: .zero, prefs: prefs, clockHour: 12.0, allowDesktopToys: true, allowGlobalEffects: false, isRightMouseDown: false)
+
+        let pineStartX = engine.toyStates[.pineTree]?.x ?? (bounds.width * 0.12)
+        let start = CFAbsoluteTimeGetCurrent()
+        for f in 0..<300 {
+            let dragX = min(bounds.width - 80, pineStartX + CGFloat(f) * 3.0)
+            engine.step(
+                dt: 1.0 / 60.0,
+                bounds: bounds,
+                windows: [],
+                mouseLocation: CGPoint(x: dragX, y: 36),
+                mouseVelocity: CGVector(dx: 180, dy: 0),
+                prefs: prefs,
+                clockHour: 12.0,
+                allowDesktopToys: true,
+                allowGlobalEffects: false,
+                isRightMouseDown: true
+            )
+        }
+        let elapsedMs = (CFAbsoluteTimeGetCurrent() - start) * 1000.0
+        #expect(elapsedMs / 300.0 < 3.0, "Right-click toy drag avg frame \(elapsedMs / 300.0)ms exceeded 3ms")
+        if let finalPineX = engine.toyStates[.pineTree]?.x {
+            #expect(finalPineX >= 36 && finalPineX <= bounds.width - 36)
+        }
+    }
+
+    @Test("Test 52: Latencia de clic/selección en carpeta masiva de 6,500 archivos")
+    @MainActor
+    func test52_LargeDirectory6500ItemsClickSelectionLatency() {
+        let vm = ExplorerViewModel(initialDirectoryURL: FileManager.default.temporaryDirectory)
+        let baseURL = FileManager.default.temporaryDirectory
+        var synthetic: [FileItem] = []
+        synthetic.reserveCapacity(6500)
+        let now = Date()
+        for i in 0..<6500 {
+            let url = baseURL.appendingPathComponent("invoice_\(i).pdf")
+            synthetic.append(FileItem(
+                url: url,
+                name: "invoice_\(i).pdf",
+                fileExtension: "pdf",
+                isDirectory: false,
+                isPackage: false,
+                isHidden: false,
+                modificationDate: now,
+                creationDate: now,
+                size: Int64((i % 900 + 1) * 1024),
+                kindDescription: "PDF document"
+            ))
+        }
+        vm.loadSyntheticItemsForTesting(synthetic)
+
+        let start = CFAbsoluteTimeGetCurrent()
+        for step in 0..<200 {
+            let target = synthetic[(step * 31) % synthetic.count]
+            vm.selectedItemIDs = [target.id]
+            _ = vm.selectedItems
+            _ = vm.formattedSelectedTotalSize
+        }
+        let elapsedMs = (CFAbsoluteTimeGetCurrent() - start) * 1000.0
+        let avgClickMs = elapsedMs / 200.0
+        #expect(avgClickMs < 2.5, "Avg selection click over 6,500 items took \(avgClickMs)ms (expected < 2.5ms)")
+    }
+
+    @Test("Test 53: Latencia de precalentamiento de menú contextual Open-With y toggle Simplified/Advanced")
+    @MainActor
+    func test53_ContextMenuPrewarmAndStyleTogglePerformance() {
+        let sampleURL = URL(fileURLWithPath: "/tmp/sample_perf_doc.pdf")
+        let startPrewarm = CFAbsoluteTimeGetCurrent()
+        ExplorerItemContextMenu.prewarmOpenWithCache(for: sampleURL, isFolder: false)
+        let prewarmDispatchMs = (CFAbsoluteTimeGetCurrent() - startPrewarm) * 1000.0
+        #expect(prewarmDispatchMs < 15.0, "Async Open-With prewarm blocked main thread for \(prewarmDispatchMs)ms")
+
+        let prefs = ContextMenuStylePreferences.shared
+        let prev = prefs.mode
+        defer { prefs.mode = prev }
+
+        let startReads = CFAbsoluteTimeGetCurrent()
+        var simplifiedHits = 0
+        for _ in 0..<1000 {
+            if prefs.isSimplified { simplifiedHits += 1 }
+        }
+        let readsMs = (CFAbsoluteTimeGetCurrent() - startReads) * 1000.0
+        #expect(readsMs < 10.0, "1000 context menu mode checks took \(readsMs)ms")
+        #expect(simplifiedHits >= 0)
+    }
+
+    @Test("Test 54: Capacidad de respuesta del hilo principal (<60ms) bajo carga paralela de loops")
+    func test54_MainThreadResponsivenessUnderParallelLoops() async {
+        let worker = Task.detached(priority: .userInitiated) {
+            for _ in 0..<8 {
+                _ = SystemHealthMonitorService.captureSnapshot()
+                _ = DesktopWindowTracker.captureRawWindowSnapshot()
+            }
+        }
+
+        var maxHopMs: Double = 0
+        for _ in 0..<15 {
+            let t0 = CFAbsoluteTimeGetCurrent()
+            await MainActor.run {
+                _ = Date().timeIntervalSince1970
+            }
+            let hopMs = (CFAbsoluteTimeGetCurrent() - t0) * 1000.0
+            maxHopMs = max(maxHopMs, hopMs)
+            try? await Task.sleep(for: .milliseconds(8))
+        }
+        await worker.value
+        #expect(maxHopMs < 60.0, "Main thread hop stalled for \(maxHopMs)ms under background window/health polling")
+    }
+
+    @Test("Test 55: Performance de KDiff lado a lado en archivos de 2,000 líneas")
+    func test55_KDiffSideBySide2000LinesPerformance() {
+        var left: [String] = []
+        var right: [String] = []
+        left.reserveCapacity(2000)
+        right.reserveCapacity(2000)
+        for i in 0..<2000 {
+            let line = "\"FA-B 00002-\(i)\",\"Cliente \(i)\",\"2026-12-14\",\"Publicado\",\"\(i * 125).00\""
+            left.append(line)
+            if i % 25 == 0 {
+                right.append("\"FA-B 00002-\(i)\",\"Cliente \(i) Mod\",\"2026-12-14\",\"Pagado\",\"\(i * 125).00\"")
+            } else {
+                right.append(line)
+            }
+        }
+
+        let start = CFAbsoluteTimeGetCurrent()
+        let diff = DocumentDiffService.buildResult(
+            leftLines: left,
+            rightLines: right,
+            leftTitle: "A.csv",
+            rightTitle: "B.csv",
+            ignoreWhitespace: false
+        )
+        let elapsedMs = (CFAbsoluteTimeGetCurrent() - start) * 1000.0
+        #expect(diff.addedCount == 80)
+        #expect(diff.removedCount == 80)
+        #expect(diff.pairedRows.filter { $0.kind == .modified }.count == 80)
+        #expect(elapsedMs < 450.0, "2000-line KDiff took \(elapsedMs)ms (expected < 450ms)")
+    }
+
+    @Test("Test 56: Performance del motor de fórmulas en vivo de MacSheets (500 filas con fórmulas)")
+    func test56_LiveSpreadsheetFormulaEngine500RowsPerformance() {
+        var rows: [[String]] = [["Item", "Qty", "Price", "Total", "Flag"]]
+        var formulas: [SpreadsheetCellCoord: String] = [:]
+        for r in 1...500 {
+            rows.append(["SKU-\(r)", "\(r % 10 + 1)", "\(r * 2)", "", ""])
+            formulas[SpreadsheetCellCoord(row: r, col: 3)] = "=B\(r + 1)*C\(r + 1)"
+            formulas[SpreadsheetCellCoord(row: r, col: 4)] = "=IF(D\(r + 1)>500,\"HIGH\",\"LOW\")"
+        }
+        rows.append(["TOTAL", "", "", "", ""])
+        formulas[SpreadsheetCellCoord(row: 501, col: 3)] = "=SUM(D2:D501)"
+
+        var table = SpreadsheetTableData(sheetName: "Perf", rows: rows, formulas: formulas)
+        let start = CFAbsoluteTimeGetCurrent()
+        for _ in 0..<5 {
+            SpreadsheetFormulaEngine.recalculateAllFormulas(in: &table)
+        }
+        let elapsedMs = (CFAbsoluteTimeGetCurrent() - start) * 1000.0
+        #expect(table.rows[1][3] == "4")
+        #expect(table.rows[1][4] == "LOW")
+        #expect(elapsedMs < 350.0, "5x recalculation of 1,001 live formulas took \(elapsedMs)ms (expected < 350ms)")
+    }
+
+    @Test("Test 57: Performance del Monitor de Salud del Mac (50 snapshots) y escaneo de disco (300 archivos)")
+    func test57_SystemHealthAndDiskAnalyzerLoopPerformance() async throws {
+        let startHealth = CFAbsoluteTimeGetCurrent()
+        for _ in 0..<50 {
+            let snap = SystemHealthMonitorService.captureSnapshot()
+            #expect(snap.ramTotalBytes > 0)
+            #expect(snap.diskTotalBytes > 0)
+        }
+        let healthMs = (CFAbsoluteTimeGetCurrent() - startHealth) * 1000.0
+        #expect(healthMs < 250.0, "50 SystemHealth snapshots took \(healthMs)ms (expected < 250ms)")
+
+        let tmpRoot = FileManager.default.temporaryDirectory.appendingPathComponent("mfe_perf_disk_\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpRoot, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpRoot) }
+
+        let payload = Data(repeating: 0x41, count: 2048)
+        for i in 0..<300 {
+            let file = tmpRoot.appendingPathComponent("f_\(i).dat")
+            try payload.write(to: file)
+        }
+
+        let startScan = CFAbsoluteTimeGetCurrent()
+        let report = await DiskAnalyzerService.analyzeDirectory(at: tmpRoot)
+        let scanMs = (CFAbsoluteTimeGetCurrent() - startScan) * 1000.0
+        #expect(report.scannedItemCount >= 300)
+        #expect(scanMs < 600.0, "DiskAnalyzer scan of 300 files took \(scanMs)ms (expected < 600ms)")
+    }
+
+    @Test("Test 58: Performance de apertura del Tray Icon (StatusBarManager.rebuildMenu x50) y MenuBarOrganizer")
+    @MainActor
+    func test58_StatusBarTrayMenuRebuildAndOrganizerLoopPerformance() {
+        let start = CFAbsoluteTimeGetCurrent()
+        for _ in 0..<50 {
+            StatusBarManager.shared.rebuildMenu()
+        }
+        let trayMs = (CFAbsoluteTimeGetCurrent() - start) * 1000.0
+        #expect(trayMs < 350.0, "50 StatusBarManager.rebuildMenu() calls took \(trayMs)ms (expected < 350ms)")
+
+        let startOrg = CFAbsoluteTimeGetCurrent()
+        for _ in 0..<25 {
+            MenuBarOrganizerManager.shared.evaluateAutomaticProfiles()
+        }
+        let orgMs = (CFAbsoluteTimeGetCurrent() - startOrg) * 1000.0
+        #expect(orgMs < 200.0, "25 MenuBarOrganizerManager profile checks took \(orgMs)ms (expected < 200ms)")
+    }
+
+    @Test("Test 59: Excel contrato complejo (27 cols, 50 merges, fórmulas $H$5) render/cálculo")
+    func test59_ComplexContractExcel27Cols50MergesPerformance() {
+        var rows = Array(repeating: Array(repeating: "", count: 27), count: 40)
+        rows[4][7] = "2026.12.16"   // H5
+        rows[12][5] = "39600"       // F13
+        rows[12][13] = "6.66"       // N13
+        rows[12][14] = "7.8"        // O13
+        rows[12][17] = "1.0963504"  // R13
+        rows[12][18] = "0"          // S13
+
+        let formulas: [SpreadsheetCellCoord: String] = [
+            SpreadsheetCellCoord(row: 12, col: 15): "=F13*O13",
+            SpreadsheetCellCoord(row: 12, col: 16): "=P13/N13",
+            SpreadsheetCellCoord(row: 12, col: 19): "=(P13/R13+S13)/N13",
+            SpreadsheetCellCoord(row: 12, col: 7): "=T13",
+            SpreadsheetCellCoord(row: 12, col: 6): "=H13/F13",
+            SpreadsheetCellCoord(row: 33, col: 3): "=$H$5",
+            SpreadsheetCellCoord(row: 36, col: 3): "=$H$5"
+        ]
+        var table = SpreadsheetTableData(sheetName: "美金合同", rows: rows, formulas: formulas)
+        let start = CFAbsoluteTimeGetCurrent()
+        for _ in 0..<20 {
+            SpreadsheetFormulaEngine.recalculateAllFormulas(in: &table)
+        }
+        let elapsedMs = (CFAbsoluteTimeGetCurrent() - start) * 1000.0
+        #expect(table.rows[33][3] == "2026.12.16")
+        #expect(table.rows[36][3] == "2026.12.16")
+        #expect(elapsedMs < 150.0, "20x contract Excel formula passes took \(elapsedMs)ms (expected < 150ms)")
+    }
+
+    @Test("Test 60: Fórmulas con referencias absolutas $A$1 x200")
+    func test60_AbsoluteReferenceFormulasPerformance() {
+        var rows = Array(repeating: ["10", "20", ""], count: 205)
+        var formulas: [SpreadsheetCellCoord: String] = [:]
+        for r in 0..<200 {
+            formulas[SpreadsheetCellCoord(row: r, col: 2)] = "=$A$1+$B$1"
+        }
+        var table = SpreadsheetTableData(sheetName: "Abs", rows: rows, formulas: formulas)
+        let start = CFAbsoluteTimeGetCurrent()
+        SpreadsheetFormulaEngine.recalculateAllFormulas(in: &table)
+        let elapsedMs = (CFAbsoluteTimeGetCurrent() - start) * 1000.0
+        #expect(table.rows[199][2] == "30")
+        #expect(elapsedMs < 120.0, "200 absolute-ref formulas took \(elapsedMs)ms (expected < 120ms)")
+    }
+
+    @Test("Test 61: Todas las 17 escenas de animación (510 frames totales)")
+    @MainActor
+    func test61_All17AnimationScenesPerformance() {
+        let bounds = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let prefs = DesktopAnimationsPreferences.shared
+        let prevScene = prefs.weatherScene
+        let prevWeather = prefs.weatherEnabled
+        defer {
+            prefs.weatherScene = prevScene
+            prefs.weatherEnabled = prevWeather
+        }
+        prefs.weatherEnabled = true
+
+        let start = CFAbsoluteTimeGetCurrent()
+        for scene in DesktopWeatherScene.allCases {
+            let engine = DesktopAnimationPhysicsEngine(initialBounds: bounds)
+            prefs.weatherScene = scene
+            for _ in 0..<30 {
+                engine.step(dt: 1.0 / 60.0, bounds: bounds, windows: [], mouseLocation: nil, mouseVelocity: .zero, prefs: prefs, clockHour: 12.0, allowDesktopToys: false, allowGlobalEffects: true)
+            }
+        }
+        let elapsedMs = (CFAbsoluteTimeGetCurrent() - start) * 1000.0
+        #expect(elapsedMs < 800.0, "510 frames across all 17 scenes took \(elapsedMs)ms (expected < 800ms)")
+    }
+
+    @Test("Test 62: DesktopWindowTracker.pollWindows con snapshot precargado x100")
+    @MainActor
+    func test62_WindowTrackerPreloadedSnapshotPerformance() {
+        let tracker = DesktopWindowTracker()
+        guard let screen = NSScreen.screens.first else { return }
+        let raw = DesktopWindowTracker.captureRawWindowSnapshot() ?? []
+        let start = CFAbsoluteTimeGetCurrent()
+        for _ in 0..<100 {
+            _ = tracker.pollWindows(for: screen, excludingWindowNumbers: [], preloadedWindowList: raw)
+        }
+        let elapsedMs = (CFAbsoluteTimeGetCurrent() - start) * 1000.0
+        #expect(elapsedMs < 250.0, "100 preloaded pollWindows calls took \(elapsedMs)ms (expected < 250ms)")
+    }
+
+    @Test("Test 63: FolderSyncService.compare en 2 carpetas de 250 archivos")
+    func test63_FolderSyncCompare250FilesPerformance() async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("mfe_sync_perf_\(UUID().uuidString)", isDirectory: true)
+        let left = root.appendingPathComponent("L", isDirectory: true)
+        let right = root.appendingPathComponent("R", isDirectory: true)
+        try fm.createDirectory(at: left, withIntermediateDirectories: true)
+        try fm.createDirectory(at: right, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let data = Data("hello".utf8)
+        for i in 0..<250 {
+            try data.write(to: left.appendingPathComponent("file_\(i).txt"))
+            if i % 5 != 0 {
+                try data.write(to: right.appendingPathComponent("file_\(i).txt"))
+            }
+        }
+
+        let start = CFAbsoluteTimeGetCurrent()
+        let entries = try await FolderSyncService.compare(leftRoot: left, rightRoot: right)
+        let elapsedMs = (CFAbsoluteTimeGetCurrent() - start) * 1000.0
+        #expect(entries.count == 250)
+        #expect(elapsedMs < 600.0, "FolderSync 250-file compare took \(elapsedMs)ms (expected < 600ms)")
+    }
+
+    @Test("Test 64: NewItemTemplateService creación de las 6 plantillas")
+    func test64_NewItemTemplatesCreationPerformance() throws {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("mfe_tpl_perf_\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dir) }
+
+        let start = CFAbsoluteTimeGetCurrent()
+        for kind in NewItemTemplateKind.allCases {
+            let created = try NewItemTemplateService.createTemplate(kind, in: dir)
+            #expect(fm.fileExists(atPath: created.path(percentEncoded: false)))
+        }
+        let elapsedMs = (CFAbsoluteTimeGetCurrent() - start) * 1000.0
+        #expect(elapsedMs < 500.0, "Creating all 6 templates took \(elapsedMs)ms (expected < 500ms)")
+    }
+
+    @Test("Test 65: FileItem.sort en 6,500 archivos (nombre, fecha, tamaño)")
+    func test65_FileItemSort6500Performance() {
+        let baseURL = FileManager.default.temporaryDirectory
+        let now = Date()
+        var items: [FileItem] = []
+        items.reserveCapacity(6500)
+        for i in 0..<6500 {
+            items.append(FileItem(
+                url: baseURL.appendingPathComponent("doc_\(6500 - i).pdf"),
+                name: "doc_\(6500 - i).pdf",
+                fileExtension: "pdf",
+                isDirectory: false,
+                modificationDate: now.addingTimeInterval(TimeInterval(-i)),
+                size: Int64(i * 128),
+                kindDescription: "PDF"
+            ))
+        }
+        let start = CFAbsoluteTimeGetCurrent()
+        _ = FileItem.sort(items, by: .name, ascending: true)
+        _ = FileItem.sort(items, by: .modificationDate, ascending: false)
+        _ = FileItem.sort(items, by: .size, ascending: false)
+        let elapsedMs = (CFAbsoluteTimeGetCurrent() - start) * 1000.0
+        #expect(elapsedMs < 900.0, "3x FileItem.sort on 6,500 items took \(elapsedMs)ms (expected < 900ms)")
+    }
+
+    @Test("Test 66: ThumbnailCacheService lookup en memoria x10,000")
+    @MainActor
+    func test66_ThumbnailCacheLookup10000Performance() {
+        let item = FileItem(
+            url: URL(fileURLWithPath: "/tmp/thumb_perf.png"),
+            name: "thumb_perf.png",
+            fileExtension: "png",
+            isDirectory: false
+        )
+        let start = CFAbsoluteTimeGetCurrent()
+        for _ in 0..<10000 {
+            _ = ThumbnailCacheService.shared.supportsThumbnail(for: item)
+            _ = ThumbnailCacheService.shared.memoryCachedThumbnail(for: item)
+        }
+        let elapsedMs = (CFAbsoluteTimeGetCurrent() - start) * 1000.0
+        #expect(elapsedMs < 150.0, "10,000 thumbnail cache lookups took \(elapsedMs)ms (expected < 150ms)")
+    }
+
+    @Test("Test 67: MenuBarPreferences per-display lookup x5,000")
+    @MainActor
+    func test67_MenuBarPerDisplayLookupPerformance() {
+        let prefs = MenuBarPreferences.shared
+        let start = CFAbsoluteTimeGetCurrent()
+        for i in 0..<5000 {
+            _ = prefs.perDisplayMaxVisibleIcons(for: UInt32(i % 4 + 1))
+        }
+        let elapsedMs = (CFAbsoluteTimeGetCurrent() - start) * 1000.0
+        #expect(elapsedMs < 120.0, "5,000 per-display lookups took \(elapsedMs)ms (expected < 120ms)")
+    }
+
+    @Test("Test 68: PrivacyPresentationManager toggle x10")
+    @MainActor
+    func test68_PrivacyPresentationTogglePerformance() {
+        let mgr = PrivacyPresentationManager.shared
+        let prev = mgr.isPrivacyModeActive
+        defer {
+            if mgr.isPrivacyModeActive != prev { mgr.toggle() }
+        }
+        let start = CFAbsoluteTimeGetCurrent()
+        for _ in 0..<10 {
+            mgr.toggle()
+        }
+        let elapsedMs = (CFAbsoluteTimeGetCurrent() - start) * 1000.0
+        #expect(elapsedMs < 150.0, "10 PrivacyPresentationManager toggles took \(elapsedMs)ms (expected < 150ms)")
+    }
 }

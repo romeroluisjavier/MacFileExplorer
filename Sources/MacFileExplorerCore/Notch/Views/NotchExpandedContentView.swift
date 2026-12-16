@@ -16,6 +16,8 @@ private enum NotchExpandedTopOverlay: Equatable {
     case volume
     case equalizer
     case audioOutput
+    case pomodoro
+    case cameraMirror
 }
 
 public struct NotchExpandedContentView: View {
@@ -148,6 +150,25 @@ public struct NotchExpandedContentView: View {
                                 ? .opacity.combined(with: .scale(scale: 0.96))
                                 : .identity
                         )
+                } else if activeTopOverlay == .pomodoro {
+                    NotchPomodoroOverlayView(
+                        accentColor: accentColor,
+                        onBack: { toggleTopOverlay(.pomodoro) }
+                    )
+                    .transition(
+                        prefs.enableAnimations
+                            ? .opacity.combined(with: .scale(scale: 0.96))
+                            : .identity
+                    )
+                } else if activeTopOverlay == .cameraMirror {
+                    NotchCameraMirrorOverlayView(
+                        onBack: { toggleTopOverlay(.cameraMirror) }
+                    )
+                    .transition(
+                        prefs.enableAnimations
+                            ? .opacity.combined(with: .scale(scale: 0.96))
+                            : .identity
+                    )
                 } else if prefs.calendarEnabled,
                           prefs.calendarMusicCoexistenceMode != .manualTabOnly,
                           let alertEvent = calService.activeAlertEvent {
@@ -291,6 +312,26 @@ public struct NotchExpandedContentView: View {
                 let safeAudioSymbol = NSImage(systemSymbolName: distinctAudioSymbol, accessibilityDescription: nil) != nil
                     ? distinctAudioSymbol
                     : "airplayaudio"
+
+                NotchHeaderMicroButton(
+                    systemName: "timer",
+                    isActive: activeTopOverlay == .pomodoro || NotchPomodoroService.shared.isRunning,
+                    activeTint: accentColor,
+                    helpText: loc.text(es: "Temporizador Pomodoro", en: "Pomodoro Focus Timer"),
+                    enableAnimations: prefs.enableAnimations
+                ) {
+                    toggleTopOverlay(.pomodoro)
+                }
+
+                NotchHeaderMicroButton(
+                    systemName: "video.fill",
+                    isActive: activeTopOverlay == .cameraMirror,
+                    activeTint: accentColor,
+                    helpText: loc.text(es: "Espejo rápido de cámara", en: "Quick Webcam Mirror"),
+                    enableAnimations: prefs.enableAnimations
+                ) {
+                    toggleTopOverlay(.cameraMirror)
+                }
 
                 NotchHeaderMicroButton(
                     systemName: safeAudioSymbol,

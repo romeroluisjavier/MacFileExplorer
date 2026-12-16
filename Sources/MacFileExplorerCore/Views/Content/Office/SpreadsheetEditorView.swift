@@ -195,6 +195,7 @@ public struct SpreadsheetEditorView<ModeRibbon: View, BottomAccessory: View>: Vi
         self.modeRibbon = modeRibbon()
         self.bottomAccessory = bottomAccessory()
         _wrapText = ViewState(initialValue: OfficePreferences.shared.spreadsheetWrapTextByDefault)
+        _showZebraStriping = ViewState(initialValue: isCSVMode)
     }
 
     private var zoomPercent: Int {
@@ -3019,6 +3020,7 @@ public struct SpreadsheetEditorView<ModeRibbon: View, BottomAccessory: View>: Vi
         let prevCols = table.columnCount
         pushUndoSnapshot()
         table.setValue(newValue, at: coord.row, col: coord.col)
+        SpreadsheetFormulaEngine.recalculateAllFormulas(in: &table)
         if table.rows.count != prevRows || table.columnCount != prevCols {
             rebuildFilteredRows(immediate: true)
         }
@@ -3037,6 +3039,7 @@ public struct SpreadsheetEditorView<ModeRibbon: View, BottomAccessory: View>: Vi
         for coord in coords {
             table.setValue("", at: coord.row, col: coord.col)
         }
+        SpreadsheetFormulaEngine.recalculateAllFormulas(in: &table)
         recomputeSelectionStats()
         dataVersion &+= 1
         onMarkDirty()
@@ -3168,6 +3171,7 @@ public struct SpreadsheetEditorView<ModeRibbon: View, BottomAccessory: View>: Vi
         for coord in coords {
             table.setValue("", at: coord.row, col: coord.col)
         }
+        SpreadsheetFormulaEngine.recalculateAllFormulas(in: &table)
         recomputeSelectionStats()
         dataVersion &+= 1
         onMarkDirty()
@@ -4325,8 +4329,28 @@ public struct SpreadsheetEditorView<ModeRibbon: View, BottomAccessory: View>: Vi
                 try html.write(to: dest, atomically: true, encoding: .utf8)
             case .pdf:
                 let printable = buildPrintableTextView()
-                let pdfData = printable.dataWithPDF(inside: printable.bounds)
-                try pdfData.write(to: dest, options: .atomic)
+                let printInfo = NSPrintInfo.shared.copy() as? NSPrintInfo ?? NSPrintInfo.shared
+                printInfo.orientation = table.columnCount > 6 ? .landscape : .portrait
+                printInfo.topMargin = 36
+                printInfo.bottomMargin = 36
+                printInfo.leftMargin = 36
+                printInfo.rightMargin = 36
+                printInfo.horizontalPagination = .fit
+                printInfo.verticalPagination = .automatic
+                printInfo.isHorizontallyCentered = false
+                printInfo.isVerticallyCentered = false
+
+                let pdfData = NSMutableData()
+                let op = NSPrintOperation.pdfOperation(
+                    with: printable,
+                    inside: printable.bounds,
+                    to: pdfData,
+                    printInfo: printInfo
+                )
+                op.showsPrintPanel = false
+                op.showsProgressPanel = false
+                op.run()
+                try (pdfData as Data).write(to: dest, options: .atomic)
             }
             showLocalToast(loc.text(es: "Exportado a .\(format.ext)", en: "Exported as .\(format.ext)"))
         } catch {

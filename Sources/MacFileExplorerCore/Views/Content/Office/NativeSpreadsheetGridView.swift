@@ -511,9 +511,10 @@ struct NativeSpreadsheetGridView: NSViewRepresentable {
             // Columnas de datos 1...colCount
             for c in 0..<colCount {
                 let col = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("col_\(c)"))
-                col.width = max(40, round((parent.columnWidths[c] ?? 135) * scale))
-                col.minWidth = max(14, round(16 * scale))
+                let logicalW = parent.columnWidths[c] ?? 135
+                col.minWidth = max(8, round(10 * scale))
                 col.maxWidth = max(1200, round(1200 * scale))
+                col.width = max(10, round(logicalW * scale))
                 col.resizingMask = [.userResizingMask]
                 tableView.addTableColumn(col)
             }
@@ -574,7 +575,7 @@ struct NativeSpreadsheetGridView: NSViewRepresentable {
                 let colIndex = c + 1
                 guard colIndex < tableView.tableColumns.count else { break }
                 let logicalW = parent.columnWidths[c] ?? 135
-                let targetW = max(40, round(logicalW * scale))
+                let targetW = max(10, round(logicalW * scale))
                 if abs(tableView.tableColumns[colIndex].width - targetW) > 0.5 {
                     tableView.tableColumns[colIndex].width = targetW
                 }
@@ -596,25 +597,41 @@ struct NativeSpreadsheetGridView: NSViewRepresentable {
             let dataRow = parent.visibleRowIndices[row]
             let isRowWrapped = parent.wrapText || (hasWrappedCellByDataRow[dataRow] ?? false)
             let rowMaxFont = max(CGFloat(parent.fontSize), maxFontSizeByDataRow[dataRow] ?? CGFloat(parent.fontSize))
-            let fontBased = computedRowHeight(fontSize: Double(rowMaxFont), wrapText: isRowWrapped, zoomScale: scale)
             if let explicitExcelHeight = parent.table.rowHeights[dataRow], explicitExcelHeight > 0 {
-                return max(fontBased, round(CGFloat(explicitExcelHeight) * scale))
+                // Respetar fielmente la altura explícita `ht` del archivo Excel (incluyendo filas angostas dentro de rangos combinados y filas altas de imágenes)
+                return max(10, round(CGFloat(explicitExcelHeight) * scale))
             }
+            let baseDefaultH: CGFloat = {
+                if let excelDefault = parent.table.defaultRowHeight, excelDefault > 0 {
+                    return max(14, round(CGFloat(excelDefault) * scale))
+                }
+                return computedRowHeight(fontSize: Double(rowMaxFont), wrapText: parent.wrapText, zoomScale: scale)
+            }()
             // Si la fila no tiene `ht` explícito en Excel pero contiene texto envuelto o saltos de línea,
-            // calcular la altura real del párrafo para que nunca se corte (como en Google Sheets).
+            // calcular la altura real del párrafo usando el ancho combinado (y sin inflar filas que pertenecen a un merge vertical).
             if dataRow < parent.table.rows.count {
                 let rowValues = parent.table.rows[dataRow]
-                var measuredH = fontBased
+                var measuredH = baseDefaultH
                 for (cIdx, raw) in rowValues.enumerated() where !raw.isEmpty {
                     let coord = SpreadsheetCellCoord(row: dataRow, col: cIdx)
+                    let merged = mergedRangeByCoord[coord]
+                    if let m = merged, m.endRow > m.startRow {
+                        // El texto de un rango combinado verticalmente se reparte entre varias filas; no inflar una sola fila
+                        continue
+                    }
                     let cellStyle = parent.table.styles[coord]
                     let cellWraps = isRowWrapped || (cellStyle?.wrapText == true) || raw.contains("\n")
                     guard cellWraps, raw.count > 24 || raw.contains("\n") else { continue }
-                    let logicalColW = parent.columnWidths[cIdx]
-                        ?? parent.table.columnWidths[cIdx].map { CGFloat($0) }
-                        ?? 120.0
-                    let availW = max(36.0, logicalColW * scale - 12.0)
-                    let fontPt = max(9.0, CGFloat(cellStyle?.fontSize ?? parent.fontSize)) * scale
+                    let spanStart = merged?.startCol ?? cIdx
+                    let spanEnd = merged?.endCol ?? cIdx
+                    var combinedLogicalW: CGFloat = 0
+                    for sc in spanStart...spanEnd {
+                        combinedLogicalW += parent.columnWidths[sc]
+                            ?? parent.table.columnWidths[sc].map { CGFloat($0) }
+                            ?? 120.0
+                    }
+                    let availW = max(36.0, combinedLogicalW * scale - 12.0)
+                    let fontPt = max(8.0, CGFloat(cellStyle?.fontSize ?? parent.fontSize)) * scale
                     let font = PreviewFontResolver.resolveNSFont(
                         familyName: cellStyle?.fontFamily ?? parent.fontFamilyName,
                         size: fontPt,
@@ -625,14 +642,14 @@ struct NativeSpreadsheetGridView: NSViewRepresentable {
                         options: [.usesLineFragmentOrigin, .usesFontLeading],
                         attributes: [.font: font]
                     )
-                    let needed = ceil(rect.height) + round(10.0 * scale)
+                    let needed = ceil(rect.height) + round(8.0 * scale)
                     if needed > measuredH {
                         measuredH = min(ceil(520.0 * scale), needed)
                     }
                 }
                 return measuredH
             }
-            return fontBased
+            return baseDefaultH
         }
 
         func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
@@ -724,7 +741,7 @@ struct NativeSpreadsheetGridView: NSViewRepresentable {
                   let colIdx = dataColumnIndex(from: col.identifier) else {
                 return
             }
-            let logicalWidth = max(48, col.width / max(0.5, zoomScale))
+            let logicalWidth = max(12, col.width / max(0.5, zoomScale))
             parent.onColumnResized(colIdx, logicalWidth)
         }
 
@@ -1058,8 +1075,9 @@ final class SpreadsheetNSTableView: NSTableView {
     }()
     private var currentBorderRect: SpreadsheetDisplayRect? = nil
 
-    // Overlays ligeros para Celdas Combinadas y Paneles Inmovilizados (Freeze Panes)
+    // Overlays ligeros para Celdas Combinadas, Imágenes Embebidas y Paneles Inmovilizados (Freeze Panes)
     private let mergedCellsOverlayView = SpreadsheetMergedCellsOverlayView()
+    private let imagesOverlayView = SpreadsheetImagesOverlayView()
     private let frozenRowsOverlayView = SpreadsheetFrozenPaneOverlayView()
     private let frozenColsOverlayView = SpreadsheetFrozenPaneOverlayView()
     private let frozenCornerOverlayView = SpreadsheetFrozenPaneOverlayView()
@@ -1103,6 +1121,12 @@ final class SpreadsheetNSTableView: NSTableView {
         mergedCellsOverlayView.wantsLayer = true
         mergedCellsOverlayView.layer?.zPosition = 40
         addSubview(mergedCellsOverlayView)
+
+        imagesOverlayView.appearance = SpreadsheetPaperTheme.aquaAppearance
+        imagesOverlayView.wantsLayer = true
+        imagesOverlayView.layer?.zPosition = 42
+        imagesOverlayView.isHidden = true
+        addSubview(imagesOverlayView)
 
         for overlay in [frozenRowsOverlayView, frozenColsOverlayView, frozenCornerOverlayView] {
             overlay.appearance = SpreadsheetPaperTheme.aquaAppearance
@@ -1149,7 +1173,27 @@ final class SpreadsheetNSTableView: NSTableView {
 
     func refreshSpecialOverlays() {
         refreshMergedCellsOverlay()
+        refreshImagesOverlay()
         refreshOverlaysForScroll()
+    }
+
+    func refreshImagesOverlay() {
+        guard let coordinator else {
+            imagesOverlayView.isHidden = true
+            return
+        }
+        let imgs = coordinator.parent.table.embeddedImages
+        guard !imgs.isEmpty, numberOfRows > 0, numberOfColumns > 1 else {
+            imagesOverlayView.isHidden = true
+            return
+        }
+        imagesOverlayView.frame = bounds
+        imagesOverlayView.isHidden = false
+        imagesOverlayView.layer?.zPosition = 42
+        if subviews.last !== imagesOverlayView {
+            addSubview(imagesOverlayView, positioned: .above, relativeTo: mergedCellsOverlayView)
+        }
+        imagesOverlayView.rebuild(tableView: self, coordinator: coordinator)
     }
 
     func refreshMergedCellsOverlay() {
@@ -2046,13 +2090,20 @@ private final class SpreadsheetDataCellView: NSView {
         textField.translatesAutoresizingMaskIntoConstraints = false
         addSubview(textField)
 
-        topConstraint = textField.topAnchor.constraint(equalTo: topAnchor, constant: 3)
+        topConstraint = textField.topAnchor.constraint(equalTo: topAnchor, constant: 2)
         centerYConstraint = textField.centerYAnchor.constraint(equalTo: centerYAnchor)
-        bottomConstraint = textField.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -3)
+        centerYConstraint.priority = .defaultHigh
+        bottomConstraint = textField.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -2)
+        let minTopConstraint = textField.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: 1)
+        let maxBottomConstraint = textField.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -1)
+        textField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        textField.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
 
         NSLayoutConstraint.activate([
-            textField.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
-            textField.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
+            textField.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 5),
+            textField.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -5),
+            minTopConstraint,
+            maxBottomConstraint,
             centerYConstraint
         ])
 
@@ -2074,6 +2125,10 @@ private final class SpreadsheetDataCellView: NSView {
 
     override func layout() {
         super.layout()
+        let availW = max(10, bounds.width - 10)
+        if abs(textField.preferredMaxLayoutWidth - availW) > 0.5 {
+            textField.preferredMaxLayoutWidth = availW
+        }
         layoutBorderAndNoteLayers()
     }
 
@@ -2138,7 +2193,7 @@ private final class SpreadsheetDataCellView: NSView {
 
         let effectiveWrap = wrapText || (style?.wrapText ?? false)
         textField.usesSingleLineMode = !effectiveWrap
-        textField.maximumNumberOfLines = effectiveWrap ? 4 : 1
+        textField.maximumNumberOfLines = effectiveWrap ? 0 : 1
         textField.lineBreakMode = effectiveWrap ? .byWordWrapping : .byTruncatingTail
 
         let targetColor: NSColor
@@ -2269,8 +2324,9 @@ private final class SpreadsheetDataCellView: NSView {
             func thickness(for st: SpreadsheetBorderStyle) -> CGFloat {
                 switch st {
                 case .none: return 0
-                case .thin, .dotted, .dashed, .double: return 1.0
-                case .medium: return 2.0
+                case .thin, .dotted, .dashed: return 0.75
+                case .double: return 1.0
+                case .medium: return 1.5
                 }
             }
             func dashPattern(for st: SpreadsheetBorderStyle) -> [NSNumber]? {
@@ -2380,9 +2436,15 @@ private final class SpreadsheetMergedCellsOverlayView: NSView {
             let bottomBorders = table.styles[bottomCoord]?.borders
             let combinedBorders = SpreadsheetCellBorders(
                 top: originBorders?.top ?? .none,
-                bottom: (bottomBorders?.bottom != nil && bottomBorders?.bottom != .none) ? bottomBorders!.bottom : (originBorders?.bottom ?? .none),
+                bottom: {
+                    if let b = bottomBorders?.bottom, b != .none { return b }
+                    return originBorders?.bottom ?? .none
+                }(),
                 left: originBorders?.left ?? .none,
-                right: (rightBorders?.right != nil && rightBorders?.right != .none) ? rightBorders!.right : (originBorders?.right ?? .none),
+                right: {
+                    if let r = rightBorders?.right, r != .none { return r }
+                    return originBorders?.right ?? .none
+                }(),
                 colorHex: originBorders?.colorHex ?? rightBorders?.colorHex ?? bottomBorders?.colorHex
             )
             if !combinedBorders.isEmpty {
@@ -2412,6 +2474,72 @@ private final class SpreadsheetMergedCellsOverlayView: NSView {
                 noteText: table.notes[origin]
             )
             addSubview(cell)
+        }
+    }
+}
+
+// MARK: - Overlay de Imágenes Embebidas (`xl/drawings/drawing*.xml`)
+
+@MainActor
+private final class SpreadsheetImagesOverlayView: NSView {
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    private var cachedImages: [String: NSImage] = [:]
+
+    func rebuild(tableView: SpreadsheetNSTableView, coordinator: NativeSpreadsheetGridView.Coordinator) {
+        subviews.forEach { $0.removeFromSuperview() }
+        let images = coordinator.parent.table.embeddedImages
+        let scale = coordinator.zoomScale
+        let maxR = tableView.numberOfRows - 1
+        let maxC = tableView.numberOfColumns - 1
+        guard !images.isEmpty, maxR >= 0, maxC >= 1 else { return }
+
+        for img in images {
+            guard let fromDisplayRow = coordinator.displayRow(forDataRow: img.fromRow) else { continue }
+            let r1 = max(0, min(fromDisplayRow, maxR))
+            let c1 = max(1, min(img.fromCol + 1, maxC))
+            let fromRect = tableView.frameOfCell(atColumn: c1, row: r1)
+            guard !fromRect.isNull, !fromRect.isEmpty else { continue }
+
+            let originX = fromRect.minX + CGFloat(img.fromColOffsetPx) * scale
+            let originY = fromRect.minY + CGFloat(img.fromRowOffsetPx) * scale
+
+            let width: CGFloat
+            let height: CGFloat
+            if let tc = img.toCol, let tr = img.toRow,
+               let toDisplayRow = coordinator.displayRow(forDataRow: tr) {
+                let r2 = max(0, min(toDisplayRow, maxR))
+                let c2 = max(1, min(tc + 1, maxC))
+                let toRect = tableView.frameOfCell(atColumn: c2, row: r2)
+                let endX = toRect.minX + CGFloat(img.toColOffsetPx ?? 0) * scale
+                let endY = toRect.minY + CGFloat(img.toRowOffsetPx ?? 0) * scale
+                width = max(12, endX - originX)
+                height = max(12, endY - originY)
+            } else if let ew = img.extentWidthPx, let eh = img.extentHeightPx, ew > 0, eh > 0 {
+                width = max(12, CGFloat(ew) * scale)
+                height = max(12, CGFloat(eh) * scale)
+            } else {
+                width = max(24, fromRect.width - 8)
+                height = max(24, fromRect.height - 8)
+            }
+
+            let nsImage: NSImage
+            if let cached = cachedImages[img.id] {
+                nsImage = cached
+            } else if let decoded = NSImage(data: img.imageData) {
+                if cachedImages.count > 128 { cachedImages.removeAll(keepingCapacity: true) }
+                cachedImages[img.id] = decoded
+                nsImage = decoded
+            } else {
+                continue
+            }
+
+            let imageView = NSImageView(frame: CGRect(x: originX, y: originY, width: width, height: height))
+            imageView.image = nsImage
+            imageView.imageScaling = .scaleAxesIndependently
+            imageView.wantsLayer = true
+            addSubview(imageView)
         }
     }
 }

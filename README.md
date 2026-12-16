@@ -5,7 +5,7 @@ Un explorador de archivos nativo, ágil y moderno para macOS, inspirado en la pr
 ![macOS 14+](https://img.shields.io/badge/macOS-14.0%2B-blue?logo=apple)
 ![Swift 6](https://img.shields.io/badge/Swift-6.0-orange?logo=swift)
 ![Architecture](https://img.shields.io/badge/Architecture-Universal%20(Apple%20Silicon%20%2B%20Intel)-brightgreen)
-![Release](https://img.shields.io/badge/Release-v5.0.0-blueviolet)
+![Release](https://img.shields.io/badge/Release-v5.1.0-blueviolet)
 [![Downloads](https://img.shields.io/github/downloads/romeroluisjavier/MacFileExplorer/total?label=Downloads&color=0071E3)](https://github.com/romeroluisjavier/MacFileExplorer/releases)
 [![Support me on Ko-fi](https://img.shields.io/badge/Ko--fi-Support%20me%20(Optional%20Tip)-F57373?logo=ko-fi&logoColor=white)](https://ko-fi.com/luisjavierromero)
 
@@ -36,7 +36,16 @@ Un explorador de archivos nativo, ágil y moderno para macOS, inspirado en la pr
 
 ---
 
-## ✨ Novedades recientes (v5.0.0)
+## ✨ Novedades recientes (v5.1.0)
+
+- **Doble panel (Split View), Vista previa lateral y Plantillas en «+ Nuevo»:** trabajá con dos carpetas lado a lado con scroll horizontal sincronizado, activá el panel lateral derecho y creá documentos Word, Excel, PowerPoint, Markdown o carpetas de proyecto en 1 clic.
+- **Comparador de carpetas y Comparador Visual KDiff:** compará y sincronizá carpetas, o compará dos documentos lado a lado en una ventana redimensionable con flechas de merge (`A ↔ B`) y guardado directo.
+- **Analizador visual de disco (DaisyDisk), Limpiador y Salud del Mac:** mapa radial 360°, Top 100 archivos pesados/olvidados, limpiador seguro de cachés, Papelera inteligente (+30 días) y monitor de CPU/RAM/disco/temperatura.
+- **Organizador de Barra de Menús, Temas Visuales y Modo Privacidad (1 Clic):** divisor `|` en la barra superior con configuración por pantalla, espaciado de íconos, temas completos (Mica, Liquid Glass, OLED negro, Pastel) y acceso directo desde el Tray Icon.
+- **Office, PDF y Multimedia Pro:** fórmulas en vivo (`SUM`, `AVERAGE`, `IF`, `VLOOKUP`, `$A$1`), exportación PDF paginada, censura real en PDF (aplanado permanente), compresor por tamaño objetivo (MB), extractor de audio (M4A/WAV) y transcripción local (`.txt`/`.srt`).
+- **Notch, Animaciones y Menú Contextual:** Pomodoro y Espejo de cámara en el Notch, 4 escenas nuevas (*Aquarium*, *Window Cat*, *Fireworks*, *Music-Reactive*), mover Desktop Toys con clic derecho y modo *Simplified / Advanced Context Menu*.
+
+### Versión anterior (v5.0.0)
 
 - ✨ **Animaciones de escritorio con física simulada (`Ver → Animaciones`)**: 13 escenas climáticas (nieve, hojas de otoño, pétalos de sakura, lluvia, tormenta, meteoritos, aurora boreal, confeti, luciérnagas, Matrix, niebla, nubes y cielo despejado) con acumulación gradual sobre tus ventanas que cae al agitarlas de lado a lado o barrerlas con el mouse, guirnaldas de luces en ventanas y estelas en el cursor (con encendido independiente). 👉 [Mirá los 15 videos reales (5 de 30s + 10 clips rápidos de 10s) y capturas en `animations.html`](https://romeroluisjavier.github.io/MacFileExplorer/animations.html).
 - 🏎️ **Fórmula 1 con choques explosivos y Meteoritos con rotura de vidrio/LCD**: autos de Fórmula 1 que corren, saltan desde ventanas y explotan en ruedas y chispas al chocar contra otras ventanas; y meteoritos que dejan 4 tipos realistas de grietas en ventanas o en el monitor (con mancha oscura de tinta LCD y la clásica línea vertical de píxeles verdes de monitor roto).
@@ -79,12 +88,12 @@ Un explorador de archivos nativo, ágil y moderno para macOS, inspirado en la pr
 
 ### 1. Descargar el instalador
 Descarga la versión más reciente en formato `.dmg` directamente desde GitHub Releases:
-- 👉 **[Descargar MacFileExplorer-5.0.0.dmg](https://github.com/romeroluisjavier/MacFileExplorer/releases/download/v5.0.0/MacFileExplorer-5.0.0.dmg)** *(también disponible en [GitHub Releases](https://github.com/romeroluisjavier/MacFileExplorer/releases) y en [`releases/README.md`](./releases/README.md))*
+- 👉 **[Descargar MacFileExplorer-5.1.0.dmg](https://github.com/romeroluisjavier/MacFileExplorer/releases/download/v5.1.0/MacFileExplorer-5.1.0.dmg)** *(también disponible en [GitHub Releases](https://github.com/romeroluisjavier/MacFileExplorer/releases) y en [`releases/README.md`](./releases/README.md))*
 
 ---
 
 ### 2. Instalación en tu Mac
-1. Haz doble clic en el archivo descargado **`MacFileExplorer-5.0.0.dmg`**.
+1. Haz doble clic en el archivo descargado **`MacFileExplorer-5.1.0.dmg`**.
 2. Arrastra **MacFileExplorer** (y las apps **MacDocs**, **MacSheets** y **MacSlides**, o ejecutá `Instalar MacFileExplorer.command`) a la carpeta **Applications** (Aplicaciones).
 
 ---
